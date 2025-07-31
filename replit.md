@@ -1,0 +1,99 @@
+# Property Management System
+
+## Overview
+
+This is a full-stack property management application built with React/TypeScript frontend and Express.js backend. The system supports multiple user roles including property managers, tenants, maintenance staff, and landlords, providing comprehensive property and tenant management capabilities.
+
+## User Preferences
+
+Preferred communication style: Simple, everyday language.
+
+## System Architecture
+
+The application follows a monorepo structure with clear separation between client and server code:
+
+- **Frontend**: React with TypeScript using Vite as the build tool
+- **Backend**: Express.js with TypeScript
+- **Database**: PostgreSQL with Drizzle ORM
+- **Authentication**: Passport.js with session-based authentication
+- **UI Framework**: Tailwind CSS with shadcn/ui components
+- **State Management**: TanStack Query for server state management
+
+## Key Components
+
+### Frontend Architecture
+- **Framework**: React 18 with TypeScript
+- **Build Tool**: Vite with custom configuration for development
+- **Routing**: wouter for client-side routing
+- **UI Library**: shadcn/ui components built on Radix UI primitives
+- **Styling**: Tailwind CSS with custom design tokens for role-based theming
+- **Forms**: React Hook Form with Zod validation
+- **HTTP Client**: Custom fetch wrapper with TanStack Query
+
+### Backend Architecture
+- **Runtime**: Node.js with TypeScript
+- **Framework**: Express.js with middleware for logging and error handling
+- **Authentication**: Passport.js with local strategy using bcrypt for password hashing
+- **Session Management**: Express sessions with PostgreSQL store
+- **File Upload**: Multer for handling image uploads with size and type validation
+
+### Database Schema
+The system uses PostgreSQL with the following main entities:
+- **Users**: Multi-role user system (property_manager, tenant, maintenance_staff, landlord)
+- **Properties**: Property management with location data and ownership tracking
+- **Units**: Individual rental units within properties
+- **Maintenance Requests**: Work order system with priority levels and status tracking
+- **Payments**: Rent payment tracking with Stripe integration
+- **Messages**: Communication system between users
+- **Notifications**: Real-time notification system
+
+### Role-Based Access Control
+The application implements comprehensive role-based access:
+- **Property Managers**: Full property and tenant management
+- **Landlords**: Property ownership and financial oversight
+- **Tenants**: Rent payments, maintenance requests, communication
+- **Maintenance Staff**: Work order management and completion tracking
+
+## Data Flow
+
+1. **Authentication Flow**: Users authenticate via Passport.js with session persistence
+2. **API Requests**: Frontend makes authenticated requests through custom API client
+3. **Database Operations**: Drizzle ORM handles all database interactions with type safety
+4. **State Management**: TanStack Query manages server state with automatic caching and invalidation
+5. **Real-time Updates**: Optimistic updates with query invalidation for immediate UI feedback
+
+## External Dependencies
+
+### Core Dependencies
+- **Database**: Neon PostgreSQL serverless database
+- **Payment Processing**: Stripe integration for rent payments
+- **File Storage**: Local file system with multer (uploads directory)
+- **UI Components**: Radix UI primitives for accessible components
+
+### Development Tools
+- **TypeScript**: Full type safety across the stack
+- **Drizzle Kit**: Database migration and schema management
+- **ESBuild**: Production bundling for server code
+- **PostCSS**: CSS processing with Tailwind
+
+## Deployment Strategy
+
+### Build Process
+1. **Frontend Build**: Vite builds React app to `dist/public`
+2. **Backend Build**: ESBuild bundles server code to `dist/index.js`
+3. **Database Migration**: Drizzle handles schema changes via `db:push`
+
+### Environment Configuration
+- **Development**: Uses Vite dev server with HMR and development middleware
+- **Production**: Serves static files from Express with optimized builds
+- **Database**: Requires `DATABASE_URL` environment variable for Neon connection
+- **Sessions**: Requires `SESSION_SECRET` for secure session management
+
+### Production Considerations
+- Static file serving through Express
+- Session store backed by PostgreSQL
+- Error handling with proper HTTP status codes
+- File upload limits and validation
+- CORS and security headers configuration
+
+The application is designed for scalability with clear separation of concerns, type safety throughout, and a robust authentication system supporting multiple user roles with appropriate access controls.
