@@ -8,6 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Building, Eye, EyeOff } from "lucide-react";
+import UppercrestLogo from "@/assets/uppercrest-logo.svg";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertUserSchema } from "@shared/schema";
@@ -83,11 +84,15 @@ export default function AuthPage() {
       <div className="w-full max-w-md mx-auto bg-white min-h-screen flex flex-col">
         {/* Hero Section */}
         <div className="bg-primary text-white p-8 text-center">
-          <div className="w-20 h-20 bg-white/20 rounded-full flex items-center justify-center mx-auto mb-4">
-            <Building className="w-10 h-10 text-white" />
+          <div className="flex justify-center mb-4">
+            <img 
+              src={UppercrestLogo} 
+              alt="Uppercrest Limited" 
+              className="h-16 w-auto filter brightness-0 invert"
+            />
           </div>
-          <h1 className="text-2xl font-bold mb-2">Uppercrest</h1>
-          <p className="text-blue-100">Property Management System</p>
+          <h1 className="text-2xl font-bold mb-2">Property Management System</h1>
+          <p className="text-blue-100">Streamline your property operations</p>
         </div>
 
         {/* Auth Forms */}

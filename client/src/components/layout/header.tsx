@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Bell } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Notification } from "@shared/schema";
+import UppercrestLogo from "@/assets/uppercrest-logo.svg";
 
 interface HeaderProps {
   title: string;
@@ -53,19 +54,26 @@ export function Header({
             <ArrowLeft className="w-4 h-4" />
           </Button>
         )}
-        <div>
-          <h1 className="text-lg font-semibold">{title}</h1>
-          {subtitle && (
-            <p className={cn(
-              "text-sm opacity-90",
-              bgColor === "bg-manager" && "text-blue-100",
-              bgColor === "bg-tenant" && "text-green-100",
-              bgColor === "bg-maintenance" && "text-orange-100",
-              bgColor === "bg-landlord" && "text-yellow-100"
-            )}>
-              {subtitle}
-            </p>
-          )}
+        <div className="flex items-center">
+          <img 
+            src={UppercrestLogo} 
+            alt="Uppercrest" 
+            className="h-8 w-auto filter brightness-0 invert mr-3"
+          />
+          <div>
+            <h1 className="text-lg font-semibold">{title}</h1>
+            {subtitle && (
+              <p className={cn(
+                "text-sm opacity-90",
+                bgColor === "bg-manager" && "text-blue-100",
+                bgColor === "bg-tenant" && "text-green-100",
+                bgColor === "bg-maintenance" && "text-orange-100",
+                bgColor === "bg-landlord" && "text-yellow-100"
+              )}>
+                {subtitle}
+              </p>
+            )}
+          </div>
         </div>
       </div>
       
