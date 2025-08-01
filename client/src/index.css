@@ -132,6 +132,33 @@
   .text-info {
     color: var(--info);
   }
+  
+  /* App container styling */
+  .app-container {
+    max-width: 448px; /* Max mobile width */
+    margin: 0 auto;
+    min-height: 100vh;
+    background-color: hsl(0, 0%, 97%);
+    position: relative;
+  }
+  
+  /* Bottom navigation padding */
+  .pb-nav {
+    padding-bottom: 4rem; /* 64px */
+  }
+  
+  /* Status badge classes */
+  .status-active {
+    @apply bg-green-600 text-white;
+  }
+  
+  .status-inactive {
+    @apply bg-gray-500 text-white;
+  }
+  
+  .status-under-maintenance {
+    @apply bg-warning text-white;
+  }
 
   .border-manager {
     border-color: var(--manager-primary);
