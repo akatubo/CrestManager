@@ -65,6 +65,12 @@ export function setupAuth(app: Express) {
 
   app.post("/api/register", async (req, res, next) => {
     try {
+      console.log("Registration attempt:", req.body);
+      
+      if (!req.body.email || !req.body.password) {
+        return res.status(400).json({ error: "Email and password are required" });
+      }
+      
       // Check if user already exists by email (since we use email as username)
       const existingUser = await storage.getUserByEmail(req.body.email);
       if (existingUser) {
@@ -77,7 +83,11 @@ export function setupAuth(app: Express) {
       });
 
       req.login(user, (err) => {
-        if (err) return next(err);
+        if (err) {
+          console.error("Registration login error:", err);
+          return next(err);
+        }
+        console.log("Registration successful for user:", user.email);
         res.status(201).json(user);
       });
     } catch (error) {
@@ -86,8 +96,30 @@ export function setupAuth(app: Express) {
     }
   });
 
-  app.post("/api/login", passport.authenticate("local"), (req, res) => {
-    res.status(200).json(req.user);
+  app.post("/api/login", (req, res, next) => {
+    console.log("Login attempt:", req.body);
+    
+    passport.authenticate("local", (err: any, user: any, info: any) => {
+      if (err) {
+        console.error("Login error:", err);
+        return res.status(500).json({ error: "Login failed" });
+      }
+      
+      if (!user) {
+        console.log("Authentication failed:", info);
+        return res.status(400).json({ error: "Invalid email or password" });
+      }
+      
+      req.login(user, (loginErr) => {
+        if (loginErr) {
+          console.error("Login session error:", loginErr);
+          return res.status(500).json({ error: "Login session failed" });
+        }
+        
+        console.log("Login successful for user:", user.email);
+        res.status(200).json(user);
+      });
+    })(req, res, next);
   });
 
   app.post("/api/logout", (req, res, next) => {
