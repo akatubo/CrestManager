@@ -63,7 +63,7 @@ export default function AuthPage() {
   }, [user, setLocation]);
 
   const onLogin = (data: LoginForm) => {
-    loginMutation.mutate({ username: data.email, password: data.password }, {
+    loginMutation.mutate({ email: data.email, password: data.password }, {
       onSuccess: () => {
         setLocation("/");
       },
