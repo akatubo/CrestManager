@@ -17,13 +17,19 @@ export function PropertyMap({
 }: PropertyMapProps) {
   const mapRef = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<any>(null);
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [isLoaded, setIsLoaded] = useState<boolean | null>(null);
   const markersRef = useRef<any[]>([]);
 
   useEffect(() => {
     const initMap = async () => {
       if (!import.meta.env.VITE_GOOGLE_MAPS_API_KEY) {
         console.error("Google Maps API key not found");
+        return;
+      }
+
+      // Wait for the DOM element to be available
+      if (!mapRef.current) {
+        setTimeout(initMap, 100);
         return;
       }
 
@@ -36,11 +42,14 @@ export function PropertyMap({
 
         const google = await loader.load();
         
+        // Double-check the element is still available
         if (!mapRef.current) return;
 
         const mapInstance = new (google as any).maps.Map(mapRef.current, {
           center: center,
           zoom: 10,
+          disableDefaultUI: false,
+          gestureHandling: "greedy",
           styles: [
             {
               featureType: "poi",
@@ -52,12 +61,16 @@ export function PropertyMap({
 
         setMap(mapInstance);
         setIsLoaded(true);
+        console.log("Google Maps loaded successfully");
       } catch (error) {
         console.error("Error loading Google Maps:", error);
+        setIsLoaded(false);
       }
     };
 
-    initMap();
+    // Add a small delay to ensure DOM is ready
+    const timer = setTimeout(initMap, 100);
+    return () => clearTimeout(timer);
   }, [center]);
 
   useEffect(() => {
@@ -132,20 +145,38 @@ export function PropertyMap({
   }, [map, properties, isLoaded, onPropertySelect]);
 
   return (
-    <div className="relative">
+    <div className="relative w-full">
       <div 
         ref={mapRef} 
         style={{ height, width: "100%" }}
-        className="rounded-lg border"
+        className="rounded-lg border bg-gray-100"
+        id="google-map-container"
       />
-      {!isLoaded && (
+      {isLoaded === null && (
         <div 
-          className="absolute inset-0 bg-gray-100 rounded-lg flex items-center justify-center"
+          className="absolute inset-0 bg-gray-100 rounded-lg flex items-center justify-center z-10"
           style={{ height }}
         >
           <div className="text-center">
             <div className="animate-spin w-8 h-8 border-4 border-purple-600 border-t-transparent rounded-full mx-auto mb-2"></div>
             <p className="text-sm text-gray-600">Loading map...</p>
+          </div>
+        </div>
+      )}
+      {isLoaded === false && (
+        <div 
+          className="absolute inset-0 bg-red-50 rounded-lg flex items-center justify-center z-10 border border-red-200"
+          style={{ height }}
+        >
+          <div className="text-center">
+            <p className="text-sm text-red-600 mb-2">Map failed to load</p>
+            <p className="text-xs text-red-500">Please check your internet connection</p>
+            <button 
+              onClick={() => window.location.reload()} 
+              className="mt-2 px-3 py-1 bg-red-100 text-red-700 rounded text-xs hover:bg-red-200"
+            >
+              Reload Page
+            </button>
           </div>
         </div>
       )}

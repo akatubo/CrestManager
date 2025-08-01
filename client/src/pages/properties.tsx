@@ -5,7 +5,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { PropertyCard } from "@/components/property/property-card";
-import { PropertyMap } from "@/components/maps/property-map";
+import { SimpleMap } from "@/components/maps/simple-map";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -178,10 +178,10 @@ export default function Properties() {
             )}
           </div>
         ) : (
-          <PropertyMap 
+          <SimpleMap 
             properties={filteredProperties}
             height="500px"
-            onPropertySelect={(property) => {
+            onPropertySelect={(property: Property) => {
               // Optional: Add analytics or other actions when property is selected
               console.log("Selected property:", property.name);
             }}
