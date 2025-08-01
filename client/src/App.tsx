@@ -9,6 +9,7 @@ import NotFound from "@/pages/not-found";
 import AuthPage from "@/pages/auth-page";
 import Dashboard from "@/pages/dashboard";
 import Properties from "@/pages/properties";
+import AddProperty from "@/pages/add-property";
 import PropertyDetails from "@/pages/property-details";
 import Maintenance from "@/pages/maintenance";
 import TenantDashboard from "@/pages/tenant-dashboard";
@@ -20,12 +21,15 @@ import LandlordSettings from "@/pages/landlord-settings";
 import ManagerDashboard from "@/pages/manager-dashboard";
 import MaintenanceStaffDashboard from "@/pages/maintenance-staff-dashboard";
 import Notifications from "@/pages/notifications";
+import Reports from "@/pages/reports";
+import Tenants from "@/pages/tenants";
 
 function Router() {
   return (
     <Switch>
       <ProtectedRoute path="/" component={Dashboard} />
       <ProtectedRoute path="/properties" component={Properties} />
+      <ProtectedRoute path="/add-property" component={AddProperty} />
       <ProtectedRoute path="/properties/:id" component={PropertyDetails} />
       <ProtectedRoute path="/maintenance" component={Maintenance} />
       <ProtectedRoute path="/tenant" component={TenantDashboard} />
@@ -37,6 +41,8 @@ function Router() {
       <ProtectedRoute path="/manager" component={ManagerDashboard} />
       <ProtectedRoute path="/maintenance-staff" component={MaintenanceStaffDashboard} />
       <ProtectedRoute path="/notifications" component={Notifications} />
+      <ProtectedRoute path="/reports" component={Reports} />
+      <ProtectedRoute path="/tenants" component={Tenants} />
       <Route path="/auth" component={AuthPage} />
       <Route component={NotFound} />
     </Switch>

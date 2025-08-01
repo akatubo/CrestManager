@@ -84,7 +84,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.sendStatus(403);
       }
 
-      const validatedData = insertPropertySchema.parse(req.body);
+      const validatedData = insertPropertySchema.parse({
+        ...req.body,
+        ownerId: req.user.role === "landlord" ? req.user.id : req.body.ownerId,
+        managerId: req.user.role === "property_manager" ? req.user.id : req.body.managerId,
+      });
       const property = await storage.createProperty(validatedData);
       res.status(201).json(property);
     } catch (error) {
