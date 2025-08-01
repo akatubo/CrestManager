@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { TrendingUp, TrendingDown, Building, Users, DollarSign, AlertTriangle, UserPlus, Calendar } from "lucide-react";
+import { TrendingUp, TrendingDown, Building, Users, DollarSign, AlertTriangle, UserPlus, Calendar, FileText, Settings, Bell } from "lucide-react";
 import type { Property, Payment } from "@shared/schema";
 
 export default function LandlordDashboard() {
@@ -68,6 +69,37 @@ export default function LandlordDashboard() {
             </div>
           </CardContent>
         </Card>
+
+        {/* Quick Actions */}
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <Link href="/properties">
+            <Button className="w-full bg-landlord text-white hover:bg-purple-700">
+              <Building className="w-4 h-4 mr-2" />
+              Properties
+            </Button>
+          </Link>
+          <Link href="/landlord/reports">
+            <Button variant="outline" className="w-full border-landlord text-landlord hover:bg-purple-50">
+              <FileText className="w-4 h-4 mr-2" />
+              Reports
+            </Button>
+          </Link>
+        </div>
+        
+        <div className="grid grid-cols-2 gap-3 mb-4">
+          <Link href="/notifications">
+            <Button variant="outline" className="w-full border-landlord text-landlord hover:bg-purple-50">
+              <Bell className="w-4 h-4 mr-2" />
+              Notifications
+            </Button>
+          </Link>
+          <Link href="/landlord/settings">
+            <Button variant="outline" className="w-full border-landlord text-landlord hover:bg-purple-50">
+              <Settings className="w-4 h-4 mr-2" />
+              Settings
+            </Button>
+          </Link>
+        </div>
 
         {/* Financial Summary */}
         <Card className="mb-4">
