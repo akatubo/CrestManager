@@ -15,6 +15,7 @@ import TenantDashboard from "@/pages/tenant-dashboard";
 import PayRent from "@/pages/pay-rent";
 import SubmitMaintenance from "@/pages/submit-maintenance";
 import LandlordDashboard from "@/pages/landlord-dashboard";
+import ManagerDashboard from "@/pages/manager-dashboard";
 import MaintenanceStaffDashboard from "@/pages/maintenance-staff-dashboard";
 import Notifications from "@/pages/notifications";
 
@@ -29,6 +30,7 @@ function Router() {
       <ProtectedRoute path="/pay-rent" component={PayRent} />
       <ProtectedRoute path="/submit-maintenance" component={SubmitMaintenance} />
       <ProtectedRoute path="/landlord" component={LandlordDashboard} />
+      <ProtectedRoute path="/manager" component={ManagerDashboard} />
       <ProtectedRoute path="/maintenance-staff" component={MaintenanceStaffDashboard} />
       <ProtectedRoute path="/notifications" component={Notifications} />
       <Route path="/auth" component={AuthPage} />
