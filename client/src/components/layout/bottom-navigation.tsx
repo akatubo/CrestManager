@@ -53,8 +53,8 @@ export function BottomNavigation({ role, active }: BottomNavigationProps) {
         return [
           { id: "dashboard", label: "Dashboard", icon: Home, href: "/landlord" },
           { id: "properties", label: "Properties", icon: Building, href: "/properties" },
-          { id: "reports", label: "Reports", icon: BarChart3, href: "/reports" },
-          { id: "settings", label: "Settings", icon: Settings, href: "/settings" },
+          { id: "reports", label: "Reports", icon: BarChart3, href: "/landlord/reports" },
+          { id: "settings", label: "Settings", icon: Settings, href: "/landlord/settings" },
         ];
       
       default:
