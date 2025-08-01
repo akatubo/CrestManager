@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth } from "./auth";
+import { seedSampleProperties } from "./sample-data";
 import multer from "multer";
 import path from "path";
 import { 
@@ -31,6 +32,17 @@ const upload = multer({
 export async function registerRoutes(app: Express): Promise<Server> {
   // Setup authentication routes
   setupAuth(app);
+
+  // Sample data endpoint for development
+  app.post("/api/seed-properties", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      await seedSampleProperties(req.user.id);
+      res.json({ message: "Sample properties created successfully" });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   // Properties routes
   app.get("/api/properties", async (req, res, next) => {

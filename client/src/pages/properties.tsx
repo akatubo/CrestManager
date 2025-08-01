@@ -1,24 +1,49 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { PropertyCard } from "@/components/property/property-card";
+import { PropertyMap } from "@/components/maps/property-map";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Search, Map } from "lucide-react";
+import { Plus, Search, Map, List } from "lucide-react";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useToast } from "@/hooks/use-toast";
 import type { Property } from "@shared/schema";
 
 export default function Properties() {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRegion, setSelectedRegion] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
 
   const { data: properties = [], isLoading } = useQuery<Property[]>({
     queryKey: ["/api/properties"],
+  });
+
+  const seedPropertiesMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/seed-properties");
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
+      toast({
+        title: "Sample Properties Added",
+        description: "5 sample properties with map locations have been created.",
+      });
+    },
+    onError: () => {
+      toast({
+        title: "Error",
+        description: "Failed to create sample properties.",
+        variant: "destructive",
+      });
+    },
   });
 
   const filteredProperties = properties.filter((property) => {
@@ -128,12 +153,21 @@ export default function Properties() {
                   <Search className="w-12 h-12 mx-auto" />
                 </div>
                 <h3 className="text-lg font-semibold text-gray-900 mb-2">No properties found</h3>
-                <p className="text-gray-600">
+                <p className="text-gray-600 mb-4">
                   {searchTerm || selectedRegion !== "all" 
                     ? "Try adjusting your search or filters"
                     : "No properties have been added yet"
                   }
                 </p>
+                {properties.length === 0 && user?.role === "property_manager" && (
+                  <Button 
+                    onClick={() => seedPropertiesMutation.mutate()}
+                    disabled={seedPropertiesMutation.isPending}
+                    className="bg-manager text-white"
+                  >
+                    {seedPropertiesMutation.isPending ? "Adding..." : "Add Sample Properties"}
+                  </Button>
+                )}
               </div>
             ) : (
               filteredProperties.map((property) => (
@@ -144,12 +178,14 @@ export default function Properties() {
             )}
           </div>
         ) : (
-          <div className="bg-gray-100 rounded-lg h-96 flex items-center justify-center">
-            <div className="text-center">
-              <Map className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-              <p className="text-gray-600">Map view will be implemented with Google Maps</p>
-            </div>
-          </div>
+          <PropertyMap 
+            properties={filteredProperties}
+            height="500px"
+            onPropertySelect={(property) => {
+              // Optional: Add analytics or other actions when property is selected
+              console.log("Selected property:", property.name);
+            }}
+          />
         )}
       </div>
 
