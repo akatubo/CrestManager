@@ -18,6 +18,7 @@ import SubmitMaintenance from "@/pages/submit-maintenance";
 import TenantPayments from "@/pages/tenant-payments";
 import TenantMessages from "@/pages/tenant-messages";
 import TenantLease from "@/pages/tenant-lease";
+import TenantProfile from "@/pages/tenant-profile";
 import LandlordDashboard from "@/pages/landlord-dashboard";
 import LandlordReports from "@/pages/landlord-reports";
 import LandlordSettings from "@/pages/landlord-settings";
@@ -41,6 +42,7 @@ function Router() {
       <ProtectedRoute path="/tenant/payments" component={TenantPayments} />
       <ProtectedRoute path="/tenant/messages" component={TenantMessages} />
       <ProtectedRoute path="/tenant/lease" component={TenantLease} />
+      <ProtectedRoute path="/tenant/profile" component={TenantProfile} />
       <ProtectedRoute path="/landlord" component={LandlordDashboard} />
       <ProtectedRoute path="/landlord/reports" component={LandlordReports} />
       <ProtectedRoute path="/landlord/settings" component={LandlordSettings} />

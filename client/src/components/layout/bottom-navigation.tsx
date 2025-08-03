@@ -36,9 +36,9 @@ export function BottomNavigation({ role, active }: BottomNavigationProps) {
       case "tenant":
         return [
           { id: "home", label: "Home", icon: Home, href: "/tenant" },
-          { id: "payments", label: "Payments", icon: CreditCard, href: "/payments" },
-          { id: "maintenance", label: "Maintenance", icon: Wrench, href: "/maintenance" },
-          { id: "messages", label: "Messages", icon: MessageCircle, href: "/messages" },
+          { id: "payments", label: "Payments", icon: CreditCard, href: "/tenant/payments" },
+          { id: "maintenance", label: "Maintenance", icon: Wrench, href: "/submit-maintenance" },
+          { id: "profile", label: "Profile", icon: Settings, href: "/tenant/profile" },
         ];
       
       case "maintenance_staff":
