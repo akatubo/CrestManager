@@ -9,7 +9,7 @@ import { User, MapPin, Phone, Mail, Calendar, Home } from "lucide-react";
 import { Link } from "wouter";
 
 export default function TenantProfile() {
-  const { user, logout } = useAuth();
+  const { user } = useAuth();
 
   const { data: stats } = useQuery<any>({
     queryKey: ["/api/dashboard/stats"],
@@ -111,16 +111,12 @@ export default function TenantProfile() {
           </CardContent>
         </Card>
 
-        {/* Logout */}
+        {/* Account Actions */}
         <Card>
           <CardContent className="p-4">
-            <Button 
-              onClick={logout} 
-              variant="destructive" 
-              className="w-full"
-            >
-              Sign Out
-            </Button>
+            <p className="text-center text-gray-600">
+              Contact property management for account changes
+            </p>
           </CardContent>
         </Card>
       </div>

@@ -59,16 +59,9 @@ export default function SubmitMaintenance() {
   }
 
   const maintenanceMutation = useMutation({
-    mutationFn: async (data: FormData) => {
-      const response = await fetch("/api/maintenance", {
-        method: "POST",
-        body: data,
-        credentials: "include",
-      });
-      if (!response.ok) {
-        const error = await response.text();
-        throw new Error(error);
-      }
+    mutationFn: async (data: any) => {
+      // Use apiRequest which handles authentication properly
+      const response = await apiRequest("POST", "/api/maintenance", data);
       return response.json();
     },
     onSuccess: () => {
@@ -99,28 +92,16 @@ export default function SubmitMaintenance() {
       return;
     }
 
-    const formData = new FormData();
-    
-    // Add required fields with proper validation
+    // Create the request data with proper validation
     const submitData = {
       ...data,
       unitId: stats.unit.id,
       propertyId: stats.unit.propertyId,
+      photos: uploadedFiles || [],
     };
-    
-    // Add text fields
-    Object.entries(submitData).forEach(([key, value]) => {
-      if (key !== "photos" && key !== "contactPreferences" && value) {
-        formData.append(key, value.toString());
-      }
-    });
 
-    // Add uploaded photo files
-    uploadedFiles.forEach((filename) => {
-      formData.append("photos", filename);
-    });
-
-    maintenanceMutation.mutate(formData);
+    console.log("Submitting maintenance request:", submitData); // Debug log
+    maintenanceMutation.mutate(submitData);
   };
 
   const handleFileUpload = (files: File[]) => {
