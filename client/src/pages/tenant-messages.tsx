@@ -63,11 +63,6 @@ export default function TenantMessages() {
   });
 
   const handleSendMessage = async () => {
-    console.log("Send message clicked");
-    console.log("Subject:", subject);
-    console.log("Message:", newMessage);
-    console.log("Stats:", stats);
-    
     if (!stats?.unit?.propertyId) {
       toast({
         title: "Error",
@@ -85,7 +80,6 @@ export default function TenantMessages() {
       content: newMessage.trim(),
     };
 
-    console.log("Sending message data:", messageData);
     sendMessageMutation.mutate(messageData);
   };
 
@@ -114,12 +108,6 @@ export default function TenantMessages() {
                 onChange={(e) => setNewMessage(e.target.value)}
                 rows={4}
               />
-              {/* Debug info for button state */}
-              <div className="text-xs text-gray-500 mb-2">
-                <p>Subject: "{subject}" (length: {subject.length})</p>
-                <p>Message: "{newMessage}" (length: {newMessage.length})</p>
-                <p>Button enabled: {(!subject.trim() || !newMessage.trim() || sendMessageMutation.isPending) ? "No" : "Yes"}</p>
-              </div>
               
               <Button 
                 onClick={handleSendMessage}
