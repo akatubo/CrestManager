@@ -19,7 +19,9 @@ import { apiRequest } from "@/lib/queryClient";
 import { insertMaintenanceRequestSchema } from "@shared/schema";
 import { z } from "zod";
 
-const maintenanceSchema = insertMaintenanceRequestSchema.extend({
+const maintenanceSchema = insertMaintenanceRequestSchema.omit({
+  requestedBy: true, // This gets set on the server from session
+}).extend({
   contactPreferences: z.array(z.string()).optional(),
 });
 

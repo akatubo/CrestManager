@@ -155,6 +155,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
 
+      console.log("Creating maintenance request with data:", req.body);
+      console.log("User:", req.user);
+
       const photos = req.files ? (req.files as Express.Multer.File[]).map(file => file.filename) : [];
       
       const validatedData = insertMaintenanceRequestSchema.parse({
@@ -164,18 +167,41 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const request = await storage.createMaintenanceRequest(validatedData);
+      console.log("Created maintenance request:", request);
       
-      // Create notification for property manager
-      await storage.createNotification({
-        userId: req.body.managerId, // This should be passed from frontend
-        type: "maintenance_request",
-        title: "New Maintenance Request",
-        message: `New ${req.body.priority} priority maintenance request: ${req.body.title}`,
-        relatedId: request.id,
-      });
+      // Get property details to find landlord and manager
+      const property = await storage.getProperty(validatedData.propertyId);
+      console.log("Property details:", property);
+
+      if (property) {
+        // Create notifications for property manager
+        if (property.managerId) {
+          await storage.createNotification({
+            userId: property.managerId,
+            type: "maintenance_request",
+            title: "New Maintenance Request",
+            message: `New ${validatedData.priority} priority request: ${validatedData.title}`,
+            relatedId: request.id,
+          });
+          console.log("Created notification for property manager:", property.managerId);
+        }
+
+        // Create notifications for landlord (owner)
+        if (property.ownerId && property.ownerId !== property.managerId) {
+          await storage.createNotification({
+            userId: property.ownerId,
+            type: "maintenance_request",
+            title: "New Maintenance Request",
+            message: `New ${validatedData.priority} priority request: ${validatedData.title}`,
+            relatedId: request.id,
+          });
+          console.log("Created notification for landlord:", property.ownerId);
+        }
+      }
 
       res.status(201).json(request);
     } catch (error) {
+      console.error("Maintenance request creation error:", error);
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: error.errors });
       }
