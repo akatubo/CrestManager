@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
@@ -32,6 +32,11 @@ export default function SubmitMaintenance() {
   const queryClient = useQueryClient();
   const [uploadedFiles, setUploadedFiles] = useState<string[]>([]);
 
+  // Get tenant's unit data
+  const { data: stats } = useQuery<any>({
+    queryKey: ["/api/dashboard/stats"],
+  });
+
   const form = useForm<MaintenanceForm>({
     resolver: zodResolver(maintenanceSchema),
     defaultValues: {
@@ -40,12 +45,18 @@ export default function SubmitMaintenance() {
       category: "",
       priority: "medium",
       location: "",
-      unitId: "", // This would be populated from user's unit
-      propertyId: "", // This would be populated from user's property
+      unitId: stats?.unit?.id || "",
+      propertyId: stats?.unit?.propertyId || "",
       photos: [],
       contactPreferences: [],
     },
   });
+
+  // Update form values when stats data is loaded
+  if (stats?.unit && form.getValues("unitId") !== stats.unit.id) {
+    form.setValue("unitId", stats.unit.id);
+    form.setValue("propertyId", stats.unit.propertyId);
+  }
 
   const maintenanceMutation = useMutation({
     mutationFn: async (data: FormData) => {
@@ -78,10 +89,27 @@ export default function SubmitMaintenance() {
   });
 
   const onSubmit = (data: MaintenanceForm) => {
+    // Ensure we have unit and property data
+    if (!stats?.unit?.id) {
+      toast({
+        title: "Error",
+        description: "Unable to identify your unit. Please contact support.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const formData = new FormData();
     
+    // Add required fields with proper validation
+    const submitData = {
+      ...data,
+      unitId: stats.unit.id,
+      propertyId: stats.unit.propertyId,
+    };
+    
     // Add text fields
-    Object.entries(data).forEach(([key, value]) => {
+    Object.entries(submitData).forEach(([key, value]) => {
       if (key !== "photos" && key !== "contactPreferences" && value) {
         formData.append(key, value.toString());
       }

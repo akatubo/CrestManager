@@ -46,8 +46,8 @@ export default function PayRent() {
   const form = useForm<PaymentForm>({
     resolver: zodResolver(paymentSchema),
     defaultValues: {
-      unitId: stats?.unit?.id || "",
-      amount: monthlyRent.toString(),
+      unitId: "",
+      amount: "0",
       paymentMethod: "card",
       period: currentMonth,
       cardNumber: "",
@@ -56,6 +56,16 @@ export default function PayRent() {
       cardholderName: "",
     },
   });
+
+  // Update form values when stats data is loaded
+  if (stats?.unit) {
+    if (form.getValues("unitId") !== stats.unit.id) {
+      form.setValue("unitId", stats.unit.id);
+    }
+    if (form.getValues("amount") !== monthlyRent.toString()) {
+      form.setValue("amount", monthlyRent.toString());
+    }
+  }
 
   const paymentMutation = useMutation({
     mutationFn: async (data: PaymentForm) => {
@@ -82,8 +92,23 @@ export default function PayRent() {
   });
 
   const onSubmit = (data: PaymentForm) => {
+    // Ensure we have unit data
+    if (!stats?.unit?.id) {
+      toast({
+        title: "Error",
+        description: "Unable to identify your unit. Please contact support.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     // In a real app, this would integrate with Stripe or another payment processor
-    paymentMutation.mutate(data);
+    const paymentData = {
+      ...data,
+      unitId: stats.unit.id,
+      amount: monthlyRent.toString(),
+    };
+    paymentMutation.mutate(paymentData);
   };
 
   return (
