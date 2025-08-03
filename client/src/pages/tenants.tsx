@@ -20,91 +20,48 @@ export default function Tenants() {
   const { user } = useAuth();
   const [searchTerm, setSearchTerm] = useState("");
 
-  // For now, we'll show a placeholder as the tenants API endpoint doesn't exist yet
-  const { data: tenants = [], isLoading } = useQuery<TenantWithUnit[]>({
+  // Fetch real tenants data from API
+  const { data: tenants = [], isLoading } = useQuery<any[]>({
     queryKey: ["/api/tenants"],
-    enabled: false, // Disable until we implement the endpoint
   });
 
-  // Sample data for demonstration
-  const sampleTenants: TenantWithUnit[] = [
-    {
-      id: "1",
-      name: "John Doe",
-      email: "john.doe@email.com",
-      phone: "+234 803 123 4567",
-      role: "tenant" as const,
-      password: "",
-      profilePhotoUrl: null,
-      createdAt: new Date(),
-      lastLogin: null,
-      unit: {
-        id: "unit1",
-        propertyId: "prop1",
-        unitNumber: "A-101",
-        floor: "1st Floor",
-        type: "apartment" as const,
-        status: "occupied" as const,
-        currentTenantId: "1",
-        rentAmount: "450000",
-        leaseStart: new Date(),
-        leaseEnd: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000),
-        property: {
-          id: "prop1",
-          name: "Sunrise Apartments",
-          address: "123 Victoria Island Road",
-          region: "Victoria Island",
-          location: null,
-          ownerId: "owner1",
-          managerId: user?.id || "",
-          status: "active" as const,
-          createdAt: new Date(),
-        }
-      }
-    },
-    {
-      id: "2",
-      name: "Jane Smith",
-      email: "jane.smith@email.com",
-      phone: "+234 803 765 4321",
-      role: "tenant" as const,
-      password: "",
-      profilePhotoUrl: null,
-      createdAt: new Date(),
-      lastLogin: null,
-      unit: {
-        id: "unit2",
-        propertyId: "prop1",
-        unitNumber: "B-205",
-        floor: "2nd Floor",
-        type: "apartment" as const,
-        status: "occupied" as const,
-        currentTenantId: "2",
-        rentAmount: "520000",
-        leaseStart: new Date(),
-        leaseEnd: new Date(Date.now() + 300 * 24 * 60 * 60 * 1000),
-        property: {
-          id: "prop1",
-          name: "Sunrise Apartments",
-          address: "123 Victoria Island Road",
-          region: "Victoria Island",
-          location: null,
-          ownerId: "owner1",
-          managerId: user?.id || "",
-          status: "active" as const,
-          createdAt: new Date(),
-        }
-      }
-    }
-  ];
+  // No sample data needed - using real API data
 
-  const filteredTenants = sampleTenants.filter((tenant) => {
+  // Transform API data to match component structure and filter
+  const transformedTenants = tenants.map(tenant => ({
+    id: tenant.id,
+    name: tenant.name,
+    email: tenant.email,
+    phone: tenant.phone,
+    role: tenant.role,
+    profilePhotoUrl: tenant.profilePhotoUrl,
+    createdAt: new Date(tenant.createdAt),
+    lastLogin: tenant.lastLogin ? new Date(tenant.lastLogin) : null,
+    unit: tenant.unitId ? {
+      id: tenant.unitId,
+      unitNumber: tenant.unitNumber,
+      floor: tenant.floor,
+      type: tenant.type,
+      status: tenant.status,
+      rentAmount: tenant.rentAmount,
+      leaseStart: tenant.leaseStart ? new Date(tenant.leaseStart) : null,
+      leaseEnd: tenant.leaseEnd ? new Date(tenant.leaseEnd) : null,
+      property: {
+        id: tenant.propertyId,
+        name: tenant.propertyName,
+        address: tenant.propertyAddress,
+        region: tenant.propertyRegion,
+      }
+    } : undefined
+  }));
+
+  const filteredTenants = transformedTenants.filter((tenant) => {
     const searchLower = searchTerm.toLowerCase();
     return (
       tenant.name.toLowerCase().includes(searchLower) ||
       tenant.email.toLowerCase().includes(searchLower) ||
       (tenant.unit?.unitNumber?.toLowerCase().includes(searchLower)) ||
-      (tenant.unit?.property?.name.toLowerCase().includes(searchLower))
+      (tenant.unit?.property?.name?.toLowerCase().includes(searchLower))
     );
   });
 
@@ -187,7 +144,7 @@ export default function Tenants() {
           <Card>
             <CardContent className="p-3 text-center">
               <Users className="w-5 h-5 text-manager mx-auto mb-1" />
-              <p className="text-lg font-bold text-gray-900">{sampleTenants.length}</p>
+              <p className="text-lg font-bold text-gray-900">{transformedTenants.length}</p>
               <p className="text-xs text-gray-600">Total</p>
             </CardContent>
           </Card>
@@ -196,7 +153,7 @@ export default function Tenants() {
             <CardContent className="p-3 text-center">
               <div className="w-5 h-5 bg-green-600 rounded-full mx-auto mb-1"></div>
               <p className="text-lg font-bold text-gray-900">
-                {sampleTenants.filter(t => getLeaseStatus(t.unit?.leaseEnd || undefined).status === "Active").length}
+                {transformedTenants.filter(t => getLeaseStatus(t.unit?.leaseEnd || undefined).status === "Active").length}
               </p>
               <p className="text-xs text-gray-600">Active</p>
             </CardContent>
@@ -206,7 +163,7 @@ export default function Tenants() {
             <CardContent className="p-3 text-center">
               <div className="w-5 h-5 bg-warning rounded-full mx-auto mb-1"></div>
               <p className="text-lg font-bold text-gray-900">
-                {sampleTenants.filter(t => getLeaseStatus(t.unit?.leaseEnd || undefined).status === "Expiring Soon").length}
+                {transformedTenants.filter(t => getLeaseStatus(t.unit?.leaseEnd || undefined).status === "Expiring Soon").length}
               </p>
               <p className="text-xs text-gray-600">Expiring</p>
             </CardContent>
@@ -249,12 +206,14 @@ export default function Tenants() {
                             <h3 className="font-semibold text-gray-900 truncate">
                               {tenant.name}
                             </h3>
-                            <div className="flex items-center text-sm text-gray-600 mb-1">
-                              <MapPin className="w-3 h-3 mr-1" />
-                              <span className="truncate">
-                                {tenant.unit?.property?.name} - Unit {tenant.unit?.unitNumber}
-                              </span>
-                            </div>
+                            {tenant.unit && (
+                              <div className="flex items-center text-sm text-gray-600 mb-1">
+                                <MapPin className="w-3 h-3 mr-1" />
+                                <span className="truncate">
+                                  {tenant.unit?.property?.name} - Unit {tenant.unit?.unitNumber}
+                                </span>
+                              </div>
+                            )}
                           </div>
                           <Badge className={`${leaseStatus.className} text-white text-xs`}>
                             {leaseStatus.status}
@@ -274,7 +233,7 @@ export default function Tenants() {
                         
                         <div className="flex justify-between items-center mt-3 pt-3 border-t border-gray-100">
                           <span className="text-sm font-medium text-gray-900">
-                            ₦{parseFloat(tenant.unit?.rentAmount || "0").toLocaleString()}/month
+                            {tenant.unit?.rentAmount ? `₦${parseFloat(tenant.unit.rentAmount).toLocaleString()}/month` : "No unit assigned"}
                           </span>
                           <div className="flex space-x-2">
                             <Button variant="outline" size="sm">

@@ -38,6 +38,8 @@ export interface IStorage {
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User>;
+  getTenants(): Promise<any[]>;
+  getTenantsByManager(managerId: string): Promise<any[]>;
 
   // Property methods
   getProperties(): Promise<Property[]>;
@@ -132,6 +134,74 @@ export class DatabaseStorage implements IStorage {
       .where(eq(users.id, id))
       .returning();
     return user;
+  }
+
+  async getTenants(): Promise<any[]> {
+    const tenants = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        phone: users.phone,
+        role: users.role,
+        profilePhotoUrl: users.profilePhotoUrl,
+        createdAt: users.createdAt,
+        lastLogin: users.lastLogin,
+        unitId: units.id,
+        unitNumber: units.unitNumber,
+        floor: units.floor,
+        type: units.type,
+        status: units.status,
+        rentAmount: units.rentAmount,
+        leaseStart: units.leaseStart,
+        leaseEnd: units.leaseEnd,
+        propertyId: properties.id,
+        propertyName: properties.name,
+        propertyAddress: properties.address,
+        propertyRegion: properties.region,
+        managerId: properties.managerId,
+      })
+      .from(users)
+      .leftJoin(units, eq(users.id, units.currentTenantId))
+      .leftJoin(properties, eq(units.propertyId, properties.id))
+      .where(eq(users.role, "tenant"))
+      .orderBy(desc(users.createdAt));
+
+    return tenants;
+  }
+
+  async getTenantsByManager(managerId: string): Promise<any[]> {
+    const tenants = await db
+      .select({
+        id: users.id,
+        name: users.name,
+        email: users.email,
+        phone: users.phone,
+        role: users.role,
+        profilePhotoUrl: users.profilePhotoUrl,
+        createdAt: users.createdAt,
+        lastLogin: users.lastLogin,
+        unitId: units.id,
+        unitNumber: units.unitNumber,
+        floor: units.floor,
+        type: units.type,
+        status: units.status,
+        rentAmount: units.rentAmount,
+        leaseStart: units.leaseStart,
+        leaseEnd: units.leaseEnd,
+        propertyId: properties.id,
+        propertyName: properties.name,
+        propertyAddress: properties.address,
+        propertyRegion: properties.region,
+        managerId: properties.managerId,
+      })
+      .from(users)
+      .leftJoin(units, eq(users.id, units.currentTenantId))
+      .leftJoin(properties, eq(units.propertyId, properties.id))
+      .where(and(eq(users.role, "tenant"), eq(properties.managerId, managerId)))
+      .orderBy(desc(users.createdAt));
+
+    return tenants;
   }
 
   // Property methods

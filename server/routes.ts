@@ -333,6 +333,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Tenants routes
+  app.get("/api/tenants", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      
+      let tenants;
+      if (req.user.role === "property_manager") {
+        tenants = await storage.getTenantsByManager(req.user.id);
+      } else if (req.user.role === "landlord") {
+        // For landlords, get tenants from their properties
+        tenants = await storage.getTenants();
+        // Filter to only show tenants from landlord's properties
+        tenants = tenants.filter(tenant => tenant.managerId === null || tenant.managerId === req.user.id);
+      } else {
+        tenants = await storage.getTenants();
+      }
+      
+      res.json(tenants);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // Dashboard stats
   app.get("/api/dashboard/stats", async (req, res, next) => {
     try {
