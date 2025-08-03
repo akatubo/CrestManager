@@ -43,7 +43,7 @@ export default function SubmitMaintenance() {
       title: "",
       description: "",
       category: "",
-      priority: "medium",
+      priority: "medium" as const,
       location: "",
       unitId: stats?.unit?.id || "",
       propertyId: stats?.unit?.propertyId || "",
@@ -131,7 +131,7 @@ export default function SubmitMaintenance() {
       return;
     }
 
-    // Create the request data with proper validation
+    // Create the request data without the fields that are auto-generated
     const submitData = {
       title: data.title,
       description: data.description,
@@ -141,6 +141,8 @@ export default function SubmitMaintenance() {
       unitId: stats.unit.id,
       propertyId: stats.unit.propertyId,
       photos: uploadedFiles || [],
+      // Don't send requestedBy - it gets set on the server
+      // Don't send id, createdAt, closedAt, assignedTo - they're auto-generated
     };
 
     console.log("Submitting maintenance request:", submitData);
@@ -329,10 +331,17 @@ export default function SubmitMaintenance() {
 
           {/* Debug info */}
           <div className="text-xs text-gray-500 p-2 bg-gray-50 rounded">
+            <p><strong>Debug Info:</strong></p>
             <p>Unit ID: {stats?.unit?.id || "Not loaded"}</p>
-            <p>Form Valid: {form.formState.isValid ? "Yes" : "No"}</p>
-            <p>Title: {form.watch("title") || "Empty"}</p>
-            <p>Category: {form.watch("category") || "Empty"}</p>
+            <p>Form Valid: {form.formState.isValid ? "✅ Yes" : "❌ No"}</p>
+            <p>Title: "{form.watch("title") || "Empty"}"</p>
+            <p>Category: "{form.watch("category") || "Empty"}"</p>
+            <p>Description: "{form.watch("description") || "Empty"}"</p>
+            <p>Location: "{form.watch("location") || "Empty"}"</p>
+            <p>Priority: "{form.watch("priority") || "medium"}"</p>
+            {Object.keys(form.formState.errors).length > 0 && (
+              <p>Errors: {JSON.stringify(form.formState.errors)}</p>
+            )}
           </div>
 
           {/* Submit Button */}
