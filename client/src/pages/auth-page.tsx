@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Building, Eye, EyeOff } from "lucide-react";
-import UppercrestLogo from "@/assets/uppercrest-logo.svg";
+import CowrisLogo from "@/assets/cowris-logo.jpg";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { insertUserSchema } from "@shared/schema";
@@ -87,13 +87,13 @@ export default function AuthPage() {
         <div className="bg-primary text-white p-8 text-center">
           <div className="flex justify-center mb-4">
             <img 
-              src={UppercrestLogo} 
-              alt="Uppercrest Limited" 
-              className="h-16 w-auto filter brightness-0 invert"
+              src={CowrisLogo} 
+              alt="CowrisProManager" 
+              className="h-16 w-auto rounded-lg"
             />
           </div>
-          <h1 className="text-2xl font-bold mb-2">Property Management System</h1>
-          <p className="text-blue-100">Streamline your property operations</p>
+          <h1 className="text-2xl font-bold mb-2">CowrisProManager</h1>
+          <p className="text-blue-100">Advanced Property Management Platform</p>
         </div>
 
         {/* Auth Forms */}

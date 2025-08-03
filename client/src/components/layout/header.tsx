@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Bell } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Notification } from "@shared/schema";
-import UppercrestLogo from "@/assets/uppercrest-logo.svg";
+import CowrisLogo from "@/assets/cowris-logo.jpg";
 
 interface HeaderProps {
   title: string;
@@ -56,9 +56,9 @@ export function Header({
         )}
         <div className="flex items-center">
           <img 
-            src={UppercrestLogo} 
-            alt="Uppercrest" 
-            className="h-8 w-auto filter brightness-0 invert mr-3"
+            src={CowrisLogo} 
+            alt="CowrisProManager" 
+            className="h-8 w-auto mr-3 rounded-sm"
           />
           <div>
             <h1 className="text-lg font-semibold">{title}</h1>

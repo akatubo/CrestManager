@@ -1,8 +1,8 @@
-# Property Management System
+# CowrisProManager
 
 ## Overview
 
-This is a full-stack property management application built with React/TypeScript frontend and Express.js backend. The system supports multiple user roles including property managers, tenants, maintenance staff, and landlords, providing comprehensive property and tenant management capabilities.
+CowrisProManager is a full-stack property management application built with React/TypeScript frontend and Express.js backend. Developed by Cowris Technologies Limited, the system supports multiple user roles including property managers, tenants, maintenance staff, and landlords, providing comprehensive property and tenant management capabilities.
 
 ## User Preferences
 
