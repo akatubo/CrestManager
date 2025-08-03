@@ -83,29 +83,35 @@ export default function TenantDashboard() {
             </Card>
           </Link>
 
-          <Card className="hover:shadow-md transition-shadow cursor-pointer">
-            <CardContent className="p-4 text-center">
-              <MessageCircle className="w-8 h-8 text-manager mx-auto mb-2" />
-              <p className="text-sm font-medium text-gray-900">Messages</p>
-              <p className="text-xs text-gray-600">Contact Manager</p>
-            </CardContent>
-          </Card>
+          <Link href="/tenant/messages">
+            <Card className="hover:shadow-md transition-shadow cursor-pointer">
+              <CardContent className="p-4 text-center">
+                <MessageCircle className="w-8 h-8 text-manager mx-auto mb-2" />
+                <p className="text-sm font-medium text-gray-900">Messages</p>
+                <p className="text-xs text-gray-600">Contact Manager</p>
+              </CardContent>
+            </Card>
+          </Link>
 
-          <Card className="hover:shadow-md transition-shadow cursor-pointer">
-            <CardContent className="p-4 text-center">
-              <FileText className="w-8 h-8 text-info mx-auto mb-2" />
-              <p className="text-sm font-medium text-gray-900">Payment History</p>
-              <p className="text-xs text-gray-600">View Receipts</p>
-            </CardContent>
-          </Card>
+          <Link href="/tenant/payments">
+            <Card className="hover:shadow-md transition-shadow cursor-pointer">
+              <CardContent className="p-4 text-center">
+                <FileText className="w-8 h-8 text-info mx-auto mb-2" />
+                <p className="text-sm font-medium text-gray-900">Payment History</p>
+                <p className="text-xs text-gray-600">View Receipts</p>
+              </CardContent>
+            </Card>
+          </Link>
 
-          <Card className="hover:shadow-md transition-shadow cursor-pointer">
-            <CardContent className="p-4 text-center">
-              <FileText className="w-8 h-8 text-landlord mx-auto mb-2" />
-              <p className="text-sm font-medium text-gray-900">Lease Details</p>
-              <p className="text-xs text-gray-600">View Agreement</p>
-            </CardContent>
-          </Card>
+          <Link href="/tenant/lease">
+            <Card className="hover:shadow-md transition-shadow cursor-pointer">
+              <CardContent className="p-4 text-center">
+                <FileText className="w-8 h-8 text-landlord mx-auto mb-2" />
+                <p className="text-sm font-medium text-gray-900">Lease Details</p>
+                <p className="text-xs text-gray-600">View Agreement</p>
+              </CardContent>
+            </Card>
+          </Link>
         </div>
 
         {/* Recent Activity */}
