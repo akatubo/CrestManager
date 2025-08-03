@@ -321,6 +321,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Mark message as read
+  app.patch("/api/messages/:id/read", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      
+      const message = await storage.updateMessage(req.params.id, { isRead: true });
+      res.json(message);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // Dashboard stats
   app.get("/api/dashboard/stats", async (req, res, next) => {
     try {

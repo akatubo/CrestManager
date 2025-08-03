@@ -23,6 +23,7 @@ import LandlordDashboard from "@/pages/landlord-dashboard";
 import LandlordReports from "@/pages/landlord-reports";
 import LandlordSettings from "@/pages/landlord-settings";
 import ManagerDashboard from "@/pages/manager-dashboard";
+import PropertyManagerMessages from "@/pages/property-manager-messages";
 import MaintenanceStaffDashboard from "@/pages/maintenance-staff-dashboard";
 import Notifications from "@/pages/notifications";
 import Reports from "@/pages/reports";
@@ -47,6 +48,7 @@ function Router() {
       <ProtectedRoute path="/landlord/reports" component={LandlordReports} />
       <ProtectedRoute path="/landlord/settings" component={LandlordSettings} />
       <ProtectedRoute path="/manager" component={ManagerDashboard} />
+      <ProtectedRoute path="/manager/messages" component={PropertyManagerMessages} />
       <ProtectedRoute path="/maintenance-staff" component={MaintenanceStaffDashboard} />
       <ProtectedRoute path="/notifications" component={Notifications} />
       <ProtectedRoute path="/reports" component={Reports} />

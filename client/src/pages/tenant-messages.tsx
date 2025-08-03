@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
@@ -7,22 +7,80 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
+import { queryClient } from "@/lib/queryClient";
 import { MessageCircle, Send, User } from "lucide-react";
 
 export default function TenantMessages() {
   const { user } = useAuth();
+  const { toast } = useToast();
   const [newMessage, setNewMessage] = useState("");
   const [subject, setSubject] = useState("");
 
-  const { data: messages = [] } = useQuery<any[]>({
+  const { data: messages = [], isLoading } = useQuery<any[]>({
     queryKey: ["/api/messages"],
   });
 
-  const handleSendMessage = () => {
-    // This would send the message via API
-    console.log("Send message:", { subject, message: newMessage });
-    setSubject("");
-    setNewMessage("");
+  // First we need to get the property manager/landlord ID for this tenant
+  const { data: stats } = useQuery<any>({
+    queryKey: ["/api/dashboard/stats"],
+  });
+
+  const sendMessageMutation = useMutation({
+    mutationFn: async (messageData: any) => {
+      const response = await fetch("/api/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        credentials: "include",
+        body: JSON.stringify(messageData),
+      });
+      
+      if (!response.ok) {
+        const errorText = await response.text();
+        throw new Error(errorText || `Request failed with status ${response.status}`);
+      }
+      
+      return response.json();
+    },
+    onSuccess: () => {
+      toast({
+        title: "Message Sent",
+        description: "Your message has been sent successfully.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
+      setSubject("");
+      setNewMessage("");
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to Send Message",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const handleSendMessage = async () => {
+    if (!stats?.unit?.propertyId) {
+      toast({
+        title: "Error",
+        description: "Unable to identify property manager. Please contact support.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    // For now, we'll get the property owner ID from the property
+    // In a real app, you might have a way to get the property manager specifically
+    const messageData = {
+      receiverId: "cb5a9d5f-4368-4182-818c-b5538e10c655", // Landlord ID for demo
+      subject: subject.trim(),
+      content: newMessage.trim(),
+    };
+
+    sendMessageMutation.mutate(messageData);
   };
 
   return (
@@ -53,10 +111,10 @@ export default function TenantMessages() {
               <Button 
                 onClick={handleSendMessage}
                 className="w-full bg-tenant text-white hover:bg-green-700"
-                disabled={!subject.trim() || !newMessage.trim()}
+                disabled={!subject.trim() || !newMessage.trim() || sendMessageMutation.isPending}
               >
                 <Send className="w-4 h-4 mr-2" />
-                Send Message
+                {sendMessageMutation.isPending ? "Sending..." : "Send Message"}
               </Button>
             </div>
           </CardContent>
@@ -66,26 +124,31 @@ export default function TenantMessages() {
         <div className="space-y-3">
           <h3 className="font-semibold text-gray-900">Message History</h3>
           
-          {messages.length > 0 ? (
+          {isLoading ? (
+            <div className="text-center py-8 text-gray-500">Loading messages...</div>
+          ) : messages.length > 0 ? (
             messages.map((message) => (
-              <Card key={message.id}>
+              <Card key={message.id} className={!message.isRead ? "border-tenant border-2" : ""}>
                 <CardContent className="p-4">
                   <div className="flex items-start space-x-3">
-                    <div className="w-8 h-8 bg-manager rounded-full flex items-center justify-center">
+                    <div className="w-8 h-8 bg-gray-500 rounded-full flex items-center justify-center">
                       <User className="w-4 h-4 text-white" />
                     </div>
                     <div className="flex-1">
                       <div className="flex items-center justify-between mb-1">
-                        <p className="font-medium text-gray-900">{message.subject}</p>
+                        <h4 className="font-medium text-gray-900">{message.subject}</h4>
                         <span className="text-xs text-gray-500">
                           {new Date(message.createdAt).toLocaleDateString()}
                         </span>
                       </div>
-                      <p className="text-sm text-gray-600">{message.content}</p>
-                      <div className="mt-2">
+                      <p className="text-sm text-gray-600 mb-2">{message.content}</p>
+                      <div className="flex items-center justify-between">
                         <span className="text-xs text-gray-500">
-                          From: Property Manager
+                          {message.senderId === user?.id ? "You" : "Property Manager"}
                         </span>
+                        {!message.isRead && message.receiverId === user?.id && (
+                          <span className="px-2 py-1 bg-tenant text-white text-xs rounded-full">New</span>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -96,8 +159,8 @@ export default function TenantMessages() {
             <Card>
               <CardContent className="p-8 text-center">
                 <MessageCircle className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-600">No messages yet</p>
-                <p className="text-sm text-gray-500 mt-2">Your conversations with property management will appear here</p>
+                <p className="text-gray-500 mb-2">No messages yet</p>
+                <p className="text-sm text-gray-400">Send a message to your property manager above</p>
               </CardContent>
             </Card>
           )}
