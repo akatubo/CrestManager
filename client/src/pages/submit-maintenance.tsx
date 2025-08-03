@@ -60,9 +60,33 @@ export default function SubmitMaintenance() {
 
   const maintenanceMutation = useMutation({
     mutationFn: async (data: any) => {
-      // Use apiRequest which handles authentication properly
-      const response = await apiRequest("POST", "/api/maintenance", data);
-      return response.json();
+      console.log("Making API request with data:", data);
+      try {
+        // Use fetch with credentials for authentication
+        const response = await fetch("/api/maintenance", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          credentials: "include",
+          body: JSON.stringify(data),
+        });
+        
+        console.log("API response status:", response.status);
+        
+        if (!response.ok) {
+          const errorText = await response.text();
+          console.error("API error response:", errorText);
+          throw new Error(errorText || `Request failed with status ${response.status}`);
+        }
+        
+        const result = await response.json();
+        console.log("API success response:", result);
+        return result;
+      } catch (error) {
+        console.error("API request error:", error);
+        throw error;
+      }
     },
     onSuccess: () => {
       toast({
@@ -73,15 +97,20 @@ export default function SubmitMaintenance() {
       setLocation("/tenant");
     },
     onError: (error: Error) => {
+      console.error("Maintenance request submission error:", error);
       toast({
         title: "Submission Failed",
-        description: error.message,
+        description: error.message || "Failed to submit request. Please try again.",
         variant: "destructive",
       });
     },
   });
 
   const onSubmit = (data: MaintenanceForm) => {
+    console.log("Form submitted with data:", data);
+    console.log("Stats data:", stats);
+    console.log("Form errors:", form.formState.errors);
+    
     // Ensure we have unit and property data
     if (!stats?.unit?.id) {
       toast({
@@ -92,15 +121,29 @@ export default function SubmitMaintenance() {
       return;
     }
 
+    // Validate required fields
+    if (!data.title || !data.description || !data.category || !data.location) {
+      toast({
+        title: "Missing Information",
+        description: "Please fill in all required fields.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     // Create the request data with proper validation
     const submitData = {
-      ...data,
+      title: data.title,
+      description: data.description,
+      category: data.category,
+      priority: data.priority || "medium",
+      location: data.location,
       unitId: stats.unit.id,
       propertyId: stats.unit.propertyId,
       photos: uploadedFiles || [],
     };
 
-    console.log("Submitting maintenance request:", submitData); // Debug log
+    console.log("Submitting maintenance request:", submitData);
     maintenanceMutation.mutate(submitData);
   };
 
@@ -283,6 +326,14 @@ export default function SubmitMaintenance() {
               </div>
             </CardContent>
           </Card>
+
+          {/* Debug info */}
+          <div className="text-xs text-gray-500 p-2 bg-gray-50 rounded">
+            <p>Unit ID: {stats?.unit?.id || "Not loaded"}</p>
+            <p>Form Valid: {form.formState.isValid ? "Yes" : "No"}</p>
+            <p>Title: {form.watch("title") || "Empty"}</p>
+            <p>Category: {form.watch("category") || "Empty"}</p>
+          </div>
 
           {/* Submit Button */}
           <Button
