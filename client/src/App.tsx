@@ -28,6 +28,11 @@ import MaintenanceStaffDashboard from "@/pages/maintenance-staff-dashboard";
 import Notifications from "@/pages/notifications";
 import Reports from "@/pages/reports";
 import Tenants from "@/pages/tenants";
+import WorkOrders from "@/pages/work-orders";
+import Map from "@/pages/map"; 
+import HistoryPage from "@/pages/history";
+import AddUnit from "@/pages/add-unit";
+import AddTenant from "@/pages/add-tenant";
 
 function Router() {
   return (
@@ -53,6 +58,11 @@ function Router() {
       <ProtectedRoute path="/notifications" component={Notifications} />
       <ProtectedRoute path="/reports" component={Reports} />
       <ProtectedRoute path="/tenants" component={Tenants} />
+      <ProtectedRoute path="/work-orders" component={WorkOrders} />
+      <ProtectedRoute path="/map" component={Map} />
+      <ProtectedRoute path="/history" component={HistoryPage} />
+      <ProtectedRoute path="/add-unit" component={AddUnit} />
+      <ProtectedRoute path="/add-tenant" component={AddTenant} />
       <Route path="/auth" component={AuthPage} />
       <Route component={NotFound} />
     </Switch>

@@ -131,6 +131,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.patch("/api/units/:id", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager") return res.sendStatus(403);
+
+      const unit = await storage.updateUnit(req.params.id, req.body);
+      res.json(unit);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // Maintenance requests routes
   app.get("/api/maintenance", async (req, res, next) => {
     try {

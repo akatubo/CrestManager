@@ -1,4 +1,4 @@
-import { useParams } from "wouter";
+import { useParams, Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
@@ -157,10 +157,12 @@ export default function PropertyDetails() {
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
             <h3 className="font-semibold text-gray-900">Units</h3>
             {user?.role === "property_manager" && (
-              <Button size="sm" variant="outline" className="text-manager border-manager">
-                <Plus className="w-4 h-4 mr-1" />
-                Add Unit
-              </Button>
+              <Link href="/add-unit">
+                <Button size="sm" variant="outline" className="text-manager border-manager" data-testid="button-add-unit">
+                  <Plus className="w-4 h-4 mr-1" />
+                  Add Unit
+                </Button>
+              </Link>
             )}
           </div>
           <div className="divide-y divide-gray-200">

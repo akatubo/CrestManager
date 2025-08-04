@@ -119,10 +119,12 @@ export default function Tenants() {
         showBack={true}
         action={
           user?.role === "property_manager" ? (
-            <Button size="sm" className="bg-manager text-white">
-              <Plus className="w-4 h-4 mr-1" />
-              Add
-            </Button>
+            <Link href="/add-tenant">
+              <Button size="sm" className="bg-manager text-white" data-testid="button-add-tenant">
+                <Plus className="w-4 h-4 mr-1" />
+                Add
+              </Button>
+            </Link>
           ) : undefined
         }
       />
