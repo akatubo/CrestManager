@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { ChevronRight, Camera, Phone, MessageCircle } from "lucide-react";
+import { AssignModal } from "./assign-modal";
 import type { MaintenanceRequest } from "@shared/schema";
 
 interface MaintenanceCardProps {
@@ -104,14 +105,15 @@ export function MaintenanceCard({ request }: MaintenanceCardProps) {
     if (user?.role === "property_manager") {
       if (request.status === "open") {
         return (
-          <Button
-            size="sm"
-            onClick={handleAssign}
-            disabled={assignMutation.isPending}
-            className="bg-manager text-white"
-          >
-            Assign
-          </Button>
+          <AssignModal request={request}>
+            <Button
+              size="sm"
+              className="bg-manager text-white"
+              data-testid="button-assign-maintenance"
+            >
+              Assign
+            </Button>
+          </AssignModal>
         );
       }
     }

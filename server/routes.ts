@@ -368,6 +368,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.get("/api/users/:role", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager") return res.sendStatus(403);
+      
+      const users = await storage.getUsersByRole(req.params.role);
+      res.json(users);
+    } catch (error) {
+      next(error);
+    }
+  });
+
   // Dashboard stats
   app.get("/api/dashboard/stats", async (req, res, next) => {
     try {
