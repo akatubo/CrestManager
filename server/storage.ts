@@ -321,6 +321,30 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(maintenanceRequests.createdAt));
   }
 
+  async getMaintenanceRequestsByManager(managerId: string): Promise<MaintenanceRequest[]> {
+    return await db
+      .select({
+        id: maintenanceRequests.id,
+        unitId: maintenanceRequests.unitId,
+        propertyId: maintenanceRequests.propertyId,
+        requestedBy: maintenanceRequests.requestedBy,
+        assignedTo: maintenanceRequests.assignedTo,
+        title: maintenanceRequests.title,
+        description: maintenanceRequests.description,
+        category: maintenanceRequests.category,
+        priority: maintenanceRequests.priority,
+        status: maintenanceRequests.status,
+        photos: maintenanceRequests.photos,
+        location: maintenanceRequests.location,
+        createdAt: maintenanceRequests.createdAt,
+        closedAt: maintenanceRequests.closedAt,
+      })
+      .from(maintenanceRequests)
+      .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
+      .where(eq(properties.managerId, managerId))
+      .orderBy(desc(maintenanceRequests.createdAt));
+  }
+
   async getMaintenanceRequest(id: string): Promise<MaintenanceRequest | undefined> {
     const [request] = await db
       .select()

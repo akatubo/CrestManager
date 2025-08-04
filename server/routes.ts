@@ -153,6 +153,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         requests = await storage.getMaintenanceRequestsByTenant(req.user.id);
       } else if (req.user.role === "maintenance_staff") {
         requests = await storage.getMaintenanceRequestsByAssignee(req.user.id);
+      } else if (req.user.role === "property_manager") {
+        requests = await storage.getMaintenanceRequestsByManager(req.user.id);
       } else {
         requests = await storage.getMaintenanceRequests();
       }
