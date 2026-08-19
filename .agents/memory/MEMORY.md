@@ -1,0 +1,1 @@
+- [Database connection quirk](database-connection.md) — verify managed PostgreSQL access before applying schema changes; do not add startup-time DDL.

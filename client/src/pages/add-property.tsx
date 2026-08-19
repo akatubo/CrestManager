@@ -16,6 +16,7 @@ import { insertPropertySchema } from "@shared/schema";
 import { Building, Hotel, Home, KeyRound } from "lucide-react";
 
 const propertyFormSchema = insertPropertySchema.extend({
+  ownerId: z.string().optional(),
   location: z.object({
     lat: z.number(),
     lng: z.number(),
@@ -104,6 +105,14 @@ export default function AddProperty() {
   });
 
   const onSubmit = (data: PropertyFormData) => {
+    if (user?.role === "property_manager" && !data.ownerId) {
+      toast({
+        title: "Select a property owner",
+        description: "Choose the owner before creating this property.",
+        variant: "destructive",
+      });
+      return;
+    }
     createPropertyMutation.mutate(data);
   };
 
