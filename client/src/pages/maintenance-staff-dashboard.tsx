@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
@@ -71,10 +72,12 @@ export default function MaintenanceStaffDashboard() {
           <CardContent className="p-4">
             <div className="flex items-center justify-between mb-3">
               <h3 className="font-semibold text-gray-900">Today's Route</h3>
-              <Button size="sm" variant="outline" className="text-maintenance border-maintenance">
-                <MapPin className="w-4 h-4 mr-1" />
-                View Map
-              </Button>
+              <Link href="/map">
+                <Button size="sm" variant="outline" className="text-maintenance border-maintenance">
+                  <MapPin className="w-4 h-4 mr-1" />
+                  View Map
+                </Button>
+              </Link>
             </div>
             
             <div className="bg-gray-100 rounded-lg h-32 flex items-center justify-center mb-3">
@@ -85,10 +88,12 @@ export default function MaintenanceStaffDashboard() {
               </div>
             </div>
             
-            <Button className="w-full bg-maintenance text-white hover:bg-orange-600">
-              <Navigation className="w-4 h-4 mr-2" />
-              Start Navigation
-            </Button>
+            <Link href="/work-orders">
+              <Button className="w-full bg-maintenance text-white hover:bg-orange-600">
+                <Navigation className="w-4 h-4 mr-2" />
+                Open Work Orders
+              </Button>
+            </Link>
           </CardContent>
         </Card>
 
@@ -115,99 +120,7 @@ export default function MaintenanceStaffDashboard() {
             ) : (
               workOrders.slice(0, 5).map((order) => (
                 <div key={order.id} className="p-4">
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex-1">
-                      <div className="flex items-center mb-2 space-x-2">
-                        <Badge className={`priority-${order.priority} text-xs`}>
-                          {order.priority === "high" ? "High Priority" : 
-                           order.priority === "medium" ? "Medium Priority" : "Low Priority"}
-                        </Badge>
-                        <Badge className={`status-${order.status.replace("_", "-")} text-xs`}>
-                          {order.status === "open" ? "Assigned" :
-                           order.status === "in_progress" ? "In Progress" : "Completed"}
-                        </Badge>
-                      </div>
-                      <h4 className="font-semibold text-gray-900">{order.title}</h4>
-                      <p className="text-sm text-gray-600">Unit Details • Property Name</p>
-                      <p className="text-xs text-gray-500 mt-1">
-                        {order.status === "open" ? "Assigned" : "Started"} {" "}
-                        {new Date(order.createdAt).toLocaleDateString()} • Est. 2 hours
-                      </p>
-                    </div>
-                    <div className="flex flex-col space-y-2">
-                      {order.status === "open" && (
-                        <Button size="sm" className="bg-info text-white text-xs">
-                          Start Work
-                        </Button>
-                      )}
-                      {order.status === "in_progress" && (
-                        <Button size="sm" className="bg-success text-white text-xs">
-                          Complete
-                        </Button>
-                      )}
-                      {order.status === "closed" && (
-                        <Badge className="status-closed text-xs">
-                          <CheckCircle className="w-3 h-3 mr-1" />
-                          Done
-                        </Badge>
-                      )}
-                      <Button variant="outline" size="sm" className="text-xs">
-                        View Details
-                      </Button>
-                    </div>
-                  </div>
-                  <p className="text-sm text-gray-700 mb-3">{order.description}</p>
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center text-xs text-gray-500">
-                      {order.status === "in_progress" ? (
-                        <>
-                          <Clock className="w-3 h-3 mr-1" />
-                          <span>60% Complete</span>
-                        </>
-                      ) : order.status === "closed" ? (
-                        <>
-                          <CheckCircle className="w-3 h-3 mr-1" />
-                          <span>Tenant Satisfied</span>
-                        </>
-                      ) : (
-                        <>
-                          <MapPin className="w-3 h-3 mr-1" />
-                          <span>2.3 km away</span>
-                        </>
-                      )}
-                    </div>
-                    <div className="flex space-x-2">
-                      {order.status !== "closed" && (
-                        <>
-                          <Button variant="ghost" size="sm" className="text-maintenance text-xs p-1">
-                            <Phone className="w-3 h-3 mr-1" />
-                            Call
-                          </Button>
-                          <Button variant="ghost" size="sm" className="text-maintenance text-xs p-1">
-                            <MessageCircle className="w-3 h-3 mr-1" />
-                            Message
-                          </Button>
-                        </>
-                      )}
-                      {order.status === "in_progress" && (
-                        <>
-                          <Button variant="ghost" size="sm" className="text-maintenance text-xs p-1">
-                            <Camera className="w-3 h-3 mr-1" />
-                            Photo
-                          </Button>
-                          <Button variant="ghost" size="sm" className="text-maintenance text-xs p-1">
-                            <FileText className="w-3 h-3 mr-1" />
-                            Notes
-                          </Button>
-                        </>
-                      )}
-                      {order.status === "closed" && (
-                        <span className="text-xs text-gray-500">
-                          Cost: ₦5,000
-                        </span>
-                      )}
-                    </div>
-                  </div>
+                  <MaintenanceCard request={order} />
                 </div>
               ))
             )}

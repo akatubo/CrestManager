@@ -30,9 +30,8 @@ export function AssignModal({ request, children }: AssignModalProps) {
     mutationFn: async () => {
       if (!selectedStaff) throw new Error("Please select a maintenance staff member");
       
-      return apiRequest(`/api/maintenance/${request.id}`, "PATCH", { 
+      return apiRequest("PATCH", `/api/maintenance/${request.id}`, {
         assignedTo: selectedStaff,
-        status: "in_progress" 
       });
     },
     onSuccess: () => {

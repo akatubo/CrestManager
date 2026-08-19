@@ -22,7 +22,7 @@ import {
   type InsertNotification,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, and, desc, count, sql } from "drizzle-orm";
+import { eq, and, desc, count, isNull, sql } from "drizzle-orm";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
 import MemoryStore from "memorystore";
@@ -37,6 +37,13 @@ export interface IStorage {
   getUserByEmail(email: string): Promise<User | undefined>;
   getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
+  createTenantAndAssignUnit(input: {
+    tenant: InsertUser;
+    unitId: string;
+    managerId: string;
+    leaseStart: Date | null;
+    leaseEnd: Date | null;
+  }): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User>;
   getTenants(): Promise<any[]>;
   getTenantsByManager(managerId: string): Promise<any[]>;
@@ -52,6 +59,7 @@ export interface IStorage {
   // Unit methods
   getUnits(): Promise<Unit[]>;
   getUnitsByProperty(propertyId: string): Promise<Unit[]>;
+  getUnitByTenant(tenantId: string): Promise<Unit | undefined>;
   getUnit(id: string): Promise<Unit | undefined>;
   createUnit(unit: InsertUnit): Promise<Unit>;
   updateUnit(id: string, updates: Partial<Unit>): Promise<Unit>;
@@ -125,6 +133,57 @@ export class DatabaseStorage implements IStorage {
       .values(insertUser)
       .returning();
     return user;
+  }
+
+  async createTenantAndAssignUnit(input: {
+    tenant: InsertUser;
+    unitId: string;
+    managerId: string;
+    leaseStart: Date | null;
+    leaseEnd: Date | null;
+  }): Promise<User> {
+    return db.transaction(async (tx) => {
+      const [availableUnit] = await tx
+        .select({ id: units.id })
+        .from(units)
+        .innerJoin(properties, eq(units.propertyId, properties.id))
+        .where(and(
+          eq(units.id, input.unitId),
+          eq(properties.managerId, input.managerId),
+          eq(units.status, "vacant"),
+          isNull(units.currentTenantId),
+        ));
+
+      if (!availableUnit) {
+        throw new Error("UNIT_NOT_AVAILABLE");
+      }
+
+      const [tenant] = await tx
+        .insert(users)
+        .values(input.tenant)
+        .returning();
+
+      const [assignedUnit] = await tx
+        .update(units)
+        .set({
+          currentTenantId: tenant.id,
+          status: "occupied",
+          leaseStart: input.leaseStart,
+          leaseEnd: input.leaseEnd,
+        })
+        .where(and(
+          eq(units.id, input.unitId),
+          eq(units.status, "vacant"),
+          isNull(units.currentTenantId),
+        ))
+        .returning({ id: units.id });
+
+      if (!assignedUnit) {
+        throw new Error("UNIT_NOT_AVAILABLE");
+      }
+
+      return tenant;
+    });
   }
 
   async updateUser(id: string, updates: Partial<User>): Promise<User> {
@@ -265,6 +324,14 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(units)
       .where(eq(units.propertyId, propertyId));
+  }
+
+  async getUnitByTenant(tenantId: string): Promise<Unit | undefined> {
+    const [unit] = await db
+      .select()
+      .from(units)
+      .where(eq(units.currentTenantId, tenantId));
+    return unit || undefined;
   }
 
   async getUnit(id: string): Promise<Unit | undefined> {

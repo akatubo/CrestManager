@@ -18,7 +18,7 @@ import { insertUnitSchema } from "@shared/schema";
 import { z } from "zod";
 import type { Property } from "@shared/schema";
 
-const formSchema = insertUnitSchema.omit({ id: true });
+const formSchema = insertUnitSchema;
 
 type FormData = z.infer<typeof formSchema>;
 
@@ -45,7 +45,7 @@ export default function AddUnit() {
 
   const createUnitMutation = useMutation({
     mutationFn: async (data: FormData) => {
-      return apiRequest(`/api/properties/${data.propertyId}/units`, "POST", data);
+      return apiRequest("POST", `/api/properties/${data.propertyId}/units`, data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
@@ -140,7 +140,8 @@ export default function AddUnit() {
                         <Input 
                           placeholder="e.g., Ground Floor, 1st Floor"
                           data-testid="input-floor"
-                          {...field} 
+                          {...field}
+                          value={field.value ?? ""}
                         />
                       </FormControl>
                       <FormMessage />

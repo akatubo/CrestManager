@@ -24,7 +24,7 @@ export default function WorkOrders() {
 
   const updateStatusMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
-      return apiRequest(`/api/maintenance/${id}`, "PATCH", { status });
+      return apiRequest("PATCH", `/api/maintenance/${id}`, { status });
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance"] });

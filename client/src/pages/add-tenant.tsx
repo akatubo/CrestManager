@@ -13,7 +13,6 @@ import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { insertUserSchema } from "@shared/schema";
 import { z } from "zod";
 import type { Property, Unit } from "@shared/schema";
 
@@ -21,6 +20,7 @@ const formSchema = z.object({
   name: z.string().min(1, "Name is required"),
   email: z.string().email("Valid email is required"),
   phone: z.string().optional(),
+  password: z.string().min(8, "Temporary password must be at least 8 characters"),
   role: z.literal("tenant"),
   unitId: z.string().optional(),
   leaseStart: z.string().optional(),
@@ -30,7 +30,6 @@ const formSchema = z.object({
 type FormData = z.infer<typeof formSchema>;
 
 export default function AddTenant() {
-  const { user } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
@@ -52,6 +51,7 @@ export default function AddTenant() {
       name: "",
       email: "",
       phone: "",
+      password: "",
       role: "tenant",
       unitId: "",
       leaseStart: "",
@@ -61,35 +61,25 @@ export default function AddTenant() {
 
   const createTenantMutation = useMutation({
     mutationFn: async (data: FormData) => {
-      // Create user first
-      const userData = {
+      const tenantData = {
         name: data.name,
         email: data.email,
         phone: data.phone,
         role: data.role,
-        password: "temppass123", // Temporary password - tenant should change on first login
+        password: data.password,
+        unitId: data.unitId || undefined,
+        leaseStart: data.leaseStart ? new Date(data.leaseStart).toISOString() : undefined,
+        leaseEnd: data.leaseEnd ? new Date(data.leaseEnd).toISOString() : undefined,
       };
-      
-      const user = await apiRequest("/api/register", "POST", userData);
-
-      // If unit is selected, assign tenant to unit  
-      if (data.unitId) {
-        await apiRequest(`/api/units/${data.unitId}`, "PATCH", { 
-          currentTenantId: user.id,
-          status: "occupied",
-          leaseStart: data.leaseStart || null,
-          leaseEnd: data.leaseEnd || null,
-        });
-      }
-
-      return user;
+      const response = await apiRequest("POST", "/api/tenants", tenantData);
+      return response.json();
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/tenants"] });
       queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
       toast({
         title: "Success",
-        description: "Tenant has been created successfully. They can log in with their email and temporary password 'temppass123'.",
+        description: "Tenant account has been created and can now be used to sign in.",
       });
       setLocation("/tenants");
     },
@@ -180,34 +170,45 @@ export default function AddTenant() {
                   )}
                 />
 
-                {/* Property Selection */}
                 <FormField
                   control={form.control}
-                  name="unitId"
+                  name="password"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Property</FormLabel>
-                      <Select onValueChange={(propertyId) => {
-                        setSelectedPropertyId(propertyId);
-                        field.onChange(""); // Reset unit selection when property changes
-                      }}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-property">
-                            <SelectValue placeholder="Select a property (optional)" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {properties.map((property) => (
-                            <SelectItem key={property.id} value={property.id}>
-                              {property.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      <FormLabel>Temporary Password *</FormLabel>
+                      <FormControl>
+                        <Input
+                          type="password"
+                          autoComplete="new-password"
+                          placeholder="Set a secure temporary password"
+                          data-testid="input-tenant-password"
+                          {...field}
+                        />
+                      </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
+
+                {/* Property Selection */}
+                <div className="space-y-2">
+                  <FormLabel>Property</FormLabel>
+                  <Select value={selectedPropertyId} onValueChange={(propertyId) => {
+                    setSelectedPropertyId(propertyId);
+                    form.setValue("unitId", "");
+                  }}>
+                    <SelectTrigger data-testid="select-property">
+                      <SelectValue placeholder="Select a property (optional)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {properties.map((property) => (
+                        <SelectItem key={property.id} value={property.id}>
+                          {property.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
                 {/* Unit Selection */}
                 {selectedPropertyId && (
@@ -279,11 +280,9 @@ export default function AddTenant() {
                   />
                 )}
 
-                {/* Info Notice */}
-                <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
+                <div className="rounded-lg border border-blue-200 bg-blue-50 p-3">
                   <p className="text-sm text-blue-800">
-                    <strong>Note:</strong> The tenant will be created with a temporary password "temppass123". 
-                    They should change it on their first login.
+                    Share the temporary password securely with the tenant. They can use it to sign in after their account is created.
                   </p>
                 </div>
 

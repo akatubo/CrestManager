@@ -5,13 +5,11 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Building, Eye, EyeOff } from "lucide-react";
 import CowrisLogo from "@/assets/cowris-logo.jpg";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { insertUserSchema } from "@shared/schema";
 import { z } from "zod";
 
 const loginSchema = z.object({
@@ -19,7 +17,11 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-const registerSchema = insertUserSchema.extend({
+const registerSchema = z.object({
+  name: z.string().trim().min(1, "Name is required"),
+  email: z.string().trim().email("Enter a valid email"),
+  phone: z.string().trim().optional(),
+  password: z.string().min(8, "Password must be at least 8 characters"),
   confirmPassword: z.string(),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
@@ -49,7 +51,6 @@ export default function AuthPage() {
       name: "",
       email: "",
       phone: "",
-      role: "tenant",
       password: "",
       confirmPassword: "",
     },
@@ -72,7 +73,7 @@ export default function AuthPage() {
 
   const onRegister = (data: RegisterForm) => {
     const { confirmPassword, ...registerData } = data;
-    registerMutation.mutate(registerData, {
+    registerMutation.mutate({ ...registerData, role: "tenant" }, {
       onSuccess: () => {
         setLocation("/");
       },
@@ -216,29 +217,6 @@ export default function AuthPage() {
                       {registerForm.formState.errors.phone && (
                         <p className="text-sm text-destructive mt-1">
                           {registerForm.formState.errors.phone.message}
-                        </p>
-                      )}
-                    </div>
-
-                    <div>
-                      <Label htmlFor="register-role">Role</Label>
-                      <Select
-                        onValueChange={(value) => registerForm.setValue("role", value as any)}
-                        defaultValue="tenant"
-                      >
-                        <SelectTrigger>
-                          <SelectValue placeholder="Select your role" />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="property_manager">Property Manager</SelectItem>
-                          <SelectItem value="tenant">Tenant</SelectItem>
-                          <SelectItem value="maintenance_staff">Maintenance Staff</SelectItem>
-                          <SelectItem value="landlord">Landlord</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      {registerForm.formState.errors.role && (
-                        <p className="text-sm text-destructive mt-1">
-                          {registerForm.formState.errors.role.message}
                         </p>
                       )}
                     </div>

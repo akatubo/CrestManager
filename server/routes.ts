@@ -1,14 +1,13 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupAuth } from "./auth";
+import { hashPassword, setupAuth } from "./auth";
 import { seedSampleProperties } from "./sample-data";
 import multer from "multer";
 import path from "path";
 import { 
   insertPropertySchema, 
   insertUnitSchema, 
-  insertMaintenanceRequestSchema,
   insertPaymentSchema,
   insertMessageSchema,
 } from "@shared/schema";
@@ -116,6 +115,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!req.isAuthenticated()) return res.sendStatus(401);
       if (req.user.role !== "property_manager") return res.sendStatus(403);
 
+      const property = await storage.getProperty(req.params.propertyId);
+      if (!property) return res.sendStatus(404);
+      if (property.managerId !== req.user.id) return res.sendStatus(403);
+
       const validatedData = insertUnitSchema.parse({
         ...req.body,
         propertyId: req.params.propertyId,
@@ -136,9 +139,93 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!req.isAuthenticated()) return res.sendStatus(401);
       if (req.user.role !== "property_manager") return res.sendStatus(403);
 
-      const unit = await storage.updateUnit(req.params.id, req.body);
-      res.json(unit);
+      const unit = await storage.getUnit(req.params.id);
+      if (!unit) return res.sendStatus(404);
+      const property = await storage.getProperty(unit.propertyId);
+      if (!property || property.managerId !== req.user.id) return res.sendStatus(403);
+
+      const updates = z.object({
+        unitNumber: z.string().trim().min(1).optional(),
+        floor: z.string().trim().nullable().optional(),
+        type: z.enum(["apartment", "room", "house"]).optional(),
+        rentAmount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
+        status: z.enum(["vacant", "reserved"]).optional(),
+      }).strict().parse(req.body);
+
+      if (unit.currentTenantId && updates.status) {
+        return res.status(400).json({ error: "A tenant is assigned to this unit. End the tenancy before changing availability." });
+      }
+
+      const updatedUnit = await storage.updateUnit(req.params.id, updates);
+      res.json(updatedUnit);
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      next(error);
+    }
+  });
+
+  // Tenant onboarding is intentionally separate from self-registration so
+  // managers stay signed in while creating a tenant account.
+  app.post("/api/tenants", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager") return res.sendStatus(403);
+
+      const payload = z.object({
+        name: z.string().trim().min(1),
+        email: z.string().trim().email(),
+        phone: z.string().trim().optional(),
+        password: z.string().min(8),
+        unitId: z.string().min(1).optional(),
+        leaseStart: z.string().datetime().optional(),
+        leaseEnd: z.string().datetime().optional(),
+      }).parse(req.body);
+
+      const existingUser = await storage.getUserByEmail(payload.email);
+      if (existingUser) {
+        return res.status(409).json({ error: "A user with this email already exists" });
+      }
+
+      let assignedUnit;
+      if (payload.unitId) {
+        assignedUnit = await storage.getUnit(payload.unitId);
+        if (!assignedUnit) return res.status(400).json({ error: "Select a valid unit" });
+        const property = await storage.getProperty(assignedUnit.propertyId);
+        if (!property || property.managerId !== req.user.id) return res.sendStatus(403);
+        if (assignedUnit.status !== "vacant") {
+          return res.status(409).json({ error: "This unit is no longer available" });
+        }
+      }
+
+      const tenantData = {
+        name: payload.name,
+        email: payload.email,
+        phone: payload.phone,
+        password: await hashPassword(payload.password),
+        role: "tenant",
+      } as const;
+
+      const tenant = assignedUnit
+        ? await storage.createTenantAndAssignUnit({
+            tenant: tenantData,
+            unitId: assignedUnit.id,
+            managerId: req.user.id,
+            leaseStart: payload.leaseStart ? new Date(payload.leaseStart) : null,
+            leaseEnd: payload.leaseEnd ? new Date(payload.leaseEnd) : null,
+          })
+        : await storage.createUser(tenantData);
+
+      const { password, ...safeTenant } = tenant;
+      res.status(201).json(safeTenant);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      if (error instanceof Error && error.message === "UNIT_NOT_AVAILABLE") {
+        return res.status(409).json({ error: "This unit is no longer available" });
+      }
       next(error);
     }
   });
@@ -168,24 +255,38 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/maintenance", upload.array("photos", 5), async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "tenant") return res.sendStatus(403);
 
-      console.log("Creating maintenance request with data:", req.body);
-      console.log("User:", req.user);
+      const tenantUnit = await storage.getUnitByTenant(req.user.id);
+      if (!tenantUnit) {
+        return res.status(400).json({ error: "You need an assigned unit before submitting a maintenance request" });
+      }
 
       const photos = req.files ? (req.files as Express.Multer.File[]).map(file => file.filename) : [];
-      
-      const validatedData = insertMaintenanceRequestSchema.parse({
-        ...req.body,
+
+      const tenantRequest = z.object({
+        title: z.string().trim().min(1),
+        description: z.string().trim().min(1),
+        category: z.string().trim().min(1),
+        priority: z.enum(["low", "medium", "high"]).default("medium"),
+        location: z.string().trim().min(1),
+        photos: z.array(z.string()).optional(),
+      }).strict().parse(req.body);
+
+      const validatedData = {
+        ...tenantRequest,
         photos,
         requestedBy: req.user.id,
-      });
+        unitId: tenantUnit.id,
+        propertyId: tenantUnit.propertyId,
+        assignedTo: null,
+        status: "open" as const,
+      };
 
       const request = await storage.createMaintenanceRequest(validatedData);
-      console.log("Created maintenance request:", request);
       
       // Get property details to find landlord and manager
       const property = await storage.getProperty(validatedData.propertyId);
-      console.log("Property details:", property);
 
       if (property) {
         // Create notifications for property manager
@@ -197,7 +298,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
             message: `New ${validatedData.priority} priority request: ${validatedData.title}`,
             relatedId: request.id,
           });
-          console.log("Created notification for property manager:", property.managerId);
         }
 
         // Create notifications for landlord (owner)
@@ -209,7 +309,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
             message: `New ${validatedData.priority} priority request: ${validatedData.title}`,
             relatedId: request.id,
           });
-          console.log("Created notification for landlord:", property.ownerId);
         }
       }
 
@@ -227,9 +326,100 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
 
-      const request = await storage.updateMaintenanceRequest(req.params.id, req.body);
-      res.json(request);
+      const request = await storage.getMaintenanceRequest(req.params.id);
+      if (!request) return res.sendStatus(404);
+
+      const updates = z.object({
+        assignedTo: z.string().min(1).optional(),
+        status: z.enum(["open", "in_progress", "closed"]).optional(),
+      }).strict().parse(req.body);
+
+      const property = await storage.getProperty(request.propertyId);
+      if (!property) return res.status(400).json({ error: "The request property could not be found" });
+
+      const isPortfolioLead =
+        (req.user.role === "property_manager" && property.managerId === req.user.id) ||
+        (req.user.role === "landlord" && property.ownerId === req.user.id);
+      const isAssignedStaff =
+        req.user.role === "maintenance_staff" && request.assignedTo === req.user.id;
+
+      let persistedUpdates: Partial<typeof request>;
+
+      if (isAssignedStaff) {
+        if (!updates.status || updates.assignedTo) {
+          return res.status(403).json({ error: "Maintenance staff can only update the status of assigned work orders" });
+        }
+
+        const allowedTransition =
+          (request.status === "open" && updates.status === "in_progress") ||
+          (request.status === "in_progress" && updates.status === "closed");
+        if (!allowedTransition) {
+          return res.status(400).json({ error: "That work-order status change is not allowed" });
+        }
+
+        persistedUpdates = {
+          status: updates.status,
+          closedAt: updates.status === "closed" ? new Date() : null,
+        };
+      } else if (isPortfolioLead) {
+        if (!updates.assignedTo || updates.status) {
+          return res.status(400).json({ error: "Portfolio leads can assign a maintenance staff member to an open work order" });
+        }
+        if (request.status !== "open") {
+          return res.status(400).json({ error: "Only open work orders can be assigned" });
+        }
+
+        const assignee = await storage.getUser(updates.assignedTo);
+        if (!assignee || assignee.role !== "maintenance_staff") {
+          return res.status(400).json({ error: "Select a valid maintenance staff member" });
+        }
+
+        persistedUpdates = {
+          assignedTo: updates.assignedTo,
+          status: "open",
+          closedAt: null,
+        };
+      } else {
+        return res.sendStatus(403);
+      }
+
+      const updatedRequest = await storage.updateMaintenanceRequest(req.params.id, persistedUpdates);
+
+      if (persistedUpdates.assignedTo) {
+        await storage.createNotification({
+          userId: persistedUpdates.assignedTo,
+          type: "maintenance_assignment",
+          title: "New work order assigned",
+          message: `"${request.title}" has been assigned to you.`,
+          relatedId: updatedRequest.id,
+        });
+      }
+
+      if (isAssignedStaff && persistedUpdates.status) {
+        const statusLabel = persistedUpdates.status === "in_progress" ? "in progress" : "completed";
+        const recipients = new Set(
+          [request.requestedBy, property.managerId, property.ownerId].filter(
+            (id): id is string => Boolean(id) && id !== req.user.id,
+          ),
+        );
+        await Promise.all(
+          Array.from(recipients).map((userId) =>
+            storage.createNotification({
+              userId,
+              type: "maintenance_update",
+              title: "Work order updated",
+              message: `"${request.title}" is now ${statusLabel}.`,
+              relatedId: updatedRequest.id,
+            }),
+          ),
+        );
+      }
+
+      res.json(updatedRequest);
     } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
       next(error);
     }
   });

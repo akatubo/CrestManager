@@ -140,11 +140,9 @@ export default function SubmitMaintenance() {
       category: data.category,
       priority: data.priority || "medium",
       location: data.location,
-      unitId: stats.unit.id,
-      propertyId: stats.unit.propertyId,
       photos: uploadedFiles || [],
-      // Don't send requestedBy - it gets set on the server
-      // Don't send id, createdAt, closedAt, assignedTo - they're auto-generated
+      // The signed-in tenant's unit, property, assignment, and request status
+      // are established by the server rather than trusted from this form.
     };
 
     console.log("Submitting maintenance request:", submitData);
