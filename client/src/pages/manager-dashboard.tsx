@@ -6,197 +6,206 @@ import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { 
-  Building2, 
-  Users, 
-  Wrench, 
-  DollarSign, 
-  AlertTriangle, 
+import {
+  ArrowUpRight,
+  Building2,
+  CheckCircle2,
+  ChevronRight,
+  CircleDollarSign,
+  ClipboardList,
   Plus,
-  TrendingUp,
-  Calendar,
-  MapPin
+  Sparkles,
+  Users,
+  Wrench,
+  AlertTriangle,
+  MapPin,
 } from "lucide-react";
 import type { Property, MaintenanceRequest, Payment } from "@shared/schema";
 
+const formatMoney = (value: number) =>
+  `₦${Math.round(value).toLocaleString("en-NG")}`;
+
 export default function ManagerDashboard() {
   const { user } = useAuth();
-
-  const { data: stats } = useQuery<any>({
-    queryKey: ["/api/dashboard/stats"],
-  });
-
-  const { data: properties = [] } = useQuery<Property[]>({
+  const { data: stats } = useQuery<any>({ queryKey: ["/api/dashboard/stats"] });
+  const { data: properties = [], isLoading: propertiesLoading } = useQuery<Property[]>({
     queryKey: ["/api/properties"],
   });
-
-  const { data: maintenanceRequests = [] } = useQuery<MaintenanceRequest[]>({
-    queryKey: ["/api/maintenance"],
+  const { data: maintenanceRequests = [], isLoading: maintenanceLoading } =
+    useQuery<MaintenanceRequest[]>({ queryKey: ["/api/maintenance"] });
+  const { data: payments = [] } = useQuery<Payment[]>({ queryKey: ["/api/payments"] });
+  const { data: notifications = [] } = useQuery<any[]>({
+    queryKey: ["/api/notifications"],
   });
 
-  const { data: payments = [] } = useQuery<Payment[]>({
-    queryKey: ["/api/payments"],
-  });
-
-  const urgentRequests = maintenanceRequests.filter(req => 
-    req.priority === "high" && req.status === "open"
-  );
-
-  const pendingRequests = maintenanceRequests.filter(req => req.status === "open");
+  const openRequests = maintenanceRequests.filter((request) => request.status !== "closed");
+  const urgentRequests = openRequests.filter((request) => request.priority === "high");
+  const completedRequests = maintenanceRequests.filter((request) => request.status === "closed");
+  const receivedThisMonth = payments
+    .filter((payment) => payment.status === "completed")
+    .filter((payment) => {
+      const date = new Date(payment.paymentDate);
+      const now = new Date();
+      return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+    })
+    .reduce((sum, payment) => sum + Number(payment.amount), 0);
+  const unreadNotifications = notifications.filter((notification) => !notification.isRead).length;
 
   return (
     <div className="app-container">
-      <Header 
-        title={`Hello, ${user?.name?.split(' ')[0] || 'Manager'}`}
-        subtitle="Property Manager"
-        showNotifications={true}
+      <Header
+        title={`Good morning, ${user?.name?.split(" ")[0] || "Manager"}`}
+        subtitle="Property operations"
+        showNotifications
         bgColor="bg-manager"
         action={
           <Link href="/properties">
             <Button variant="ghost" size="sm" className="text-white hover:bg-white/20">
-              <Plus className="w-4 h-4 mr-1" />
-              Add
+              <Plus className="mr-1.5 h-4 w-4" /> Add property
             </Button>
           </Link>
         }
       />
 
-      <div className="p-4 pb-nav">
-        {/* Overview Cards */}
-        <div className="grid grid-cols-2 gap-3 mb-4">
-          <Card>
-            <CardContent className="p-4 text-center">
-              <Building2 className="w-6 h-6 text-manager mx-auto mb-2" />
-              <p className="text-2xl font-bold text-gray-900">{stats?.totalProperties || 0}</p>
-              <p className="text-sm text-gray-600">Properties</p>
+      <main className="mx-auto max-w-7xl px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-2">
+        <section className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-end">
+          <div>
+            <div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700">
+              <Sparkles className="h-3.5 w-3.5" /> Today at a glance
+            </div>
+            <h2 className="text-2xl font-bold tracking-tight text-slate-950 md:text-3xl">
+              Keep your portfolio moving.
+            </h2>
+            <p className="mt-1 max-w-2xl text-sm text-slate-500">
+              A focused view of the requests, residents, and collections that need your attention.
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <Link href="/maintenance">
+              <Button variant="outline" className="border-slate-200 bg-white">
+                <ClipboardList className="mr-2 h-4 w-4" /> Work orders
+              </Button>
+            </Link>
+            <Link href="/reports">
+              <Button className="bg-slate-950 text-white hover:bg-slate-800">
+                Reports <ArrowUpRight className="ml-2 h-4 w-4" />
+              </Button>
+            </Link>
+          </div>
+        </section>
+
+        <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {[
+            { label: "Properties", value: stats?.totalProperties ?? properties.length, detail: "in your portfolio", icon: Building2, color: "text-blue-600", bg: "bg-blue-50" },
+            { label: "Occupied units", value: stats?.occupiedUnits ?? 0, detail: "currently occupied", icon: Users, color: "text-emerald-600", bg: "bg-emerald-50" },
+            { label: "Open work orders", value: openRequests.length || stats?.pendingRequests || 0, detail: urgentRequests.length ? `${urgentRequests.length} need urgent action` : "nothing urgent", icon: Wrench, color: urgentRequests.length ? "text-amber-600" : "text-slate-600", bg: urgentRequests.length ? "bg-amber-50" : "bg-slate-100" },
+            { label: "Collected this month", value: formatMoney(receivedThisMonth), detail: payments.length ? "from recorded payments" : "No payments recorded", icon: CircleDollarSign, color: "text-violet-600", bg: "bg-violet-50" },
+          ].map((metric) => {
+            const Icon = metric.icon;
+            return (
+              <Card key={metric.label} className="dashboard-card">
+                <CardContent className="p-5">
+                  <div className="flex items-start justify-between">
+                    <div className={`rounded-xl p-2.5 ${metric.bg}`}><Icon className={`h-5 w-5 ${metric.color}`} /></div>
+                    {metric.label === "Open work orders" && urgentRequests.length > 0 && <Badge className="bg-amber-100 text-amber-700 hover:bg-amber-100">Attention</Badge>}
+                  </div>
+                  <p className="mt-5 text-2xl font-bold tracking-tight text-slate-950">{metric.value}</p>
+                  <p className="mt-1 text-sm font-medium text-slate-700">{metric.label}</p>
+                  <p className="mt-1 text-xs text-slate-500">{metric.detail}</p>
+                </CardContent>
+              </Card>
+            );
+          })}
+        </section>
+
+        <div className="dashboard-grid">
+          <Card className="dashboard-card dashboard-span-8">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 md:px-6">
+              <div>
+                <h3 className="font-semibold text-slate-950">Priority work orders</h3>
+                <p className="mt-1 text-xs text-slate-500">Track requests from submission to completion.</p>
+              </div>
+              <Link href="/maintenance" className="text-sm font-semibold text-blue-700 hover:text-blue-800">View queue</Link>
+            </div>
+            <CardContent className="p-5 md:p-6">
+              {maintenanceLoading ? (
+                <div className="space-y-3">{[1, 2, 3].map((item) => <div key={item} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}</div>
+              ) : urgentRequests.length === 0 && openRequests.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/50 p-8 text-center">
+                  <CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" />
+                  <p className="mt-3 font-semibold text-slate-900">Your queue is clear</p>
+                  <p className="mt-1 text-sm text-slate-500">No open maintenance requests need attention.</p>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {openRequests.slice(0, 4).map((request) => (
+                    <Link key={request.id} href="/maintenance">
+                      <div className="group flex items-center gap-3 rounded-xl border border-slate-100 p-3 transition hover:border-blue-200 hover:bg-blue-50/40">
+                        <div className={`rounded-lg p-2 ${request.priority === "high" ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"}`}><Wrench className="h-4 w-4" /></div>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-semibold text-slate-900">{request.title}</p>
+                          <p className="mt-1 flex items-center gap-1 truncate text-xs text-slate-500"><MapPin className="h-3 w-3" /> {request.location || "Property location"} · {request.category}</p>
+                        </div>
+                        <Badge className={request.priority === "high" ? "bg-red-100 text-red-700 hover:bg-red-100" : "bg-slate-100 text-slate-600 hover:bg-slate-100"}>{request.priority}</Badge>
+                        <ChevronRight className="h-4 w-4 text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-blue-600" />
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="p-4 text-center">
-              <Users className="w-6 h-6 text-manager mx-auto mb-2" />
-              <p className="text-2xl font-bold text-gray-900">{stats?.occupiedUnits || 0}</p>
-              <p className="text-sm text-gray-600">Occupied Units</p>
+
+          <Card className="dashboard-card dashboard-span-4">
+            <div className="border-b border-slate-100 px-5 py-4">
+              <h3 className="font-semibold text-slate-950">Next best actions</h3>
+              <p className="mt-1 text-xs text-slate-500">Small steps that keep residents supported.</p>
+            </div>
+            <CardContent className="space-y-3 p-5">
+              <Link href="/tenants" className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 transition hover:bg-blue-50">
+                <div className="rounded-lg bg-white p-2 shadow-sm"><Users className="h-4 w-4 text-blue-600" /></div>
+                <div className="flex-1"><p className="text-sm font-semibold text-slate-900">Review residents</p><p className="text-xs text-slate-500">Keep tenant records current</p></div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+              <Link href="/properties" className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 transition hover:bg-blue-50">
+                <div className="rounded-lg bg-white p-2 shadow-sm"><Building2 className="h-4 w-4 text-blue-600" /></div>
+                <div className="flex-1"><p className="text-sm font-semibold text-slate-900">Check availability</p><p className="text-xs text-slate-500">Manage units and properties</p></div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
+              <Link href="/notifications" className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 transition hover:bg-blue-50">
+                <div className="rounded-lg bg-white p-2 shadow-sm"><AlertTriangle className="h-4 w-4 text-amber-600" /></div>
+                <div className="flex-1"><p className="text-sm font-semibold text-slate-900">Clear notifications</p><p className="text-xs text-slate-500">{unreadNotifications ? `${unreadNotifications} unread updates` : "You are all caught up"}</p></div>
+                <ChevronRight className="h-4 w-4 text-slate-400" />
+              </Link>
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="p-4 text-center">
-              <Wrench className="w-6 h-6 text-warning mx-auto mb-2" />
-              <p className="text-2xl font-bold text-gray-900">{stats?.pendingRequests || 0}</p>
-              <p className="text-sm text-gray-600">Pending Requests</p>
+
+          <Card className="dashboard-card dashboard-span-8">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 md:px-6">
+              <div><h3 className="font-semibold text-slate-950">Portfolio snapshot</h3><p className="mt-1 text-xs text-slate-500">Properties assigned to your management portfolio.</p></div>
+              <Link href="/properties"><Button variant="ghost" size="sm" className="text-blue-700">View all</Button></Link>
+            </div>
+            <CardContent className="p-5 md:p-6">
+              {propertiesLoading ? <div className="h-20 animate-pulse rounded-xl bg-slate-100" /> : properties.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center"><Building2 className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-2 text-sm text-slate-600">No properties have been assigned yet.</p></div>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-2">
+                  {properties.slice(0, 4).map((property) => <Link key={property.id} href={`/properties/${property.id}`}><div className="flex items-center gap-3 rounded-xl border border-slate-100 p-3 transition hover:border-blue-200 hover:bg-blue-50/40"><div className="rounded-lg bg-blue-50 p-2.5"><Building2 className="h-5 w-5 text-blue-600" /></div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold text-slate-900">{property.name}</p><p className="mt-1 flex items-center gap-1 truncate text-xs text-slate-500"><MapPin className="h-3 w-3" />{property.address}</p></div><Badge variant="outline" className="border-emerald-200 text-emerald-700">{property.status}</Badge></div></Link>)}
+                </div>
+              )}
             </CardContent>
           </Card>
-          <Card>
-            <CardContent className="p-4 text-center">
-              <AlertTriangle className="w-6 h-6 text-destructive mx-auto mb-2" />
-              <p className="text-2xl font-bold text-gray-900">{urgentRequests.length}</p>
-              <p className="text-sm text-gray-600">Urgent</p>
+
+          <Card className="dashboard-card dashboard-span-4">
+            <CardContent className="p-5 md:p-6">
+              <div className="flex items-start justify-between"><div><p className="text-sm font-semibold text-slate-700">Work completed</p><p className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{completedRequests.length}</p></div><div className="rounded-xl bg-emerald-50 p-2.5"><CheckCircle2 className="h-5 w-5 text-emerald-600" /></div></div>
+              <div className="mt-5 h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{ width: `${maintenanceRequests.length ? Math.round((completedRequests.length / maintenanceRequests.length) * 100) : 0}%` }} /></div>
+              <p className="mt-2 text-xs text-slate-500">Based on recorded maintenance requests</p>
             </CardContent>
           </Card>
         </div>
-
-        {/* Quick Actions */}
-        <Card className="mb-4">
-          <CardContent className="p-4">
-            <h3 className="font-semibold text-gray-900 mb-3">Quick Actions</h3>
-            <div className="grid grid-cols-2 gap-3">
-              <Link href="/properties">
-                <Button className="w-full bg-manager text-white hover:bg-blue-700">
-                  <Building2 className="w-4 h-4 mr-2" />
-                  Manage Properties
-                </Button>
-              </Link>
-              <Link href="/maintenance">
-                <Button variant="outline" className="w-full">
-                  <Wrench className="w-4 h-4 mr-2" />
-                  View Requests
-                </Button>
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Recent Properties */}
-        <Card className="mb-4">
-          <CardContent className="p-4">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="font-semibold text-gray-900">Recent Properties</h3>
-              <Link href="/properties">
-                <Button variant="ghost" size="sm" className="text-manager">
-                  View All
-                </Button>
-              </Link>
-            </div>
-            
-            {properties.length === 0 ? (
-              <div className="text-center py-8">
-                <Building2 className="w-12 h-12 text-gray-300 mx-auto mb-3" />
-                <p className="text-sm text-gray-500 mb-3">No properties yet</p>
-                <Link href="/properties">
-                  <Button className="bg-manager text-white">
-                    <Plus className="w-4 h-4 mr-1" />
-                    Add Property
-                  </Button>
-                </Link>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {properties.slice(0, 3).map((property) => (
-                  <Link key={property.id} href={`/properties/${property.id}`}>
-                    <div className="flex items-center justify-between p-3 rounded-lg border hover:bg-gray-50">
-                      <div className="flex items-center">
-                        <div className="w-10 h-10 bg-manager/10 rounded-lg flex items-center justify-center mr-3">
-                          <Building2 className="w-5 h-5 text-manager" />
-                        </div>
-                        <div>
-                          <p className="font-medium text-gray-900">{property.name}</p>
-                          <p className="text-sm text-gray-500 flex items-center">
-                            <MapPin className="w-3 h-3 mr-1" />
-                            {property.address}
-                          </p>
-                        </div>
-                      </div>
-                      <Badge variant="secondary">Active</Badge>
-                    </div>
-                  </Link>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-
-        {/* Urgent Maintenance */}
-        {urgentRequests.length > 0 && (
-          <Card className="mb-4">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between mb-3">
-                <div className="flex items-center">
-                  <AlertTriangle className="w-5 h-5 text-destructive mr-2" />
-                  <h3 className="font-semibold text-gray-900">Urgent Maintenance</h3>
-                </div>
-                <Link href="/maintenance">
-                  <Button variant="ghost" size="sm" className="text-destructive">
-                    View All
-                  </Button>
-                </Link>
-              </div>
-              
-              <div className="space-y-2">
-                {urgentRequests.slice(0, 2).map((request) => (
-                  <div key={request.id} className="flex items-center justify-between p-3 rounded-lg bg-red-50 border border-red-100">
-                    <div>
-                      <p className="font-medium text-gray-900">{request.title}</p>
-                      <p className="text-sm text-gray-600">{request.description.slice(0, 50)}...</p>
-                    </div>
-                    <Badge className="bg-destructive text-white">Urgent</Badge>
-                  </div>
-                ))}
-              </div>
-            </CardContent>
-          </Card>
-        )}
-      </div>
-
-      <BottomNavigation role="property_manager" active="home" />
+      </main>
+      <BottomNavigation role="property_manager" active="dashboard" />
     </div>
   );
 }

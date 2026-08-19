@@ -3,17 +3,17 @@
 @tailwind utilities;
 
 :root {
-  --background: hsl(0, 0%, 100%);
-  --foreground: hsl(20, 14.3%, 4.1%);
-  --muted: hsl(60, 4.8%, 95.9%);
-  --muted-foreground: hsl(25, 5.3%, 44.7%);
+  --background: hsl(210, 33%, 98%);
+  --foreground: hsl(222, 32%, 12%);
+  --muted: hsl(210, 24%, 95%);
+  --muted-foreground: hsl(215, 16%, 47%);
   --popover: hsl(0, 0%, 100%);
   --popover-foreground: hsl(20, 14.3%, 4.1%);
   --card: hsl(0, 0%, 100%);
-  --card-foreground: hsl(20, 14.3%, 4.1%);
-  --border: hsl(20, 5.9%, 90%);
-  --input: hsl(20, 5.9%, 90%);
-  --primary: hsl(207, 90%, 54%);
+  --card-foreground: hsl(222, 32%, 12%);
+  --border: hsl(214, 24%, 89%);
+  --input: hsl(214, 24%, 89%);
+  --primary: hsl(221, 83%, 53%);
   --primary-foreground: hsl(211, 100%, 99%);
   --secondary: hsl(45, 93%, 47%);
   --secondary-foreground: hsl(0, 0%, 100%);
@@ -25,10 +25,10 @@
   --radius: 0.5rem;
   
   /* Property Management App specific colors */
-  --manager-primary: hsl(207, 90%, 54%);
+  --manager-primary: hsl(221, 83%, 53%);
   --tenant-primary: hsl(120, 61%, 50%);
   --maintenance-primary: hsl(38, 92%, 50%);
-  --landlord-primary: hsl(45, 93%, 47%);
+  --landlord-primary: hsl(263, 70%, 50%);
   --success: hsl(120, 61%, 50%);
   --warning: hsl(38, 92%, 50%);
   --error: hsl(0, 84.2%, 60.2%);
@@ -65,6 +65,7 @@
 
   body {
     @apply font-sans antialiased bg-background text-foreground;
+    min-width: 320px;
   }
 }
 
@@ -135,10 +136,11 @@
   
   /* App container styling */
   .app-container {
-    max-width: 448px; /* Max mobile width */
+    width: 100%;
+    max-width: 1440px;
     margin: 0 auto;
     min-height: 100vh;
-    background-color: hsl(0, 0%, 97%);
+    background-color: hsl(210, 33%, 98%);
     position: relative;
   }
   
@@ -177,13 +179,34 @@
   }
 }
 
-/* Mobile app container */
+/* Shared responsive application shell */
 .app-container {
-  max-width: 448px;
-  margin: 0 auto;
   min-height: 100vh;
-  background: white;
-  box-shadow: 0 0 20px rgba(0, 0, 0, 0.1);
+  background: hsl(210, 33%, 98%);
+}
+
+.dashboard-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 1.25rem;
+}
+
+.dashboard-span-8 { grid-column: span 8 / span 8; }
+.dashboard-span-4 { grid-column: span 4 / span 4; }
+
+.dashboard-card {
+  @apply rounded-2xl border bg-white shadow-sm;
+  border-color: hsl(214, 24%, 89%);
+}
+
+@media (max-width: 900px) {
+  .dashboard-grid { grid-template-columns: 1fr; }
+  .dashboard-span-8,
+  .dashboard-span-4 { grid-column: auto; }
+}
+
+@media (min-width: 768px) {
+  .app-container { padding-bottom: 0; }
 }
 
 /* Bottom navigation spacing */
@@ -240,3 +263,5 @@
 .status-under-maintenance {
   @apply bg-warning text-white;
 }
+
+.text-balance { text-wrap: balance; }

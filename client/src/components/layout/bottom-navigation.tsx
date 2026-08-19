@@ -84,8 +84,8 @@ export function BottomNavigation({ role, active }: BottomNavigationProps) {
   }
 
   return (
-    <nav className="fixed bottom-0 left-1/2 transform -translate-x-1/2 max-w-md w-full bg-white border-t border-gray-200">
-      <div className="flex">
+    <nav className="fixed z-30 bottom-0 left-0 right-0 md:static md:mx-6 md:mb-6 md:rounded-2xl md:border md:border-gray-200 md:shadow-sm bg-white">
+      <div className="flex md:justify-center md:gap-1 md:px-2">
         {navigationItems.map((item) => {
           const Icon = item.icon;
           const isActive = active === item.id || location === item.href;
@@ -94,7 +94,7 @@ export function BottomNavigation({ role, active }: BottomNavigationProps) {
             <Link key={item.id} href={item.href} className="flex-1">
               <button
                 className={cn(
-                  "flex-1 py-3 px-4 text-center transition-colors",
+                  "w-full md:w-auto md:min-w-[112px] flex-1 py-3 px-2 md:px-4 text-center transition-colors rounded-xl",
                   isActive
                     ? `${getRoleColor()} text-white`
                     : "text-gray-600 hover:bg-gray-50"

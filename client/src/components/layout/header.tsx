@@ -42,7 +42,10 @@ export function Header({
   };
 
   return (
-    <header className={cn("text-white p-4 flex items-center justify-between", bgColor)}>
+    <header className={cn(
+      "text-white px-5 py-4 md:px-8 md:py-5 flex items-center justify-between",
+      bgColor
+    )}>
       <div className="flex items-center">
         {showBack && (
           <Button
@@ -58,10 +61,10 @@ export function Header({
           <img 
             src={CowrisLogo} 
             alt="CowrisProManager" 
-            className="h-8 w-auto mr-3 rounded-sm"
+            className="h-9 w-auto mr-3 rounded-lg"
           />
           <div>
-            <h1 className="text-lg font-semibold">{title}</h1>
+            <h1 className="text-lg md:text-xl font-semibold tracking-tight">{title}</h1>
             {subtitle && (
               <p className={cn(
                 "text-sm opacity-90",
