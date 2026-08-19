@@ -1,5 +1,5 @@
 import { Badge } from "@/components/ui/badge";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, Hotel, Home, KeyRound } from "lucide-react";
 import type { Property } from "@shared/schema";
 
 interface PropertyCardProps {
@@ -26,13 +26,30 @@ export function PropertyCard({ property }: PropertyCardProps) {
     }
   };
 
+  const getPropertyType = (type: string) => {
+    switch (type) {
+      case "shortlet_apartment":
+        return { label: "Shortlet Apartment", icon: KeyRound, className: "bg-violet-50 text-violet-700" };
+      case "hotel":
+        return { label: "Hotel", icon: Hotel, className: "bg-amber-50 text-amber-700" };
+      default:
+        return { label: "Tenancy House", icon: Home, className: "bg-blue-50 text-blue-700" };
+    }
+  };
+
+  const propertyType = getPropertyType(property.propertyType);
+  const TypeIcon = propertyType.icon;
+
   return (
     <div className="bg-white rounded-lg p-4 shadow-sm border hover:shadow-md transition-shadow cursor-pointer">
       <div className="flex items-start justify-between mb-3">
         <div className="flex-1">
           <h3 className="font-semibold text-gray-900">{property.name}</h3>
           <p className="text-sm text-gray-600">{property.address}</p>
-          <div className="flex items-center mt-1 space-x-2">
+          <div className="flex flex-wrap items-center mt-2 gap-2">
+            <span className={`inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-medium ${propertyType.className}`}>
+              <TypeIcon className="h-3 w-3" /> {propertyType.label}
+            </span>
             {getStatusBadge(property.status)}
             <span className="text-xs text-gray-500">{totalUnits} Units</span>
           </div>

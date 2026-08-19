@@ -20,6 +20,9 @@ export const users = pgTable("users", {
 export const properties = pgTable("properties", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   name: text("name").notNull(),
+  propertyType: text("property_type", {
+    enum: ["tenancy_house", "shortlet_apartment", "hotel"],
+  }).default("tenancy_house").notNull(),
   address: text("address").notNull(),
   region: text("region").notNull(),
   location: jsonb("location").$type<{ lat: number; lng: number }>(),

@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -13,7 +13,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { insertPropertySchema } from "@shared/schema";
-import { MapPin, Building } from "lucide-react";
+import { Building, Hotel, Home, KeyRound } from "lucide-react";
 
 const propertyFormSchema = insertPropertySchema.extend({
   location: z.object({
@@ -39,17 +39,45 @@ const regions = [
   "Apapa"
 ];
 
+const propertyTypes = [
+  {
+    value: "tenancy_house",
+    label: "Tenancy House",
+    description: "Long-term residential rentals and managed tenancies",
+    icon: Home,
+  },
+  {
+    value: "shortlet_apartment",
+    label: "Shortlet Apartment",
+    description: "Furnished apartments for short and flexible stays",
+    icon: KeyRound,
+  },
+  {
+    value: "hotel",
+    label: "Hotel",
+    description: "Hotel rooms, suites, and hospitality operations",
+    icon: Hotel,
+  },
+] as const;
+
 export default function AddProperty() {
   const [, setLocation] = useLocation();
+  const { user } = useAuth();
   const { toast } = useToast();
+  const { data: landlords = [] } = useQuery<any[]>({
+    queryKey: ["/api/users", "landlord"],
+    enabled: user?.role === "property_manager",
+  });
 
   const form = useForm<PropertyFormData>({
     resolver: zodResolver(propertyFormSchema),
     defaultValues: {
       name: "",
+      propertyType: "tenancy_house",
       address: "",
       region: "",
       status: "active",
+      ownerId: "",
     },
   });
 
@@ -97,6 +125,66 @@ export default function AddProperty() {
           <CardContent>
             <Form {...form}>
               <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+                <FormField
+                  control={form.control}
+                  name="propertyType"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Property class</FormLabel>
+                      <div className="grid gap-3 md:grid-cols-3">
+                        {propertyTypes.map((propertyType) => {
+                          const Icon = propertyType.icon;
+                          const selected = field.value === propertyType.value;
+                          return (
+                            <button
+                              key={propertyType.value}
+                              type="button"
+                              onClick={() => field.onChange(propertyType.value)}
+                              className={`rounded-xl border p-4 text-left transition ${
+                                selected
+                                  ? "border-manager bg-blue-50 ring-2 ring-blue-100"
+                                  : "border-gray-200 hover:border-blue-200 hover:bg-gray-50"
+                              }`}
+                            >
+                              <Icon className={`mb-3 h-5 w-5 ${selected ? "text-manager" : "text-gray-500"}`} />
+                              <p className="text-sm font-semibold text-gray-900">{propertyType.label}</p>
+                              <p className="mt-1 text-xs leading-5 text-gray-500">{propertyType.description}</p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {user?.role === "property_manager" && (
+                  <FormField
+                    control={form.control}
+                    name="ownerId"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Property owner</FormLabel>
+                        <Select onValueChange={field.onChange} value={field.value}>
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Select the owner for this property" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {landlords.map((landlord) => (
+                              <SelectItem key={landlord.id} value={landlord.id}>
+                                {landlord.name} ({landlord.email})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                )}
+
                 <FormField
                   control={form.control}
                   name="name"

@@ -5,6 +5,7 @@ export async function seedSampleProperties(userId: string) {
   const sampleProperties: InsertProperty[] = [
     {
       name: "Uptown Residences",
+      propertyType: "tenancy_house",
       address: "Plot 123, Guzape District, Abuja",
       status: "active",
       region: "FCT",
@@ -14,6 +15,7 @@ export async function seedSampleProperties(userId: string) {
     },
     {
       name: "Victoria Gardens",
+      propertyType: "shortlet_apartment",
       address: "15 Adeola Odeku Street, Victoria Island, Lagos",
       status: "active", 
       region: "Lagos",
@@ -23,6 +25,7 @@ export async function seedSampleProperties(userId: string) {
     },
     {
       name: "Harmony Heights",
+      propertyType: "tenancy_house",
       address: "12 Independence Avenue, Kaduna",
       status: "active",
       region: "Kaduna", 
@@ -32,6 +35,7 @@ export async function seedSampleProperties(userId: string) {
     },
     {
       name: "Royal Courts",
+      propertyType: "hotel",
       address: "Plot 456, Asokoro District, Abuja",
       status: "under_maintenance",
       region: "FCT",
@@ -41,6 +45,7 @@ export async function seedSampleProperties(userId: string) {
     },
     {
       name: "Emerald Towers",
+      propertyType: "shortlet_apartment",
       address: "24 Awolowo Road, Ikoyi, Lagos",
       status: "active",
       region: "Lagos",

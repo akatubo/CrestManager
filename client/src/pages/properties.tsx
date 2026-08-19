@@ -9,7 +9,7 @@ import { SimpleMap } from "@/components/maps/simple-map";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Plus, Search, Map, List } from "lucide-react";
+import { Plus, Search, Map, List, Home, KeyRound, Hotel } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import type { Property } from "@shared/schema";
@@ -19,6 +19,7 @@ export default function Properties() {
   const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRegion, setSelectedRegion] = useState<string>("all");
+  const [selectedType, setSelectedType] = useState<string>("all");
   const [viewMode, setViewMode] = useState<"list" | "map">("list");
 
   const { data: properties = [], isLoading } = useQuery<Property[]>({
@@ -50,10 +51,17 @@ export default function Properties() {
     const matchesSearch = property.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
                          property.address.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesRegion = selectedRegion === "all" || property.region === selectedRegion;
-    return matchesSearch && matchesRegion;
+    const matchesType = selectedType === "all" || property.propertyType === selectedType;
+    return matchesSearch && matchesRegion && matchesType;
   });
 
   const regions = Array.from(new Set(properties.map(p => p.region)));
+  const propertyTypes = Array.from(new Set(properties.map(p => p.propertyType)));
+  const typeLabel = (type: string) => ({
+    tenancy_house: "Tenancy House",
+    shortlet_apartment: "Shortlet Apartment",
+    hotel: "Hotel",
+  }[type] || "Unclassified");
 
   if (isLoading) {
     return (
@@ -85,7 +93,7 @@ export default function Properties() {
         title="Properties" 
         showBack={true}
         action={
-          user?.role === "property_manager" ? (
+          user?.role === "property_manager" || user?.role === "landlord" ? (
             <Link href="/add-property">
               <Button size="sm" className="bg-manager text-white">
                 <Plus className="w-4 h-4 mr-1" />
@@ -109,7 +117,7 @@ export default function Properties() {
             <Search className="w-4 h-4 absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" />
           </div>
 
-          <div className="flex justify-between items-center">
+          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div className="flex space-x-2">
               <Button
                 variant={viewMode === "list" ? "default" : "outline"}
@@ -130,19 +138,30 @@ export default function Properties() {
               </Button>
             </div>
             
-            <Select value={selectedRegion} onValueChange={setSelectedRegion}>
-              <SelectTrigger className="w-40">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Regions</SelectItem>
-                {regions.map((region) => (
-                  <SelectItem key={region} value={region}>
-                    {region}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap gap-2">
+              <Select value={selectedType} onValueChange={setSelectedType}>
+                <SelectTrigger className="w-48">
+                  <SelectValue placeholder="All property classes" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All property classes</SelectItem>
+                  {propertyTypes.map((type) => (
+                    <SelectItem key={type} value={type}>{typeLabel(type)}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={selectedRegion} onValueChange={setSelectedRegion}>
+                <SelectTrigger className="w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Regions</SelectItem>
+                  {regions.map((region) => (
+                    <SelectItem key={region} value={region}>{region}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </div>
 

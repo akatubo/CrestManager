@@ -6,7 +6,7 @@ import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { MapPin, Edit, Plus, Users, Home, Wrench } from "lucide-react";
+import { MapPin, Edit, Plus, Users, Home, Wrench, Hotel, KeyRound } from "lucide-react";
 import type { Property, Unit } from "@shared/schema";
 
 export default function PropertyDetails() {
@@ -74,6 +74,18 @@ export default function PropertyDetails() {
     }
   };
 
+  const propertyTypeLabel = {
+    tenancy_house: "Tenancy House",
+    shortlet_apartment: "Shortlet Apartment",
+    hotel: "Hotel",
+  }[property.propertyType] || "Unclassified";
+
+  const PropertyTypeIcon = property.propertyType === "hotel"
+    ? Hotel
+    : property.propertyType === "shortlet_apartment"
+      ? KeyRound
+      : Home;
+
   const getUnitStatusBadge = (status: string) => {
     switch (status) {
       case "occupied":
@@ -115,7 +127,13 @@ export default function PropertyDetails() {
             <p className="text-gray-600 mb-3">{property.address}</p>
             
             <div className="flex items-center justify-between">
-              {getStatusBadge(property.status)}
+              <div className="flex items-center gap-2">
+                {getStatusBadge(property.status)}
+                <Badge variant="outline" className="border-blue-200 text-blue-700">
+                  <PropertyTypeIcon className="mr-1 h-3 w-3" />
+                  {propertyTypeLabel}
+                </Badge>
+              </div>
               <Button variant="outline" size="sm" className="text-manager">
                 <MapPin className="w-4 h-4 mr-1" />
                 View on Map
