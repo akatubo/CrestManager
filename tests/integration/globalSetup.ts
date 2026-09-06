@@ -12,13 +12,23 @@ function scopedUrl(databaseUrl: string) {
 }
 
 export default async function setup() {
-  // Prefer an explicit integration URL, but use the configured database URL when
-  // one is not supplied. The runner only creates and drops a random, test-owned
-  // schema, so application tables are never used.
+  const integrationDatabaseUrl = process.env.INTEGRATION_TEST_DATABASE_URL;
+  const releaseValidation = process.env.RELEASE_VALIDATION === "1";
+
+  if (releaseValidation && !integrationDatabaseUrl) {
+    throw new Error(
+      "Release validation requires INTEGRATION_TEST_DATABASE_URL; refusing to use the application database.",
+    );
+  }
+
+  // Local development may use the configured database as a convenience. The
+  // runner still creates and drops only a random schema, but this fallback is
+  // not an acceptable security boundary for release validation.
   const databaseUrl =
-    process.env.INTEGRATION_TEST_DATABASE_URL ||
-    process.env.EXTERNAL_DATABASE_URL ||
-    process.env.DATABASE_URL;
+    integrationDatabaseUrl ||
+    (releaseValidation
+      ? undefined
+      : process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL);
   if (!databaseUrl) {
     throw new Error(
       "Integration tests require INTEGRATION_TEST_DATABASE_URL, EXTERNAL_DATABASE_URL, or DATABASE_URL.",

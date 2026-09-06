@@ -89,6 +89,24 @@ The application implements comprehensive role-based access:
 - **Database**: Requires `DATABASE_URL` environment variable for Neon connection
 - **Sessions**: Requires `SESSION_SECRET` for secure session management
 
+### Integration Test Database
+- Release validation uses `INTEGRATION_TEST_DATABASE_URL`, which must point to a
+  dedicated integration database and least-privileged role. Use a separate
+  database from the application database so the role cannot connect to or read
+  production application tables.
+- Grant the integration role only `CONNECT` and `CREATE` on the dedicated
+  integration database. The role owns the random schemas it creates during a
+  run, so it can clean up those schemas without being able to drop application
+  schemas. Revoke its access to the application database and any application
+  schemas/tables.
+- `npm run validate:release` and the post-merge hook fail if
+  `INTEGRATION_TEST_DATABASE_URL` is missing. They run the integration suite
+  through `npm run validate`.
+- For local development only, `npm run validate` and
+  `npm run test:integration` may fall back to `EXTERNAL_DATABASE_URL` or
+  `DATABASE_URL`. Tests still use a random schema and must never be run against
+  a production environment; this fallback is not a release safety boundary.
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL
