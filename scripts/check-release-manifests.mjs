@@ -81,6 +81,16 @@ function readJson(path) {
 }
 
 const packageManifest = readJson("package.json");
+if (!isObject(packageManifest)) {
+  console.error(
+    "post-merge: package.json is valid JSON but has an unusable root value; expected an object",
+  );
+  console.error(
+    "post-merge: regenerate package-lock.json with npm install and commit the updated lockfile",
+  );
+  process.exit(1);
+}
+
 const lockfile = readJson("package-lock.json");
 const lockfileVersion = lockfile?.lockfileVersion ?? "unknown";
 const lockfilePackages = lockfile?.packages;

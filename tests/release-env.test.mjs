@@ -136,6 +136,49 @@ test("rejects missing or malformed package.json with actionable guidance", () =>
   }
 });
 
+test("rejects valid but unusable package.json roots with actionable guidance", () => {
+  const lockfile = {
+    name: "release-test",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name: "release-test",
+        version: "1.0.0",
+      },
+    },
+  };
+
+  for (const [description, packageManifest] of [
+    ["null", null],
+    ["array", []],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `release-${description}-package-root-test-`),
+    );
+
+    try {
+      const result = runManifestCheck(
+        temporaryDirectory,
+        packageManifest,
+        lockfile,
+      );
+
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /package\.json is valid JSON but has an unusable root value; expected an object/,
+      );
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("rejects missing or malformed package-lock.json with actionable guidance", () => {
   const packageManifest = {
     name: "release-test",
@@ -1593,6 +1636,128 @@ exit 1
     assert.equal(readFileSync(eventsFile, "utf8"), "");
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test("post-merge setup rejects valid but unusable package.json roots before validation or installation", () => {
+  for (const [description, packageManifest] of [
+    ["null", null],
+    ["array", []],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `post-merge-unusable-package-root-${description}-test-`),
+    );
+    const checkoutDirectory = join(temporaryDirectory, "checkout");
+    const checkoutScriptsDirectory = join(checkoutDirectory, "scripts");
+    const fakeBinDirectory = join(temporaryDirectory, "bin");
+    const eventsFile = join(temporaryDirectory, "events.txt");
+    const fakeNodePath = join(fakeBinDirectory, "node");
+    const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+    try {
+      const mkdirResult = spawnSync(
+        "mkdir",
+        ["-p", checkoutScriptsDirectory, fakeBinDirectory],
+        { cwd: projectRoot, encoding: "utf8" },
+      );
+      assert.equal(mkdirResult.status, 0);
+      writeFileSync(
+        join(checkoutScriptsDirectory, "post-merge.sh"),
+        readFileSync(postMergeScript),
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        join(checkoutScriptsDirectory, "check-release-manifests.mjs"),
+        readFileSync(manifestCheckScript),
+      );
+      writeFileSync(
+        join(checkoutDirectory, "package.json"),
+        JSON.stringify(packageManifest),
+      );
+      writeFileSync(
+        join(checkoutDirectory, "package-lock.json"),
+        JSON.stringify({
+          name: "release-test",
+          version: "1.0.0",
+          lockfileVersion: 3,
+          packages: {
+            "": {
+              name: "release-test",
+              version: "1.0.0",
+            },
+          },
+        }),
+      );
+      writeFileSync(eventsFile, "");
+
+      writeFileSync(
+        fakeNodePath,
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "--check" ]; then
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
+  exec "$REAL_NODE" "$@"
+fi
+if [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  printf 'release-validation-env\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected node command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        fakeNpmPath,
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
+if [ "$1" = "ci" ]; then
+  printf 'dependency-install\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected npm command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+        { mode: 0o755 },
+      );
+
+      const env = {
+        ...process.env,
+        POST_MERGE_EVENTS_FILE: eventsFile,
+        REAL_NODE: process.execPath,
+        PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+      };
+      const result = spawnSync(
+        "bash",
+        [join(checkoutScriptsDirectory, "post-merge.sh")],
+        {
+          cwd: temporaryDirectory,
+          encoding: "utf8",
+          env,
+        },
+      );
+
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /package\.json is valid JSON but has an unusable root value; expected an object/,
+      );
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+      assert.equal(readFileSync(eventsFile, "utf8"), "");
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
   }
 });
 
