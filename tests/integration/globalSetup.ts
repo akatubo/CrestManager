@@ -13,14 +13,6 @@ function scopedUrl(databaseUrl: string) {
   return url.toString();
 }
 
-function integrationRoleTargetUrl(applicationDatabaseUrl: string, integrationDatabaseUrl: string) {
-  const applicationUrl = new URL(applicationDatabaseUrl);
-  const integrationUrl = new URL(integrationDatabaseUrl);
-  applicationUrl.username = integrationUrl.username;
-  applicationUrl.password = integrationUrl.password;
-  return applicationUrl.toString();
-}
-
 async function verifyReleaseDatabaseBoundary(
   integrationDatabaseUrl: string,
   applicationDatabaseUrl: string | undefined,
@@ -37,45 +29,45 @@ async function verifyReleaseDatabaseBoundary(
     connectionTimeoutMillis,
   });
   try {
-    // Confirm the target is the application database without selecting any
-    // property data. This prevents an unreachable target from looking like a
-    // successful permission denial.
-    await applicationProbe.query("SELECT 1");
+    // Confirm the target is the application database without reading any
+    // property rows. This prevents a missing or unreachable live target from
+    // looking like a successful isolation check.
+    const applicationTable = await applicationProbe.query<{ table_name: string | null }>(
+      "SELECT to_regclass('public.properties')::text AS table_name",
+    );
+    if (applicationTable.rows[0]?.table_name !== "properties") {
+      throw new Error("Application database does not contain public.properties.");
+    }
   } catch {
     throw new Error("Release validation could not reach the application database for its permission check.");
   } finally {
     await applicationProbe.end();
   }
 
-  const integrationRoleApplicationTarget = new Pool({
-    connectionString: integrationRoleTargetUrl(applicationDatabaseUrl, integrationDatabaseUrl),
+  const integrationBoundaryProbe = new Pool({
+    connectionString: integrationDatabaseUrl,
     max: 1,
     connectionTimeoutMillis,
   });
-  let connectedToApplication = false;
   try {
-    const client = await integrationRoleApplicationTarget.connect();
-    connectedToApplication = true;
-    client.release();
-  } catch {
-    // A connection failure is the required least-privilege result. Since the
-    // same role already created its dedicated schema, this is not an
-    // authentication check accidentally passing for the wrong credentials.
-  }
-  finally {
-    await integrationRoleApplicationTarget.end();
-  }
-  if (connectedToApplication) {
-    throw new Error(
-      "Release validation found that the integration role can connect to the application database; revoke its CONNECT and application-schema privileges.",
+    const integrationTable = await integrationBoundaryProbe.query<{ table_name: string | null }>(
+      "SELECT to_regclass('public.properties')::text AS table_name",
     );
+    if (integrationTable.rows[0]?.table_name !== null) {
+      throw new Error(
+        "Release validation found public.properties through the integration credentials; use a database with no application tables.",
+      );
+    }
+  } finally {
+    await integrationBoundaryProbe.end();
   }
 }
 
 export default async function setup() {
   const integrationDatabaseUrl = process.env.INTEGRATION_TEST_DATABASE_URL;
   const releaseValidation = process.env.RELEASE_VALIDATION === "1";
-  const applicationDatabaseUrl = process.env.DATABASE_URL;
+  const applicationDatabaseUrl =
+    process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL;
 
   if (releaseValidation && !integrationDatabaseUrl) {
     throw new Error(

@@ -1,2 +1,3 @@
 - [Database connection quirk](database-connection.md) — verify managed PostgreSQL access before applying schema changes; do not add startup-time DDL.
 - [PostgreSQL parent-row locking](postgres-parent-row-locking.md) — lock referenced parent rows before concurrent child inserts to avoid foreign-key lock upgrade deadlocks.
+- [Prisma database boundary checks](prisma-database-boundaries.md) — Prisma’s shared gateway routes by credentials, so hostname-swapping cannot prove cross-database isolation.
