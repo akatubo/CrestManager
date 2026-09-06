@@ -269,6 +269,58 @@ exit 0
   }
 });
 
+test("post-merge setup fails clearly before release validation when npm is unavailable", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-missing-npm-test-"),
+  );
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+
+  try {
+    const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
+      cwd: projectRoot,
+      encoding: "utf8",
+    });
+    assert.equal(mkdirResult.status, 0);
+    const bashPath = execFileSync("which", ["bash"], {
+      encoding: "utf8",
+    }).trim();
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(eventsFile, "");
+
+    const env = {
+      ...process.env,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      PATH: fakeBinDirectory,
+    };
+
+    const result = spawnSync(bashPath, [postMergeScript], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /npm executable is required but was not found on PATH/,
+    );
+    assert.equal(result.stdout, "");
+    assert.equal(readFileSync(eventsFile, "utf8"), "");
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("post-merge setup stops before release validation when dependency installation fails", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "post-merge-install-failure-test-"),

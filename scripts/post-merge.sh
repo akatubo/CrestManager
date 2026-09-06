@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Fail clearly before any release validation when the package manager is
+# unavailable in the release environment.
+if ! command -v npm >/dev/null 2>&1; then
+  printf 'post-merge: npm executable is required but was not found on PATH\n' >&2
+  exit 1
+fi
+
 # Release validation must use the least-privileged integration database role.
 # Keep the local `npm run validate` fallback available, but fail closed here so
 # a post-merge check can never point integration tests at live property data.
