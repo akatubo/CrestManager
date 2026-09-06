@@ -1186,6 +1186,89 @@ exit 1
   }
 });
 
+test("post-merge setup fails clearly when the release manifest checker is missing", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-missing-manifest-checker-test-"),
+  );
+  const checkoutDirectory = join(temporaryDirectory, "checkout");
+  const checkoutScriptsDirectory = join(checkoutDirectory, "scripts");
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync(
+      "mkdir",
+      ["-p", checkoutScriptsDirectory, fakeBinDirectory],
+      {
+        cwd: projectRoot,
+        encoding: "utf8",
+      },
+    );
+    assert.equal(mkdirResult.status, 0);
+    writeFileSync(
+      join(checkoutScriptsDirectory, "post-merge.sh"),
+      readFileSync(postMergeScript),
+      { mode: 0o755 },
+    );
+    writeFileSync(join(checkoutDirectory, "package.json"), "{}");
+    writeFileSync(join(checkoutDirectory, "package-lock.json"), "{}");
+    writeFileSync(eventsFile, "");
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
+printf 'unexpected node command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
+printf 'unexpected npm command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+    const result = spawnSync(
+      "bash",
+      [join(checkoutScriptsDirectory, "post-merge.sh")],
+      {
+        cwd: temporaryDirectory,
+        encoding: "utf8",
+        env,
+      },
+    );
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /scripts\/check-release-manifests\.mjs is required for release setup/,
+    );
+    assert.match(result.stderr, /release checkout is incomplete/);
+    assert.equal(result.stdout, "");
+    assert.equal(readFileSync(eventsFile, "utf8"), "");
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("post-merge setup rejects a malformed package-lock.json before installation", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "post-merge-malformed-lockfile-test-"),
@@ -1395,6 +1478,10 @@ test("post-merge setup stops before validation or installation when manifests ar
       join(checkoutScriptsDirectory, "post-merge.sh"),
       readFileSync(postMergeScript),
       { mode: 0o755 },
+    );
+    writeFileSync(
+      join(checkoutScriptsDirectory, "check-release-manifests.mjs"),
+      readFileSync(manifestCheckScript),
     );
     writeFileSync(join(checkoutDirectory, "package.json"), "{}");
     writeFileSync(join(checkoutDirectory, "package-lock.json"), "{}");

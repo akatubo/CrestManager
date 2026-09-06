@@ -71,9 +71,16 @@ for release_input in package.json package-lock.json; do
   fi
 done
 
+release_manifest_checker="scripts/check-release-manifests.mjs"
+if [[ ! -f "$release_manifest_checker" ]]; then
+  printf 'post-merge: %s is required for release setup but was not found; the release checkout is incomplete\n' \
+    "$release_manifest_checker" >&2
+  exit 1
+fi
+
 # npm ci will reject a lockfile that does not match package.json. Detect that
 # state here so release operators get an actionable error before validation.
-node scripts/check-release-manifests.mjs
+node "$release_manifest_checker"
 
 # Release validation must use the least-privileged integration database role.
 # Keep the local `npm run validate` fallback available, but fail closed here so
