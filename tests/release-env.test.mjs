@@ -136,6 +136,41 @@ test("rejects missing or malformed package.json with actionable guidance", () =>
   }
 });
 
+test("rejects missing or malformed package-lock.json with actionable guidance", () => {
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+  };
+
+  for (const [description, lockfileContents] of [
+    ["missing", undefined],
+    ["malformed", '{"name":'],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `release-${description}-lockfile-manifest-test-`),
+    );
+
+    try {
+      const result = runManifestCheckWithFiles(temporaryDirectory, {
+        packageContents: JSON.stringify(packageManifest),
+        lockfileContents,
+      });
+
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        /package-lock\.json is missing or invalid/,
+      );
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("accepts supported and future lockfile versions with a packages root entry", () => {
   const packageManifest = {
     name: "release-test",
