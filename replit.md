@@ -90,22 +90,27 @@ The application implements comprehensive role-based access:
 - **Sessions**: Requires `SESSION_SECRET` for secure session management
 
 ### Integration Test Database
-- Release validation uses `INTEGRATION_TEST_DATABASE_URL`, which must point to a
-  dedicated integration database and least-privileged role. Use a separate
-  database from the application database so the role cannot connect to or read
-  production application tables.
+- Configure the release environment secret `INTEGRATION_TEST_DATABASE_URL` with
+  the connection URL for a dedicated integration database and
+  least-privileged role. Use a separate database from the application database
+  so the role cannot connect to or read production application tables.
+- `npm run validate:release` validates that URL before starting the test suite
+  and maps it to `EXTERNAL_DATABASE_URL`, which is the database connection
+  selected by the application when both URLs are present. The post-merge hook
+  performs the same validation before dependency installation and exports this
+  mapping explicitly.
 - Release validation also requires `DATABASE_URL` as the application-database
   target. The integration role is tested against that target without selecting
   property data; validation fails if it can connect. The application URL is
-  never printed.
+  never printed and is not used as the integration test connection.
 - Grant the integration role only `CONNECT` and `CREATE` on the dedicated
   integration database. The role owns the random schemas it creates during a
   run, so it can clean up those schemas without being able to drop application
   schemas. Revoke its access to the application database and any application
   schemas/tables.
 - `npm run validate:release` and the post-merge hook fail if
-  `INTEGRATION_TEST_DATABASE_URL` is missing. They run the integration suite
-  through `npm run validate`.
+  `INTEGRATION_TEST_DATABASE_URL` is missing or malformed. They run the
+  integration suite through `npm run validate`.
 - For local development only, `npm run validate` and
   `npm run test:integration` may fall back to `EXTERNAL_DATABASE_URL` or
   `DATABASE_URL`. Tests still use a random schema and must never be run against

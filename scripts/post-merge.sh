@@ -4,7 +4,8 @@ set -euo pipefail
 # Release validation must use the least-privileged integration database role.
 # Keep the local `npm run validate` fallback available, but fail closed here so
 # a post-merge check can never point integration tests at live property data.
-: "${INTEGRATION_TEST_DATABASE_URL:?INTEGRATION_TEST_DATABASE_URL must point to the dedicated integration database for release validation}"
+node scripts/validate-release-env.mjs
+export EXTERNAL_DATABASE_URL="$INTEGRATION_TEST_DATABASE_URL"
 
 # Reconcile dependencies exactly from the committed lockfile.
 npm ci --no-audit --no-fund
