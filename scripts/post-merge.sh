@@ -101,8 +101,29 @@ node scripts/validate-release-env.mjs
 export APPLICATION_DATABASE_URL="${EXTERNAL_DATABASE_URL:-${DATABASE_URL:-}}"
 export EXTERNAL_DATABASE_URL="$INTEGRATION_TEST_DATABASE_URL"
 
-# Reconcile dependencies exactly from the committed lockfile.
-npm ci --no-audit --no-fund
+# Reconcile dependencies exactly from the committed lockfile. If npm's shared
+# cache is incomplete, keep the original failure visible and retry once with an
+# isolated cache. Validation must not run unless one install attempt succeeds.
+release_recovery_cache=""
+release_install_error_log="$(
+  mktemp "${TMPDIR:-/tmp}/cowris-post-merge-npm-error.XXXXXX"
+)"
+trap 'rm -f -- "$release_install_error_log"; if [[ -n "$release_recovery_cache" ]]; then rm -rf -- "$release_recovery_cache"; fi' EXIT
+if npm ci --no-audit --no-fund 2> >(tee "$release_install_error_log" >&2); then
+  :
+else
+  release_install_status=$?
+  if ! grep -Eiq \
+    'EINTEGRITY|cache(d)? (package )?data.*corrupt|cache.*(corrupt|incomplete)' \
+    "$release_install_error_log"; then
+    exit "$release_install_status"
+  fi
+  release_recovery_cache="$(
+    mktemp -d "${TMPDIR:-/tmp}/cowris-post-merge-npm-cache.XXXXXX"
+  )"
+  printf 'post-merge: dependency installation failed; retrying once with an isolated npm cache\n' >&2
+  npm ci --no-audit --no-fund --cache "$release_recovery_cache"
+fi
 
 # Catch merged TypeScript, bundling, and integration regressions before workflows restart.
 npm run validate:release
