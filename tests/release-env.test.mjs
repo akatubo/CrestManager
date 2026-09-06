@@ -492,6 +492,18 @@ test("names peers affected by peerDependenciesMeta drift", () => {
       lockfile.packages[""].peerDependenciesMeta,
       "existing-peer",
     ],
+    [
+      "section-added",
+      packageManifest.peerDependenciesMeta,
+      undefined,
+      "existing-peer",
+    ],
+    [
+      "section-removed",
+      undefined,
+      lockfile.packages[""].peerDependenciesMeta,
+      "existing-peer",
+    ],
   ]) {
     const temporaryDirectory = mkdtempSync(
       join(tmpdir(), `release-peer-dependencies-meta-${description}-test-`),

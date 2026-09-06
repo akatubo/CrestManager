@@ -33,18 +33,21 @@ function changedKeys(packageValue, lockfileValue) {
       .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
   }
 
-  if (!isObject(packageValue) || !isObject(lockfileValue)) {
+  if (!isObject(packageValue) && !isObject(lockfileValue)) {
     return [];
   }
 
+  const packageKeys = isObject(packageValue) ? Object.keys(packageValue) : [];
+  const lockfileKeys = isObject(lockfileValue) ? Object.keys(lockfileValue) : [];
+
   return [
-    ...new Set([...Object.keys(packageValue), ...Object.keys(lockfileValue)]),
+    ...new Set([...packageKeys, ...lockfileKeys]),
   ]
     .filter(
       (key) =>
         !isDeepStrictEqual(
-          packageValue[key] ?? null,
-          lockfileValue[key] ?? null,
+          packageValue?.[key] ?? null,
+          lockfileValue?.[key] ?? null,
         ),
     )
     .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
