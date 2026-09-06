@@ -1,17 +1,28 @@
 import { useParams, Link } from "wouter";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
+import { apiRequest } from "@/lib/queryClient";
 import { MapPin, Edit, Plus, Users, Home, Wrench, Hotel, KeyRound } from "lucide-react";
 import type { Property, Unit } from "@shared/schema";
+import type { MaintenanceRequest } from "@shared/schema";
 
 export default function PropertyDetails() {
   const { id } = useParams();
   const { user } = useAuth();
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({ name: "", address: "", region: "", description: "", status: "active" });
 
   const { data: property, isLoading: propertyLoading } = useQuery<Property>({
     queryKey: ["/api/properties", id],
@@ -19,6 +30,22 @@ export default function PropertyDetails() {
 
   const { data: units = [], isLoading: unitsLoading } = useQuery<Unit[]>({
     queryKey: ["/api/properties", id, "units"],
+  });
+  const { data: requests = [] } = useQuery<MaintenanceRequest[]>({
+    queryKey: ["/api/maintenance"],
+  });
+  const saveProperty = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("PATCH", `/api/properties/${id}`, draft);
+      try { return await response.json(); } catch { return null; }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/properties", id] });
+      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
+      setEditing(false);
+      toast({ title: "Property updated", description: "The persisted property record has been refreshed." });
+    },
+    onError: (error: Error) => toast({ title: "Could not update property", description: error.message, variant: "destructive" }),
   });
 
   if (propertyLoading || unitsLoading) {
@@ -58,8 +85,16 @@ export default function PropertyDetails() {
 
   const occupiedUnits = units.filter(unit => unit.status === "occupied").length;
   const vacantUnits = units.filter(unit => unit.status === "vacant").length;
-  const maintenanceUnits = units.filter(unit => unit.status === "reserved").length;
+  const openRequests = requests.filter(
+    (request) =>
+      request.propertyId === property.id &&
+      request.status !== "closed" &&
+      request.status !== "completed",
+  ).length;
   const occupancyRate = units.length > 0 ? Math.round((occupiedUnits / units.length) * 100) : 0;
+  const monthlyScheduledRent = units
+    .filter((unit) => unit.status === "occupied")
+    .reduce((total, unit) => total + Number(unit.rentAmount || 0), 0);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -105,11 +140,9 @@ export default function PropertyDetails() {
         title="Property Details" 
         showBack={true}
         action={
-          user?.role === "property_manager" ? (
-            <Button variant="ghost" size="sm">
-              <Edit className="w-4 h-4" />
-            </Button>
-          ) : undefined
+          user?.role === "property_manager" || user?.role === "landlord"
+            ? <span className="text-xs text-white/80">Persisted portfolio record</span>
+            : undefined
         }
       />
 
@@ -117,11 +150,9 @@ export default function PropertyDetails() {
         {/* Property Header */}
         <Card className="mb-4">
           <CardContent className="p-4">
-            <img 
-              src="https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?ixlib=rb-4.0.3&auto=format&fit=crop&w=800&h=300"
-              alt={property.name}
-              className="w-full h-40 object-cover rounded-lg mb-4"
-            />
+            <div className="mb-4 flex h-32 items-end rounded-lg bg-[linear-gradient(135deg,var(--primary),var(--secondary))] p-4">
+              <PropertyTypeIcon className="h-9 w-9 text-white/90" aria-hidden="true" />
+            </div>
             
             <h2 className="text-xl font-bold text-gray-900 mb-2">{property.name}</h2>
             <p className="text-gray-600 mb-3">{property.address}</p>
@@ -134,13 +165,31 @@ export default function PropertyDetails() {
                   {propertyTypeLabel}
                 </Badge>
               </div>
-              <Button variant="outline" size="sm" className="text-manager">
+              <Button variant="outline" size="sm" className="text-manager" onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(property.address)}`, "_blank", "noopener,noreferrer")}>
                 <MapPin className="w-4 h-4 mr-1" />
                 View on Map
               </Button>
             </div>
           </CardContent>
         </Card>
+        {(user?.role === "property_manager" || user?.role === "landlord") && (
+          <Card className="mb-4 border-[var(--primary)]/20">
+            <CardContent className="p-4">
+              <div className="flex items-center justify-between gap-3">
+                <div><h3 className="font-semibold">Property record</h3><p className="text-sm text-muted-foreground">Edit only the fields stored on this property.</p></div>
+                <Button size="sm" variant={editing ? "outline" : "default"} onClick={() => { if (editing) setEditing(false); else { setDraft({ name: property.name, address: property.address, region: property.region, description: property.description || "", status: property.status }); setEditing(true); } }}><Edit className="mr-1 h-4 w-4" />{editing ? "Cancel" : "Edit"}</Button>
+              </div>
+              {editing && <div className="mt-5 grid gap-4 md:grid-cols-2">
+                <div><Label htmlFor="property-name">Name</Label><Input id="property-name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></div>
+                <div><Label htmlFor="property-region">Region</Label><Input id="property-region" value={draft.region} onChange={(event) => setDraft({ ...draft, region: event.target.value })} /></div>
+                <div className="md:col-span-2"><Label htmlFor="property-address">Address</Label><Input id="property-address" value={draft.address} onChange={(event) => setDraft({ ...draft, address: event.target.value })} /></div>
+                <div className="md:col-span-2"><Label htmlFor="property-description">Description</Label><Textarea id="property-description" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></div>
+                <div><Label htmlFor="property-status">Status</Label><select id="property-status" className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="active">Active</option><option value="inactive">Inactive</option><option value="under_maintenance">Under maintenance</option></select></div>
+                <div className="flex items-end"><Button disabled={!draft.name || !draft.address || !draft.region || saveProperty.isPending} onClick={() => saveProperty.mutate()}>{saveProperty.isPending ? "Saving…" : "Save property changes"}</Button></div>
+              </div>}
+            </CardContent>
+          </Card>
+        )}
 
         {/* Quick Stats */}
         <div className="grid grid-cols-2 gap-3 mb-4">
@@ -158,14 +207,14 @@ export default function PropertyDetails() {
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
-              <p className="text-2xl font-bold text-gray-900">₦{(occupiedUnits * 450000).toLocaleString()}</p>
-              <p className="text-sm text-gray-600">Monthly Revenue</p>
+              <p className="text-2xl font-bold text-gray-900">₦{monthlyScheduledRent.toLocaleString()}</p>
+              <p className="text-sm text-gray-600">Scheduled Monthly Rent</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
-              <p className="text-2xl font-bold text-warning">{maintenanceUnits}</p>
-              <p className="text-sm text-gray-600">Pending Issues</p>
+              <p className="text-2xl font-bold text-warning">{openRequests}</p>
+              <p className="text-sm text-gray-600">Open Work Orders</p>
             </CardContent>
           </Card>
         </div>
@@ -174,7 +223,7 @@ export default function PropertyDetails() {
         <Card>
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
             <h3 className="font-semibold text-gray-900">Units</h3>
-            {user?.role === "property_manager" && (
+            {(user?.role === "property_manager" || user?.role === "landlord") && (
               <Link href="/add-unit">
                 <Button size="sm" variant="outline" className="text-manager border-manager" data-testid="button-add-unit">
                   <Plus className="w-4 h-4 mr-1" />
@@ -227,8 +276,8 @@ export default function PropertyDetails() {
                 </div>
                 <div className="flex-1">
                   <p className="text-sm font-medium text-gray-900">Maintenance requests pending</p>
-                  <p className="text-xs text-gray-600">{maintenanceUnits} units require attention</p>
-                  <p className="text-xs text-gray-500 mt-1">Today</p>
+                  <p className="text-xs text-gray-600">{openRequests} persisted requests require attention</p>
+                  <p className="text-xs text-gray-500 mt-1">Current status</p>
                 </div>
               </div>
               

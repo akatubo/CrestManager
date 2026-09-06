@@ -1,232 +1,32 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { 
-  TrendingUp, 
-  TrendingDown, 
-  DollarSign, 
-  Calendar, 
-  Download,
-  FileText,
-  BarChart3,
-  PieChart
-} from "lucide-react";
-import type { Property, Payment } from "@shared/schema";
+import { Download, FileText, BarChart3, DollarSign, Activity, TrendingUp, TrendingDown } from "lucide-react";
 
+type Summary = { source: string; period: { label: string }; previousTotals?: Record<string, number>; totals: Record<string, number>; occupancy: { totalUnits: number; occupiedUnits: number; rate: number }; properties: Array<Record<string, any> & { propertyId: string }>; recentActivity: Array<Record<string, any> & { title?: string; description?: string }> };
+const money = (v = 0) => `₦${Math.round(Number(v)).toLocaleString("en-NG")}`;
+function csv(name: string, rows: Array<Record<string, unknown>>) { if (!rows.length) return; const keys = Object.keys(rows[0]); const body = [keys.join(","), ...rows.map((r) => keys.map((k) => `"${String(r[k] ?? "").replace(/"/g, '""')}"`).join(","))].join("\n"); const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([body], { type: "text/csv" })); a.download = name; a.click(); URL.revokeObjectURL(a.href); }
 export default function LandlordReports() {
   const { user } = useAuth();
-
-  const { data: properties = [] } = useQuery<Property[]>({
-    queryKey: ["/api/properties"],
-  });
-
-  const { data: payments = [] } = useQuery<Payment[]>({
-    queryKey: ["/api/payments"],
-  });
-
-  // Calculate financial metrics
-  const thisMonth = new Date().getMonth();
-  const thisYear = new Date().getFullYear();
-  
-  const thisMonthPayments = payments.filter(p => {
-    const paymentDate = new Date(p.paymentDate);
-    return paymentDate.getMonth() === thisMonth && paymentDate.getFullYear() === thisYear;
-  });
-
-  const lastMonth = thisMonth === 0 ? 11 : thisMonth - 1;
-  const lastMonthYear = thisMonth === 0 ? thisYear - 1 : thisYear;
-  
-  const lastMonthPayments = payments.filter(p => {
-    const paymentDate = new Date(p.paymentDate);
-    return paymentDate.getMonth() === lastMonth && paymentDate.getFullYear() === lastMonthYear;
-  });
-
-  const thisMonthRevenue = thisMonthPayments.reduce((sum, p) => sum + parseFloat(p.amount), 0);
-  const lastMonthRevenue = lastMonthPayments.reduce((sum, p) => sum + parseFloat(p.amount), 0);
-  const revenueChange = lastMonthRevenue > 0 ? ((thisMonthRevenue - lastMonthRevenue) / lastMonthRevenue) * 100 : 0;
-
-  // For now, we'll use dummy data for units since the schema doesn't include unit counts directly
-  const totalUnits = properties.length * 10; // Assume 10 units per property for demo
-  const occupiedUnits = properties.length * 8; // Assume 80% occupancy for demo
-  const occupancyRate = totalUnits > 0 ? (occupiedUnits / totalUnits) * 100 : 0;
-
-  const outstandingPayments = payments.filter(p => p.status === 'pending').length;
-
-  return (
-    <div className="app-container">
-      <Header 
-        title="Financial Reports"
-        subtitle="Property Performance"
-        showNotifications={true}
-        bgColor="bg-landlord"
-        action={
-          <Button variant="ghost" size="sm" className="text-white hover:bg-white/20">
-            <Download className="w-4 h-4 mr-1" />
-            Export
-          </Button>
-        }
-      />
-
-      <div className="p-4 pb-nav">
-        {/* Monthly Revenue Overview */}
-        <Card className="mb-4">
-          <CardHeader>
-            <CardTitle className="flex items-center text-gray-900">
-              <DollarSign className="w-5 h-5 mr-2 text-landlord" />
-              Monthly Revenue
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-2 gap-4">
-              <div className="text-center">
-                <p className="text-2xl font-bold text-gray-900">${thisMonthRevenue.toLocaleString()}</p>
-                <p className="text-sm text-gray-600">This Month</p>
-              </div>
-              <div className="text-center">
-                <div className="flex items-center justify-center">
-                  {revenueChange >= 0 ? (
-                    <TrendingUp className="w-4 h-4 text-green-600 mr-1" />
-                  ) : (
-                    <TrendingDown className="w-4 h-4 text-red-600 mr-1" />
-                  )}
-                  <span className={`text-sm font-medium ${revenueChange >= 0 ? 'text-green-600' : 'text-red-600'}`}>
-                    {Math.abs(revenueChange).toFixed(1)}%
-                  </span>
-                </div>
-                <p className="text-sm text-gray-600">vs Last Month</p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Key Metrics */}
-        <div className="grid grid-cols-2 gap-3 mb-4">
-          <Card>
-            <CardContent className="p-4 text-center">
-              <BarChart3 className="w-6 h-6 text-landlord mx-auto mb-2" />
-              <p className="text-2xl font-bold text-gray-900">{occupancyRate.toFixed(1)}%</p>
-              <p className="text-sm text-gray-600">Occupancy Rate</p>
-            </CardContent>
-          </Card>
-          <Card>
-            <CardContent className="p-4 text-center">
-              <Calendar className="w-6 h-6 text-warning mx-auto mb-2" />
-              <p className="text-2xl font-bold text-gray-900">{outstandingPayments}</p>
-              <p className="text-sm text-gray-600">Outstanding</p>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Report Types */}
-        <Card className="mb-4">
-          <CardHeader>
-            <CardTitle className="flex items-center text-gray-900">
-              <FileText className="w-5 h-5 mr-2 text-landlord" />
-              Available Reports
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-              <div className="flex items-center justify-between p-3 rounded-lg border">
-                <div className="flex items-center">
-                  <PieChart className="w-5 h-5 text-landlord mr-3" />
-                  <div>
-                    <p className="font-medium text-gray-900">Monthly Financial Summary</p>
-                    <p className="text-sm text-gray-500">Revenue, expenses, and profit analysis</p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm">
-                  <Download className="w-4 h-4 mr-1" />
-                  Download
-                </Button>
-              </div>
-
-              <div className="flex items-center justify-between p-3 rounded-lg border">
-                <div className="flex items-center">
-                  <BarChart3 className="w-5 h-5 text-landlord mr-3" />
-                  <div>
-                    <p className="font-medium text-gray-900">Occupancy Report</p>
-                    <p className="text-sm text-gray-500">Unit occupancy trends and vacancy rates</p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm">
-                  <Download className="w-4 h-4 mr-1" />
-                  Download
-                </Button>
-              </div>
-
-              <div className="flex items-center justify-between p-3 rounded-lg border">
-                <div className="flex items-center">
-                  <DollarSign className="w-5 h-5 text-landlord mr-3" />
-                  <div>
-                    <p className="font-medium text-gray-900">Rent Roll</p>
-                    <p className="text-sm text-gray-500">Complete list of all rental income</p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm">
-                  <Download className="w-4 h-4 mr-1" />
-                  Download
-                </Button>
-              </div>
-
-              <div className="flex items-center justify-between p-3 rounded-lg border">
-                <div className="flex items-center">
-                  <Calendar className="w-5 h-5 text-landlord mr-3" />
-                  <div>
-                    <p className="font-medium text-gray-900">Annual Tax Summary</p>
-                    <p className="text-sm text-gray-500">Year-end financial summary for taxes</p>
-                  </div>
-                </div>
-                <Button variant="outline" size="sm">
-                  <Download className="w-4 h-4 mr-1" />
-                  Download
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Property Performance */}
-        <Card className="mb-4">
-          <CardHeader>
-            <CardTitle className="text-gray-900">Property Performance</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {properties.length === 0 ? (
-              <p className="text-center text-gray-500 py-4">No properties to display</p>
-            ) : (
-              <div className="space-y-3">
-                {properties.map((property) => {
-                  const propertyPayments = payments.filter(p => p.unitId && property.id);
-                  const propertyRevenue = propertyPayments.reduce((sum, p) => sum + parseFloat(p.amount), 0);
-                  const propertyOccupancy = Math.floor(Math.random() * 30) + 70; // Random occupancy between 70-100% for demo
-
-                  return (
-                    <div key={property.id} className="flex items-center justify-between p-3 rounded-lg border">
-                      <div>
-                        <p className="font-medium text-gray-900">{property.name}</p>
-                        <p className="text-sm text-gray-500">{property.address}</p>
-                      </div>
-                      <div className="text-right">
-                        <p className="font-medium text-gray-900">${propertyRevenue.toLocaleString()}</p>
-                        <Badge variant={propertyOccupancy >= 90 ? "default" : propertyOccupancy >= 70 ? "secondary" : "destructive"}>
-                          {propertyOccupancy.toFixed(0)}% occupied
-                        </Badge>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <BottomNavigation role="landlord" active="" />
-    </div>
-  );
+  const summary = useQuery<Summary>({ queryKey: ["/api/financial-summary"] }); const s = summary.data; const properties = s?.properties ?? []; const activity = s?.recentActivity ?? []; const prev = s?.previousTotals?.collectedRent; const change = prev && s ? ((s.totals.collectedRent - prev) / Math.abs(prev)) * 100 : null;
+  const exportSummary = () => csv("cowrispro-owner-financial-summary.csv", s ? [{ period: s.period.label, collectedRent: s.totals.collectedRent, expectedRent: s.totals.expectedRent, outstandingBalance: s.totals.outstandingBalance, operatingExpenses: s.totals.operatingExpenses, maintenanceCosts: s.totals.maintenanceCosts, netOperatingIncome: s.totals.netOperatingIncome, occupancyRate: s.occupancy.rate }] : []);
+  const exportProperties = () => csv("cowrispro-owner-property-performance.csv", properties.map((p) => ({ property: p.propertyName, totalUnits: p.totalUnits, occupiedUnits: p.occupiedUnits, collectedRent: p.collectedRent, outstandingBalance: p.outstandingBalance, operatingExpenses: p.operatingExpenses, netOperatingIncome: p.netOperatingIncome })));
+  return <div className="app-container"><Header title="Financial reports" subtitle="Owner performance" showNotifications bgColor="bg-landlord" action={<Button variant="ghost" size="sm" onClick={exportSummary} disabled={!s} className="text-white hover:bg-white/20"><Download className="mr-1.5 h-4 w-4" /> Export</Button>} /><main className="mx-auto max-w-6xl px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-2">
+    <div className="mb-7 flex items-end justify-between gap-4"><div><p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-violet-700">Owner brief</p><h1 className="text-3xl font-bold tracking-tight">Performance you can stand behind.</h1><p className="mt-1 text-sm text-slate-500">Collections, cost discipline, and NOI from the persisted financial summary.</p></div><Link href="/financials" className="inline-flex h-10 shrink-0 items-center rounded-md border border-input bg-background px-4 text-sm font-medium">Financial desk</Link></div>
+    {summary.isError && <div className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Financial summary unavailable.<Button variant="outline" size="sm" onClick={() => summary.refetch()}>Retry</Button></div>}
+    {s && <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge variant="outline" className="border-violet-200 bg-violet-50 text-violet-700">{s.source === "persisted" ? "Persisted records" : `Source: ${s.source}`}</Badge><span>{s.period.label}</span></div>}
+    <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{([
+      ["Collected rent", s ? money(s.totals.collectedRent) : "—", change === null ? "no prior comparison" : `${change >= 0 ? "+" : ""}${change.toFixed(1)}% vs prior period`, DollarSign],
+      ["NOI", s ? money(s.totals.netOperatingIncome) : "—", "after operating expenses", TrendingUp],
+      ["Expenses", s ? money(s.totals.operatingExpenses) : "—", `${s ? money(s.totals.maintenanceCosts) : "—"} maintenance`, Activity],
+      ["Occupancy", s ? `${s.occupancy.rate.toFixed(1)}%` : "—", s ? `${s.occupancy.occupiedUnits} / ${s.occupancy.totalUnits} units` : "no unit coverage", BarChart3],
+    ] as const).map(([label, value, note, Icon]) => <Card key={label} className="dashboard-card"><CardContent className="p-5"><Icon className="mb-5 h-5 w-5 text-violet-700" /><p className="text-2xl font-bold">{value}</p><p className="mt-1 text-sm font-medium text-slate-700">{label}</p><p className="mt-1 text-xs text-slate-500">{note}</p></CardContent></Card>)}</section>
+    <div className="grid gap-5 lg:grid-cols-5"><Card className="lg:col-span-3"><CardHeader><CardTitle>Property performance</CardTitle></CardHeader><CardContent>{summary.isLoading ? <div className="h-32 animate-pulse rounded-xl bg-slate-100" /> : properties.length ? <div className="space-y-3">{properties.map((p) => <div key={String(p.propertyId)} className="flex items-center gap-3 rounded-xl border border-slate-100 p-4"><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{p.propertyName}</p><p className="text-xs text-slate-500">{p.occupiedUnits}/{p.totalUnits} occupied · {money(p.collectedRent)} collected</p></div><div className="text-right"><p className="text-sm font-semibold">{money(p.netOperatingIncome)}</p><p className="text-xs text-slate-500">NOI</p></div></div>)}</div> : <div className="py-10 text-center text-sm text-slate-500">No persisted property records to compare.</div>}<Button variant="outline" className="mt-4 w-full" onClick={exportProperties} disabled={!properties.length}><Download className="mr-2 h-4 w-4" /> Export property CSV</Button></CardContent></Card>
+      <Card className="lg:col-span-2"><CardHeader><CardTitle>Lease & maintenance activity</CardTitle></CardHeader><CardContent>{activity.length ? <div className="space-y-4">{activity.slice(0, 6).map((a) => <div key={String(a.id)} className="flex gap-3"><Activity className="mt-0.5 h-4 w-4 shrink-0 text-violet-700" /><div><p className="text-sm font-semibold">{a.title || "Portfolio activity"}</p><p className="text-xs text-slate-500">{a.description || "Recorded portfolio update."}</p>{a.isDemo && <Badge variant="outline" className="mt-1 text-[10px]">Demo record</Badge>}</div></div>)}</div> : <div className="py-10 text-center text-sm text-slate-500">No activity is recorded for this period.</div>}</CardContent></Card></div>
+  </main><BottomNavigation role="landlord" active="reports" /></div>;
 }

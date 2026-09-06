@@ -1,243 +1,32 @@
 import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "wouter";
-import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
-import { Card, CardContent } from "@/components/ui/card";
+import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/hooks/use-auth";
 import { apiRequest } from "@/lib/queryClient";
-import { insertPaymentSchema } from "@shared/schema";
-import { z } from "zod";
-import { Lock } from "lucide-react";
-
-const paymentSchema = insertPaymentSchema.extend({
-  cardNumber: z.string().optional(),
-  expiryDate: z.string().optional(),
-  cvv: z.string().optional(),
-  cardholderName: z.string().optional(),
-});
-
-type PaymentForm = z.infer<typeof paymentSchema>;
+import { Building2, CircleAlert, Landmark, ShieldCheck } from "lucide-react";
 
 export default function PayRent() {
-  const [, setLocation] = useLocation();
-  const { user } = useAuth();
-  const { toast } = useToast();
-  const queryClient = useQueryClient();
-
-  const { data: stats } = useQuery<any>({
-    queryKey: ["/api/dashboard/stats"],
-  });
-
-  const currentDate = new Date();
-  const currentMonth = currentDate.toLocaleDateString('en-US', { 
-    year: 'numeric', 
-    month: 'long' 
-  });
-
-  const monthlyRent = stats?.unit?.rentAmount ? parseFloat(stats.unit.rentAmount) : 450000;
-
-  const form = useForm<PaymentForm>({
-    resolver: zodResolver(paymentSchema),
-    defaultValues: {
-      unitId: "",
-      amount: "0",
-      paymentMethod: "card",
-      period: currentMonth,
-      cardNumber: "",
-      expiryDate: "",
-      cvv: "",
-      cardholderName: "",
-    },
-  });
-
-  // Update form values when stats data is loaded
-  if (stats?.unit) {
-    if (form.getValues("unitId") !== stats.unit.id) {
-      form.setValue("unitId", stats.unit.id);
-    }
-    if (form.getValues("amount") !== monthlyRent.toString()) {
-      form.setValue("amount", monthlyRent.toString());
-    }
-  }
-
-  const paymentMutation = useMutation({
-    mutationFn: async (data: PaymentForm) => {
-      const { cardNumber, expiryDate, cvv, cardholderName, ...paymentData } = data;
-      const response = await apiRequest("POST", "/api/payments", paymentData);
-      return response.json();
-    },
-    onSuccess: () => {
-      toast({
-        title: "Payment Successful",
-        description: "Your rent payment has been processed successfully.",
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/payments"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/dashboard/stats"] });
-      setLocation("/tenant");
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Payment Failed",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const onSubmit = (data: PaymentForm) => {
-    // Ensure we have unit data
-    if (!stats?.unit?.id) {
-      toast({
-        title: "Error",
-        description: "Unable to identify your unit. Please contact support.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    // In a real app, this would integrate with Stripe or another payment processor
-    const paymentData = {
-      ...data,
-      unitId: stats.unit.id,
-      amount: monthlyRent.toString(),
-    };
-    paymentMutation.mutate(paymentData);
-  };
-
-  return (
-    <div className="app-container">
-      <Header title="Pay Rent" showBack={true} />
-
-      <div className="p-4 pb-6">
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          {/* Payment Summary */}
-          <Card>
-            <CardContent className="p-4">
-              <h2 className="text-lg font-semibold text-gray-900 mb-4">Payment Summary</h2>
-              <div className="space-y-3">
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Unit</span>
-                  <span className="font-medium">{stats?.unit?.unitNumber || "N/A"}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Property</span>
-                  <span className="font-medium">Your Property</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-gray-600">Rent Period</span>
-                  <span className="font-medium">{currentMonth}</span>
-                </div>
-                <div className="flex justify-between border-t pt-3">
-                  <span className="text-lg font-semibold text-gray-900">Total Amount</span>
-                  <span className="text-lg font-bold text-success">₦{monthlyRent.toLocaleString()}</span>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Payment Method */}
-          <Card>
-            <CardContent className="p-4">
-              <h3 className="font-semibold text-gray-900 mb-3">Payment Method</h3>
-              <RadioGroup
-                value={form.watch("paymentMethod")}
-                onValueChange={(value) => form.setValue("paymentMethod", value as any)}
-                className="space-y-3"
-              >
-                <div className="flex items-center space-x-2 p-3 border rounded-lg">
-                  <RadioGroupItem value="card" id="card" />
-                  <Label htmlFor="card" className="flex items-center cursor-pointer">
-                    <span className="ml-2 font-medium">Debit/Credit Card</span>
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-2 p-3 border rounded-lg">
-                  <RadioGroupItem value="bank_transfer" id="bank" />
-                  <Label htmlFor="bank" className="flex items-center cursor-pointer">
-                    <span className="ml-2 font-medium">Bank Transfer</span>
-                  </Label>
-                </div>
-                <div className="flex items-center space-x-2 p-3 border rounded-lg">
-                  <RadioGroupItem value="other" id="paystack" />
-                  <Label htmlFor="paystack" className="flex items-center cursor-pointer">
-                    <span className="ml-2 font-medium">Paystack</span>
-                  </Label>
-                </div>
-              </RadioGroup>
-            </CardContent>
-          </Card>
-
-          {/* Card Details Form */}
-          {form.watch("paymentMethod") === "card" && (
-            <Card>
-              <CardContent className="p-4">
-                <h3 className="font-semibold text-gray-900 mb-3">Card Details</h3>
-                <div className="space-y-4">
-                  <div>
-                    <Label htmlFor="cardNumber">Card Number</Label>
-                    <Input
-                      id="cardNumber"
-                      placeholder="1234 5678 9012 3456"
-                      {...form.register("cardNumber")}
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="expiryDate">Expiry Date</Label>
-                      <Input
-                        id="expiryDate"
-                        placeholder="MM/YY"
-                        {...form.register("expiryDate")}
-                      />
-                    </div>
-                    <div>
-                      <Label htmlFor="cvv">CVV</Label>
-                      <Input
-                        id="cvv"
-                        placeholder="123"
-                        {...form.register("cvv")}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <Label htmlFor="cardholderName">Cardholder Name</Label>
-                    <Input
-                      id="cardholderName"
-                      placeholder={user?.name || ""}
-                      {...form.register("cardholderName")}
-                    />
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Payment Button */}
-          <Button
-            type="submit"
-            className="w-full bg-tenant text-white py-4 text-lg font-semibold hover:bg-green-700"
-            disabled={paymentMutation.isPending}
-          >
-            {paymentMutation.isPending 
-              ? "Processing..." 
-              : `Pay ₦${monthlyRent.toLocaleString()}`
-            }
-          </Button>
-
-          <div className="text-center">
-            <p className="text-xs text-gray-500 flex items-center justify-center">
-              <Lock className="w-3 h-3 mr-1" />
-              Your payment information is secure and encrypted
-            </p>
-          </div>
-        </form>
-      </div>
-    </div>
-  );
+  const { user } = useAuth(); const { toast } = useToast(); const client = useQueryClient();
+  const stats = useQuery<any>({ queryKey: ["/api/dashboard/stats"] });
+  const [method, setMethod] = useState<"bank_transfer" | "other">("bank_transfer"); const [reference, setReference] = useState("");
+  const unit = stats.data?.unit; const lease = stats.data?.activeLease; const rent = lease?.rentAmount ?? unit?.rentAmount; const amount = rent ? Number(rent) : 0;
+  const period = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Africa/Lagos",
+    year: "numeric",
+    month: "2-digit",
+  }).format(new Date());
+  const periodLabel = new Date(`${period}-01T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
+  const submit = useMutation({ mutationFn: async () => { if (!unit?.id || !rent) throw new Error("Your unit or rent amount is not linked to a persisted lease."); if (!reference.trim()) throw new Error("A payment reference is required so management can verify your transfer."); const response = await apiRequest("POST", "/api/payments", { tenantId: user?.id, unitId: unit.id, leaseId: lease?.id || undefined, amount: String(rent), paymentMethod: method, status: "pending", reference: reference.trim(), period, dueDate: lease?.dueDate || unit?.dueDate || undefined }); try { return await response.json(); } catch { return null; } }, onSuccess: () => { client.invalidateQueries({ queryKey: ["/api/payments"] }); client.invalidateQueries({ queryKey: ["/api/dashboard/stats"] }); setReference(""); toast({ title: "Payment record submitted", description: "It remains pending until management verifies your transfer." }); }, onError: (error: Error) => toast({ title: "Payment record was not submitted", description: error.message, variant: "destructive" }) });
+  return <div className="app-container"><Header title="Submit rent payment" subtitle="Verification required" showBack bgColor="bg-tenant" /><main className="mx-auto max-w-xl px-4 py-6 pb-24">
+    {stats.isLoading ? <div className="space-y-4"><div className="h-44 animate-pulse rounded-xl bg-muted" /><div className="h-52 animate-pulse rounded-xl bg-muted" /></div> : stats.isError ? <Card className="border-destructive/30"><CardContent className="p-5"><CircleAlert className="mb-3 h-6 text-destructive" /><h1 className="font-semibold">Your rent details could not load.</h1><p className="mt-1 text-sm text-muted-foreground">No amount will be assumed. Please try again.</p><Button className="mt-4" variant="outline" onClick={() => stats.refetch()}>Retry</Button></CardContent></Card> : <><div className="mb-5 rounded-xl border border-[var(--primary)]/20 bg-[var(--accent)] p-4"><div className="flex gap-3"><ShieldCheck className="mt-0.5 h-5 w-5 text-[var(--primary)]" /><div><p className="font-semibold">Transfer records are verified by management.</p><p className="mt-1 text-sm text-muted-foreground">Submitting this form does not confirm payment, clear a balance, or process a card.</p></div></div></div>
+      <Card><CardContent className="p-5"><p className="finance-kicker text-xs text-[var(--primary)]">Current rent record</p><h1 className="finance-display mt-1 text-3xl font-bold">{amount ? `₦${amount.toLocaleString("en-NG")}` : "Amount unavailable"}</h1><div className="mt-5 grid gap-3 text-sm"><div className="flex justify-between border-b pb-3"><span className="text-muted-foreground">Unit</span><strong>{unit?.unitNumber ?? "No linked unit"}</strong></div><div className="flex justify-between border-b pb-3"><span className="text-muted-foreground">Period</span><strong>{periodLabel}</strong></div><div className="flex justify-between"><span className="text-muted-foreground">Status on submission</span><strong className="text-[var(--warning)]">Pending verification</strong></div></div></CardContent></Card>
+      <Card className="mt-4"><CardContent className="p-5"><h2 className="font-semibold">How did you pay?</h2><RadioGroup value={method} onValueChange={(value) => setMethod(value as "bank_transfer" | "other")} className="mt-4 gap-3"><Label htmlFor="bank_transfer" className="flex cursor-pointer items-center gap-3 rounded-lg border p-4"><RadioGroupItem id="bank_transfer" value="bank_transfer" /><Landmark className="h-5 w-5 text-[var(--primary)]" /><span><strong className="block">Bank transfer</strong><span className="text-sm text-muted-foreground">Submit your bank reference for review.</span></span></Label><Label htmlFor="other" className="flex cursor-pointer items-center gap-3 rounded-lg border p-4"><RadioGroupItem id="other" value="other" /><Building2 className="h-5 w-5 text-[var(--primary)]" /><span><strong className="block">Other payment</strong><span className="text-sm text-muted-foreground">Describe it with a reference below.</span></span></Label></RadioGroup><div className="mt-4"><Label htmlFor="reference">Payment reference</Label><Input id="reference" value={reference} onChange={(event) => setReference(event.target.value)} placeholder="Transfer, teller, or receipt reference" /></div><Button className="mt-5 w-full" disabled={!unit?.id || !rent || !reference.trim() || submit.isPending} onClick={() => submit.mutate()}>{submit.isPending ? "Submitting record…" : "Submit for verification"}</Button>{(!unit?.id || !rent) && <p className="mt-3 text-sm text-destructive">Payment submission is unavailable because there is no linked unit and rent amount.</p>}{unit?.id && rent && !reference.trim() && <p className="mt-3 text-sm text-muted-foreground">A transfer or receipt reference is required for verification.</p>}</CardContent></Card></>}
+  </main><BottomNavigation role="tenant" active="payments" /></div>;
 }

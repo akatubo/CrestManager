@@ -1,13 +1,16 @@
 import { useAuth } from "@/hooks/use-auth";
 import { Loader2 } from "lucide-react";
 import { Redirect, Route } from "wouter";
+import type { User } from "@shared/schema";
 
 export function ProtectedRoute({
   path,
   component: Component,
+  allowedRoles,
 }: {
   path: string;
   component: () => React.JSX.Element;
+  allowedRoles?: User["role"][];
 }) {
   const { user, isLoading } = useAuth();
 
@@ -19,6 +22,8 @@ export function ProtectedRoute({
         </div>
       ) : !user ? (
         <Redirect to="/auth" />
+      ) : allowedRoles && !allowedRoles.includes(user.role) ? (
+        <Redirect to="/" />
       ) : (
         <Component />
       )}

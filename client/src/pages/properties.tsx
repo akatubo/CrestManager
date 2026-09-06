@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
@@ -10,13 +10,10 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Plus, Search, Map, List, Home, KeyRound, Hotel } from "lucide-react";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { useToast } from "@/hooks/use-toast";
 import type { Property } from "@shared/schema";
 
 export default function Properties() {
   const { user } = useAuth();
-  const { toast } = useToast();
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRegion, setSelectedRegion] = useState<string>("all");
   const [selectedType, setSelectedType] = useState<string>("all");
@@ -24,27 +21,6 @@ export default function Properties() {
 
   const { data: properties = [], isLoading } = useQuery<Property[]>({
     queryKey: ["/api/properties"],
-  });
-
-  const seedPropertiesMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/seed-properties");
-      return res.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
-      toast({
-        title: "Sample Properties Added",
-        description: "5 sample properties with map locations have been created.",
-      });
-    },
-    onError: () => {
-      toast({
-        title: "Error",
-        description: "Failed to create sample properties.",
-        variant: "destructive",
-      });
-    },
   });
 
   const filteredProperties = properties.filter((property) => {
@@ -180,14 +156,10 @@ export default function Properties() {
                     : "No properties have been added yet"
                   }
                 </p>
-                {properties.length === 0 && user?.role === "property_manager" && (
-                  <Button 
-                    onClick={() => seedPropertiesMutation.mutate()}
-                    disabled={seedPropertiesMutation.isPending}
-                    className="bg-manager text-white"
-                  >
-                    {seedPropertiesMutation.isPending ? "Adding..." : "Add Sample Properties"}
-                  </Button>
+                {properties.length === 0 && (user?.role === "property_manager" || user?.role === "landlord") && (
+                  <Link href="/add-property">
+                    <Button className="bg-manager text-white">Add your first property</Button>
+                  </Link>
                 )}
               </div>
             ) : (
@@ -202,10 +174,7 @@ export default function Properties() {
           <SimpleMap 
             properties={filteredProperties}
             height="500px"
-            onPropertySelect={(property: Property) => {
-              // Optional: Add analytics or other actions when property is selected
-              console.log("Selected property:", property.name);
-            }}
+            onPropertySelect={() => undefined}
           />
         )}
       </div>

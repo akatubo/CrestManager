@@ -1,10 +1,10 @@
 ---
-name: Database connection quirk
-description: Development database migration commands may fail even when runtime PG variables are present.
+name: Database connection safety
+description: Verify the selected PostgreSQL target and use a compatible driver before applying schema changes.
 ---
 
-Use the external Prisma Postgres database connected through Vercel while retaining Drizzle as the application's ORM. Do not add startup-time DDL or expose database credentials.
+Verify that the selected PostgreSQL target is reachable before applying schema changes. Never compensate for connection failures with startup-time DDL or by exposing credentials. Standard external PostgreSQL services require a wire-protocol driver rather than a provider-specific WebSocket adapter.
 
-**Why:** The original managed PostgreSQL credentials were unusable, and changing database providers does not require a risky Drizzle-to-Prisma rewrite. The external database was verified before its empty schema was initialized.
+**Why:** An unverified connection can leave application code and database state out of sync, while an incompatible provider-specific adapter can start successfully but fail on the first query.
 
-**How to apply:** Prefer `EXTERNAL_DATABASE_URL`, verify connectivity and existing tables before schema work, and apply schema changes deliberately rather than during application startup.
+**How to apply:** Probe the configured target, confirm the adapter matches the service, apply reviewed idempotent migrations to development, and verify schema plus core workflows. Keep production migration behavior aligned with the selected database service.

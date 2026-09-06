@@ -4,9 +4,9 @@ import { Express } from "express";
 import session from "express-session";
 import { scrypt, randomBytes, timingSafeEqual } from "crypto";
 import { promisify } from "util";
-import { z } from "zod";
 import { storage } from "./storage";
 import { User as SelectUser } from "@shared/schema";
+import { z } from "zod";
 
 declare global {
   namespace Express {
@@ -16,33 +16,52 @@ declare global {
 
 const scryptAsync = promisify(scrypt);
 
-export async function hashPassword(password: string) {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16).toString("hex");
   const buf = (await scryptAsync(password, salt, 64)) as Buffer;
   return `${buf.toString("hex")}.${salt}`;
 }
 
-async function comparePasswords(supplied: string, stored: string) {
+export async function comparePasswords(supplied: string, stored: string): Promise<boolean> {
   const [hashed, salt] = stored.split(".");
   const hashedBuf = Buffer.from(hashed, "hex");
   const suppliedBuf = (await scryptAsync(supplied, salt, 64)) as Buffer;
   return timingSafeEqual(hashedBuf, suppliedBuf);
 }
 
+/** Strip password hash before sending user data to any client */
+export function sanitizeUser(user: SelectUser): Omit<SelectUser, "password"> {
+  const { password, ...safe } = user;
+  return safe;
+}
+
+/** Public registration input — only self-service identity fields are accepted. */
+const publicRegisterSchema = z.object({
+  name: z.string().trim().min(1, "name is required"),
+  email: z.string().trim().email("a valid email is required"),
+  password: z.string().min(8, "password must be at least 8 characters"),
+  phone: z.string().trim().min(1).optional().nullable(),
+  profilePhotoUrl: z.string().trim().min(1).optional().nullable(),
+});
+
 export function setupAuth(app: Express) {
-  const publicUser = (user: SelectUser) => {
-    const { password, ...safeUser } = user;
-    return safeUser;
-  };
+  const isProduction = process.env.NODE_ENV === "production";
+
+  // FIX (1): SESSION_SECRET is mandatory with no insecure fallback.
+  const sessionSecret = process.env.SESSION_SECRET;
+  if (!sessionSecret) {
+    throw new Error("SESSION_SECRET must be set — refusing to start without a session secret.");
+  }
 
   const sessionSettings: session.SessionOptions = {
-    secret: process.env.SESSION_SECRET || "fallback-secret-key-for-development",
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     store: storage.sessionStore,
     cookie: {
-      secure: false, // Set to true in production with HTTPS
+      secure: isProduction, // Secure cookies only over HTTPS in production
       httpOnly: true,
+      sameSite: "lax",
       maxAge: 24 * 60 * 60 * 1000, // 24 hours
     },
   };
@@ -53,7 +72,7 @@ export function setupAuth(app: Express) {
   app.use(passport.session());
 
   passport.use(
-    new LocalStrategy({ usernameField: 'email' }, async (email, password, done) => {
+    new LocalStrategy({ usernameField: "email" }, async (email, password, done) => {
       const user = await storage.getUserByEmail(email);
       if (!user || !(await comparePasswords(password, user.password))) {
         return done(null, false);
@@ -71,66 +90,54 @@ export function setupAuth(app: Express) {
 
   app.post("/api/register", async (req, res, next) => {
     try {
-      console.log("Registration attempt for:", req.body.email);
+      // FIX (1): validate only allowed identity fields; never trust a client-supplied role.
+      const parsed = publicRegisterSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
 
-      const payload = z.object({
-        name: z.string().trim().min(1),
-        email: z.string().trim().email(),
-        phone: z.string().trim().optional(),
-        password: z.string().min(8),
-      }).parse(req.body);
-      
-      // Check if user already exists by email (since we use email as username)
-      const existingUser = await storage.getUserByEmail(payload.email);
+      const existingUser = await storage.getUserByEmail(parsed.data.email);
       if (existingUser) {
         return res.status(400).json({ error: "User with this email already exists" });
       }
 
+      // Role is always forced to tenant for public self-service registration.
       const user = await storage.createUser({
-        ...payload,
-        password: await hashPassword(payload.password),
+        name: parsed.data.name,
+        email: parsed.data.email,
+        phone: parsed.data.phone ?? null,
+        profilePhotoUrl: parsed.data.profilePhotoUrl ?? null,
         role: "tenant",
+        password: await hashPassword(parsed.data.password),
       });
 
       req.login(user, (err) => {
         if (err) {
-          console.error("Registration login error:", err);
           return next(err);
         }
-        console.log("Registration successful for user:", user.email);
-        res.status(201).json(publicUser(user));
+        res.status(201).json(sanitizeUser(user));
       });
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
-      console.error("Registration error:", error);
       res.status(500).json({ error: "Registration failed" });
     }
   });
 
   app.post("/api/login", (req, res, next) => {
-    console.log("Login attempt for:", req.body.email);
-    
     passport.authenticate("local", (err: any, user: any, info: any) => {
       if (err) {
-        console.error("Login error:", err);
         return res.status(500).json({ error: "Login failed" });
       }
-      
+
       if (!user) {
-        console.log("Authentication failed:", info);
         return res.status(400).json({ error: "Invalid email or password" });
       }
-      
+
       req.login(user, (loginErr) => {
         if (loginErr) {
-          console.error("Login session error:", loginErr);
           return res.status(500).json({ error: "Login session failed" });
         }
-        
-        console.log("Login successful for user:", user.email);
-        res.status(200).json(publicUser(user));
+
+        res.status(200).json(sanitizeUser(user));
       });
     })(req, res, next);
   });
@@ -144,6 +151,6 @@ export function setupAuth(app: Express) {
 
   app.get("/api/user", (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    res.json(publicUser(req.user));
+    res.json(sanitizeUser(req.user as SelectUser));
   });
 }

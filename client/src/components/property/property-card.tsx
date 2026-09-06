@@ -7,12 +7,6 @@ interface PropertyCardProps {
 }
 
 export function PropertyCard({ property }: PropertyCardProps) {
-  // Mock data for units - in a real app this would come from API
-  const totalUnits = Math.floor(Math.random() * 40) + 10;
-  const occupiedUnits = Math.floor(totalUnits * (0.7 + Math.random() * 0.3));
-  const vacantUnits = totalUnits - occupiedUnits;
-  const maintenanceUnits = Math.floor(Math.random() * 3);
-
   const getStatusBadge = (status: string) => {
     switch (status) {
       case "active":
@@ -51,26 +45,12 @@ export function PropertyCard({ property }: PropertyCardProps) {
               <TypeIcon className="h-3 w-3" /> {propertyType.label}
             </span>
             {getStatusBadge(property.status)}
-            <span className="text-xs text-gray-500">{totalUnits} Units</span>
+            <span className="text-xs text-gray-500">{property.region}</span>
           </div>
         </div>
         <ChevronRight className="w-5 h-5 text-gray-400" />
       </div>
-      
-      <div className="grid grid-cols-3 gap-4 text-center">
-        <div>
-          <p className="text-lg font-semibold text-gray-900">{occupiedUnits}</p>
-          <p className="text-xs text-gray-600">Occupied</p>
-        </div>
-        <div>
-          <p className="text-lg font-semibold text-gray-900">{vacantUnits}</p>
-          <p className="text-xs text-gray-600">Vacant</p>
-        </div>
-        <div>
-          <p className="text-lg font-semibold text-gray-900">{maintenanceUnits}</p>
-          <p className="text-xs text-gray-600">Maintenance</p>
-        </div>
-      </div>
+      <p className="border-t pt-3 text-xs text-gray-500">Open to view persisted unit and occupancy details.</p>
     </div>
   );
 }

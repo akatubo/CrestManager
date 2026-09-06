@@ -1,15 +1,25 @@
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "@shared/schema";
 
-const connectionString =
-  process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL;
+const databaseUrl = process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL;
 
-if (!connectionString) {
+if (!databaseUrl) {
   throw new Error(
-    "EXTERNAL_DATABASE_URL or DATABASE_URL must be configured",
+    "EXTERNAL_DATABASE_URL or DATABASE_URL must be set.",
   );
 }
 
-export const pool = new Pool({ connectionString });
-export const db = drizzle({ client: pool, schema });
+const parsedDatabaseUrl = new URL(databaseUrl);
+const sslMode = parsedDatabaseUrl.searchParams.get("sslmode");
+parsedDatabaseUrl.searchParams.delete("sslmode");
+
+const poolConfig: PoolConfig = {
+  connectionString: parsedDatabaseUrl.toString(),
+  ...(sslMode && sslMode !== "disable"
+    ? { ssl: { rejectUnauthorized: true } }
+    : {}),
+};
+
+export const pool = new Pool(poolConfig);
+export const db = drizzle(pool, { schema });

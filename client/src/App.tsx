@@ -33,36 +33,38 @@ import Map from "@/pages/map";
 import HistoryPage from "@/pages/history";
 import AddUnit from "@/pages/add-unit";
 import AddTenant from "@/pages/add-tenant";
+import Financials from "@/pages/financials";
 
 function Router() {
   return (
     <Switch>
       <ProtectedRoute path="/" component={Dashboard} />
-      <ProtectedRoute path="/properties" component={Properties} />
-      <ProtectedRoute path="/add-property" component={AddProperty} />
-      <ProtectedRoute path="/properties/:id" component={PropertyDetails} />
-      <ProtectedRoute path="/maintenance" component={Maintenance} />
-      <ProtectedRoute path="/tenant" component={TenantDashboard} />
-      <ProtectedRoute path="/pay-rent" component={PayRent} />
-      <ProtectedRoute path="/submit-maintenance" component={SubmitMaintenance} />
-      <ProtectedRoute path="/tenant/payments" component={TenantPayments} />
-      <ProtectedRoute path="/tenant/messages" component={TenantMessages} />
-      <ProtectedRoute path="/tenant/lease" component={TenantLease} />
-      <ProtectedRoute path="/tenant/profile" component={TenantProfile} />
-      <ProtectedRoute path="/landlord" component={LandlordDashboard} />
-      <ProtectedRoute path="/landlord/reports" component={LandlordReports} />
-      <ProtectedRoute path="/landlord/settings" component={LandlordSettings} />
-      <ProtectedRoute path="/manager" component={ManagerDashboard} />
-      <ProtectedRoute path="/manager/messages" component={PropertyManagerMessages} />
-      <ProtectedRoute path="/maintenance-staff" component={MaintenanceStaffDashboard} />
+      <ProtectedRoute path="/properties" component={Properties} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/add-property" component={AddProperty} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/properties/:id" component={PropertyDetails} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/maintenance" component={Maintenance} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/tenant" component={TenantDashboard} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/pay-rent" component={PayRent} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/financials" component={Financials} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/submit-maintenance" component={SubmitMaintenance} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/tenant/payments" component={TenantPayments} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/tenant/messages" component={TenantMessages} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/tenant/lease" component={TenantLease} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/tenant/profile" component={TenantProfile} allowedRoles={["tenant"]} />
+      <ProtectedRoute path="/landlord" component={LandlordDashboard} allowedRoles={["landlord"]} />
+      <ProtectedRoute path="/landlord/reports" component={LandlordReports} allowedRoles={["landlord"]} />
+      <ProtectedRoute path="/landlord/settings" component={LandlordSettings} allowedRoles={["landlord"]} />
+      <ProtectedRoute path="/manager" component={ManagerDashboard} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/manager/messages" component={PropertyManagerMessages} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/maintenance-staff" component={MaintenanceStaffDashboard} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/notifications" component={Notifications} />
-      <ProtectedRoute path="/reports" component={Reports} />
-      <ProtectedRoute path="/tenants" component={Tenants} />
-      <ProtectedRoute path="/work-orders" component={WorkOrders} />
-      <ProtectedRoute path="/map" component={Map} />
-      <ProtectedRoute path="/history" component={HistoryPage} />
-      <ProtectedRoute path="/add-unit" component={AddUnit} />
-      <ProtectedRoute path="/add-tenant" component={AddTenant} />
+      <ProtectedRoute path="/reports" component={Reports} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/tenants" component={Tenants} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/work-orders" component={WorkOrders} allowedRoles={["maintenance_staff"]} />
+      <ProtectedRoute path="/map" component={Map} allowedRoles={["maintenance_staff"]} />
+      <ProtectedRoute path="/history" component={HistoryPage} allowedRoles={["maintenance_staff"]} />
+      <ProtectedRoute path="/add-unit" component={AddUnit} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/add-tenant" component={AddTenant} allowedRoles={["property_manager", "landlord"]} />
       <Route path="/auth" component={AuthPage} />
       <Route component={NotFound} />
     </Switch>

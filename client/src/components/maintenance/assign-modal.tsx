@@ -2,11 +2,13 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { UserCheck } from "lucide-react";
+import { UserCheck, UserPlus } from "lucide-react";
 import type { MaintenanceRequest, User } from "@shared/schema";
 
 interface AssignModalProps {
@@ -20,18 +22,24 @@ export function AssignModal({ request, children }: AssignModalProps) {
   const queryClient = useQueryClient();
   const [selectedStaff, setSelectedStaff] = useState<string>("");
   const [open, setOpen] = useState(false);
+  const [linkEmail, setLinkEmail] = useState("");
+  const [linkError, setLinkError] = useState("");
+
+  const canManage = user?.role === "property_manager" || user?.role === "landlord";
+  const staffKey = ["/api/properties", request.propertyId, "maintenance-staff"] as const;
 
   const { data: maintenanceStaff = [] } = useQuery<User[]>({
-    queryKey: ["/api/users", "maintenance_staff"],
+    queryKey: staffKey,
     enabled: open,
   });
 
   const assignMutation = useMutation({
     mutationFn: async () => {
       if (!selectedStaff) throw new Error("Please select a maintenance staff member");
-      
+
       return apiRequest("PATCH", `/api/maintenance/${request.id}`, {
         assignedTo: selectedStaff,
+        status: "open"
       });
     },
     onSuccess: () => {
@@ -52,6 +60,27 @@ export function AssignModal({ request, children }: AssignModalProps) {
     },
   });
 
+  const linkMutation = useMutation({
+    mutationFn: async () => {
+      const email = linkEmail.trim();
+      if (!email) throw new Error("Enter the staff member's exact work email.");
+      const res = await apiRequest("POST", `/api/properties/${request.propertyId}/maintenance-staff`, { email });
+      try { return await res.json(); } catch { return null; }
+    },
+    onSuccess: () => {
+      setLinkError("");
+      setLinkEmail("");
+      queryClient.invalidateQueries({ queryKey: staffKey });
+      toast({
+        title: "Staff linked",
+        description: "The staff account is now eligible for this property.",
+      });
+    },
+    onError: (error: any) => {
+      setLinkError(error?.message || "Could not link that staff account.");
+    },
+  });
+
   const handleAssign = () => {
     assignMutation.mutate();
   };
@@ -65,13 +94,13 @@ export function AssignModal({ request, children }: AssignModalProps) {
         <DialogHeader>
           <DialogTitle>Assign Maintenance Request</DialogTitle>
         </DialogHeader>
-        
+
         <div className="space-y-4">
           <div>
             <h4 className="font-medium text-gray-900 mb-2">{request.title}</h4>
             <p className="text-sm text-gray-600">{request.description}</p>
           </div>
-          
+
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
               Assign to Maintenance Staff
@@ -81,27 +110,60 @@ export function AssignModal({ request, children }: AssignModalProps) {
                 <SelectValue placeholder="Select maintenance staff member" />
               </SelectTrigger>
               <SelectContent>
-                {maintenanceStaff.map((staff) => (
+                {maintenanceStaff.length ? maintenanceStaff.map((staff) => (
                   <SelectItem key={staff.id} value={staff.id}>
                     <div className="flex items-center">
                       <UserCheck className="w-4 h-4 mr-2" />
                       {staff.name}
                     </div>
                   </SelectItem>
-                ))}
+                )) : <p className="p-3 text-sm text-muted-foreground">No maintenance staff linked to this property yet.</p>}
               </SelectContent>
             </Select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Only maintenance staff linked to this property are eligible for assignment.
+            </p>
           </div>
-          
+
+          {canManage && (
+            <div className="rounded-md border border-dashed p-3">
+              <Label className="text-sm font-medium text-gray-700">Link existing staff to this property</Label>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Enter a staff member's exact work email to make their existing account eligible here.
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <Input
+                  type="email"
+                  value={linkEmail}
+                  placeholder="staff@company.com"
+                  onChange={(e) => { setLinkEmail(e.target.value); if (linkError) setLinkError(""); }}
+                  disabled={linkMutation.isPending}
+                  data-testid="input-link-staff-email"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => linkMutation.mutate()}
+                  disabled={!linkEmail.trim() || linkMutation.isPending}
+                  data-testid="button-link-staff"
+                >
+                  <UserPlus className="mr-1 h-4 w-4" />
+                  {linkMutation.isPending ? "Linking…" : "Link"}
+                </Button>
+              </div>
+              {linkError && <p className="mt-2 text-xs text-destructive" data-testid="text-link-error">{linkError}</p>}
+            </div>
+          )}
+
           <div className="flex justify-end space-x-2">
-            <Button 
-              variant="outline" 
+            <Button
+              variant="outline"
               onClick={() => setOpen(false)}
               disabled={assignMutation.isPending}
             >
               Cancel
             </Button>
-            <Button 
+            <Button
               onClick={handleAssign}
               disabled={!selectedStaff || assignMutation.isPending}
               className="bg-manager text-white"

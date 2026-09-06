@@ -5,28 +5,34 @@ import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { MaintenanceCard } from "@/components/maintenance/maintenance-card";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Filter, Wrench } from "lucide-react";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { AlertCircle, Wrench } from "lucide-react";
 import type { MaintenanceRequest } from "@shared/schema";
 
 export default function Maintenance() {
   const { user } = useAuth();
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const { data: requests = [], isLoading } = useQuery<MaintenanceRequest[]>({
+  const { data: requests = [], isLoading, isError, refetch } = useQuery<MaintenanceRequest[]>({
     queryKey: ["/api/maintenance"],
   });
 
   const filteredRequests = requests.filter((request) => {
     if (statusFilter === "all") return true;
-    return request.status === statusFilter;
+    if (statusFilter === "active") {
+      return request.status === "scheduled" || request.status === "in_progress";
+    }
+    if (statusFilter === "history") {
+      return request.status === "completed" || request.status === "closed";
+    }
+    return request.status === "open";
   });
 
   const statusCounts = {
     all: requests.length,
     open: requests.filter(r => r.status === "open").length,
-    in_progress: requests.filter(r => r.status === "in_progress").length,
-    closed: requests.filter(r => r.status === "closed").length,
+    active: requests.filter(r => r.status === "scheduled" || r.status === "in_progress").length,
+    history: requests.filter(r => r.status === "completed" || r.status === "closed").length,
   };
 
   if (isLoading) {
@@ -57,15 +63,22 @@ export default function Maintenance() {
     <div className="app-container">
       <Header 
         title="Maintenance" 
+        subtitle="Portfolio work-order queue"
         showBack={true}
-        action={
-          <Button variant="ghost" size="sm">
-            <Filter className="w-4 h-4" />
-          </Button>
-        }
+        bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"}
       />
 
       <div className="p-4 pb-nav">
+        {isError && (
+          <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            <span className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4" />
+              The work-order queue could not load.
+            </span>
+            <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
+          </div>
+        )}
+
         {/* Status Tabs */}
         <Tabs value={statusFilter} onValueChange={setStatusFilter} className="mb-6">
           <TabsList className="grid grid-cols-4 w-full">
@@ -75,11 +88,11 @@ export default function Maintenance() {
             <TabsTrigger value="open" className="text-xs">
               Open ({statusCounts.open})
             </TabsTrigger>
-            <TabsTrigger value="in_progress" className="text-xs">
-              Progress ({statusCounts.in_progress})
+            <TabsTrigger value="active" className="text-xs">
+              Active ({statusCounts.active})
             </TabsTrigger>
-            <TabsTrigger value="closed" className="text-xs">
-              Closed ({statusCounts.closed})
+            <TabsTrigger value="history" className="text-xs">
+              History ({statusCounts.history})
             </TabsTrigger>
           </TabsList>
         </Tabs>

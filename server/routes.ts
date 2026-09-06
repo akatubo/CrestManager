@@ -1,17 +1,29 @@
 import type { Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { hashPassword, setupAuth } from "./auth";
-import { seedSampleProperties } from "./sample-data";
+import { setupAuth, hashPassword, sanitizeUser } from "./auth";
 import multer from "multer";
 import path from "path";
-import { 
-  insertPropertySchema, 
-  insertUnitSchema, 
+import {
+  insertPropertySchema,
+  updatePropertySchema,
+  insertUnitSchema,
+  insertMaintenanceRequestSchema,
+  updateMaintenanceRequestSchema,
   insertPaymentSchema,
+  updatePaymentSchema,
   insertMessageSchema,
+  insertLeaseSchema,
+  updateLeaseSchema,
+  insertExpenseSchema,
+  updateExpenseSchema,
+  insertUserSchema,
+  addPropertyStaffSchema,
+  CANONICAL_PERIOD_REGEX,
+  type Property,
 } from "@shared/schema";
 import { z } from "zod";
+import { randomBytes } from "crypto";
 
 // Configure multer for file uploads
 const upload = multer({
@@ -28,36 +40,153 @@ const upload = multer({
   },
 });
 
+// ------------------------------------------------------------
+// Scope helpers
+// ------------------------------------------------------------
+
+/** Verify that the given user has management/ownership access to the property */
+async function canAccessProperty(userId: string, role: string, propertyId: string): Promise<boolean> {
+  const property = await storage.getProperty(propertyId);
+  if (!property) return false;
+  if (role === "landlord") return property.ownerId === userId;
+  if (role === "property_manager") return property.managerId === userId;
+  return false;
+}
+
+/** Verify that the given unit belongs to a property that the user can access */
+async function canAccessUnit(userId: string, role: string, unitId: string): Promise<boolean> {
+  const unit = await storage.getUnit(unitId);
+  if (!unit) return false;
+  return canAccessProperty(userId, role, unit.propertyId);
+}
+
+async function canViewProperty(userId: string, role: string, propertyId: string): Promise<boolean> {
+  if (role === "landlord" || role === "property_manager") {
+    return canAccessProperty(userId, role, propertyId);
+  }
+  if (role === "tenant") {
+    const stats = await storage.getDashboardStats(userId, role);
+    return stats?.property?.id === propertyId;
+  }
+  if (role === "maintenance_staff") {
+    const assigned = await storage.getMaintenanceRequestsByAssignee(userId);
+    return assigned.some((request) => request.propertyId === propertyId);
+  }
+  return false;
+}
+
+/** Property IDs a landlord/manager can access (owns or manages). */
+async function accessiblePropertyIds(userId: string, role: string): Promise<Set<string>> {
+  let props: Property[] = [];
+  if (role === "landlord") props = await storage.getPropertiesByOwner(userId);
+  else if (role === "property_manager") props = await storage.getPropertiesByManager(userId);
+  return new Set(props.map((p) => p.id));
+}
+
+/**
+ * FIX (7): Enforce a relationship between message sender and receiver.
+ *  - tenant → manager/owner of their current property
+ *  - manager/owner → tenants in accessible units, their property counterpart
+ *    (owner<->manager on an accessible property), or maintenance staff assigned
+ *    to a work order on an accessible property
+ *  - maintenance staff → tenant / manager / owner tied to a work order assigned
+ *    to them
+ * Returns false for unrelated / cross-portfolio recipients.
+ */
+async function canMessageRecipient(
+  sender: { id: string; role: string },
+  receiver: { id: string; role: string },
+): Promise<boolean> {
+  if (sender.id === receiver.id) return false;
+
+  if (sender.role === "tenant") {
+    if (receiver.role !== "property_manager" && receiver.role !== "landlord") return false;
+    const stats = await storage.getDashboardStats(sender.id, "tenant");
+    const property = stats?.property;
+    if (!property) return false;
+    if (receiver.role === "landlord") return property.ownerId === receiver.id;
+    return property.managerId === receiver.id;
+  }
+
+  if (sender.role === "property_manager" || sender.role === "landlord") {
+    const propIds = await accessiblePropertyIds(sender.id, sender.role);
+    if (propIds.size === 0) return false;
+
+    if (receiver.role === "tenant") {
+      // Tenant must occupy a unit in an accessible property.
+      const stats = await storage.getDashboardStats(receiver.id, "tenant");
+      return !!stats?.property && propIds.has(stats.property.id);
+    }
+    if (receiver.role === "property_manager" || receiver.role === "landlord") {
+      // Counterpart on an accessible property (the other side of owner/manager).
+      for (const pid of Array.from(propIds)) {
+        const property = await storage.getProperty(pid);
+        if (!property) continue;
+        if (property.ownerId === receiver.id || property.managerId === receiver.id) return true;
+      }
+      return false;
+    }
+    if (receiver.role === "maintenance_staff") {
+      // Staff assigned to a work order on an accessible property.
+      const assigned = await storage.getMaintenanceRequestsByAssignee(receiver.id);
+      return assigned.some((r) => propIds.has(r.propertyId));
+    }
+    return false;
+  }
+
+  if (sender.role === "maintenance_staff") {
+    // Only counterparts tied to a work order assigned to this staff member.
+    const assigned = await storage.getMaintenanceRequestsByAssignee(sender.id);
+    if (assigned.length === 0) return false;
+    const propertyIds = new Set(assigned.map((r) => r.propertyId));
+
+    if (receiver.role === "tenant") {
+      const stats = await storage.getDashboardStats(receiver.id, "tenant");
+      return !!stats?.property && propertyIds.has(stats.property.id);
+    }
+    if (receiver.role === "property_manager" || receiver.role === "landlord") {
+      for (const pid of Array.from(propertyIds)) {
+        const property = await storage.getProperty(pid);
+        if (!property) continue;
+        if (receiver.role === "landlord" && property.ownerId === receiver.id) return true;
+        if (receiver.role === "property_manager" && property.managerId === receiver.id) return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  return false;
+}
+
 export async function registerRoutes(app: Express): Promise<Server> {
-  // Setup authentication routes
   setupAuth(app);
 
-  // Sample data endpoint for development
-  app.post("/api/seed-properties", async (req, res, next) => {
-    try {
-      if (!req.isAuthenticated()) return res.sendStatus(401);
-      await seedSampleProperties(req.user.id);
-      res.json({ message: "Sample properties created successfully" });
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // Properties routes
+  // ------------------------------------------------------------
+  // PROPERTIES
+  // ------------------------------------------------------------
   app.get("/api/properties", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
-      let properties;
+
+      let props: Property[];
       if (req.user.role === "property_manager") {
-        properties = await storage.getPropertiesByManager(req.user.id);
+        props = await storage.getPropertiesByManager(req.user.id);
       } else if (req.user.role === "landlord") {
-        properties = await storage.getPropertiesByOwner(req.user.id);
+        props = await storage.getPropertiesByOwner(req.user.id);
+      } else if (req.user.role === "tenant") {
+        const stats = await storage.getDashboardStats(req.user.id, req.user.role);
+        props = stats?.property ? [stats.property] : [];
+      } else if (req.user.role === "maintenance_staff") {
+        const assigned = await storage.getMaintenanceRequestsByAssignee(req.user.id);
+        const propertyIds = Array.from(new Set(assigned.map((request) => request.propertyId)));
+        props = (await Promise.all(propertyIds.map((id) => storage.getProperty(id))))
+          .filter((property): property is Property => property !== undefined);
       } else {
-        properties = await storage.getProperties();
+        props = [];
       }
 
-      res.json(properties);
+      res.json(props);
     } catch (error) {
       next(error);
     }
@@ -66,9 +195,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/properties/:id", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
+
       const property = await storage.getProperty(req.params.id);
       if (!property) return res.sendStatus(404);
+
+      if (!(await canViewProperty(req.user.id, req.user.role, property.id))) return res.sendStatus(403);
 
       res.json(property);
     } catch (error) {
@@ -76,6 +207,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // FIX (4): POST uses insertPropertySchema (not partial update schema)
   app.post("/api/properties", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
@@ -83,28 +215,116 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.sendStatus(403);
       }
 
-      const validatedData = insertPropertySchema.parse({
+      let ownerId = req.user.id;
+      if (req.user.role === "property_manager") {
+        const ownerEmail = z.string().trim().email().safeParse(req.body.ownerEmail);
+        if (!ownerEmail.success) {
+          return res.status(400).json({
+            error: "An existing property owner's exact email is required",
+          });
+        }
+
+        const owner = await storage.getUserByEmail(ownerEmail.data);
+        if (!owner || owner.role !== "landlord") {
+          return res.status(400).json({
+            error: "No property-owner account exists for that email",
+          });
+        }
+        ownerId = owner.id;
+      }
+
+      const parsed = insertPropertySchema.safeParse({
         ...req.body,
-        ownerId: req.user.role === "landlord" ? req.user.id : req.body.ownerId,
+        ownerId,
         managerId: req.user.role === "property_manager" ? req.user.id : req.body.managerId,
       });
-      const property = await storage.createProperty(validatedData);
+
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
+      const owner = await storage.getUser(parsed.data.ownerId);
+      if (!owner || owner.role !== "landlord") {
+        return res.status(400).json({ error: "ownerId must identify a property owner" });
+      }
+      if (parsed.data.managerId) {
+        const manager = await storage.getUser(parsed.data.managerId);
+        if (!manager || manager.role !== "property_manager") {
+          return res.status(400).json({ error: "managerId must identify a property manager" });
+        }
+      }
+
+      const property = await storage.createProperty(parsed.data);
       res.status(201).json(property);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
       next(error);
     }
   });
 
-  // Units routes
+  app.patch("/api/properties/:id", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const property = await storage.getProperty(req.params.id);
+      if (!property) return res.sendStatus(404);
+
+      if (req.user.role === "landlord" && property.ownerId !== req.user.id) return res.sendStatus(403);
+      if (req.user.role === "property_manager" && property.managerId !== req.user.id) return res.sendStatus(403);
+
+      const parsed = updatePropertySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
+
+      // Prevent managers from changing ownerId
+      const updates: any = { ...parsed.data };
+      if (req.user.role === "property_manager") delete updates.ownerId;
+      if (updates.ownerId) {
+        const owner = await storage.getUser(updates.ownerId);
+        if (!owner || owner.role !== "landlord") {
+          return res.status(400).json({ error: "ownerId must identify a property owner" });
+        }
+      }
+      if (updates.managerId) {
+        const manager = await storage.getUser(updates.managerId);
+        if (!manager || manager.role !== "property_manager") {
+          return res.status(400).json({ error: "managerId must identify a property manager" });
+        }
+      }
+
+      const updated = await storage.updateProperty(req.params.id, updates);
+      res.json(updated);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // UNITS  — FIX (5): scope GET/POST/PATCH to property ownership
+  // ------------------------------------------------------------
   app.get("/api/properties/:propertyId/units", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
-      const units = await storage.getUnitsByProperty(req.params.propertyId);
-      res.json(units);
+
+      const propertyId = req.params.propertyId;
+      // Tenants can only see units for their own property
+      if (req.user.role === "tenant") {
+        const unit = await db_getUnitForTenant(req.user.id);
+        if (!unit || unit.propertyId !== propertyId) return res.sendStatus(403);
+        return res.json([unit]);
+      } else if (req.user.role === "landlord" || req.user.role === "property_manager") {
+        const ok = await canAccessProperty(req.user.id, req.user.role, propertyId);
+        if (!ok) return res.sendStatus(403);
+      } else if (req.user.role === "maintenance_staff") {
+        if (!(await canViewProperty(req.user.id, req.user.role, propertyId))) return res.sendStatus(403);
+      } else {
+        return res.sendStatus(403);
+      }
+
+      const unitList = await storage.getUnitsByProperty(propertyId);
+      res.json(unitList);
     } catch (error) {
       next(error);
     }
@@ -113,23 +333,29 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/properties/:propertyId/units", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "property_manager") return res.sendStatus(403);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
 
-      const property = await storage.getProperty(req.params.propertyId);
-      if (!property) return res.sendStatus(404);
-      if (property.managerId !== req.user.id) return res.sendStatus(403);
+      const ok = await canAccessProperty(req.user.id, req.user.role, req.params.propertyId);
+      if (!ok) return res.sendStatus(403);
 
-      const validatedData = insertUnitSchema.parse({
+      const parsed = insertUnitSchema.safeParse({
         ...req.body,
         propertyId: req.params.propertyId,
+        status: "vacant",
+        currentTenantId: null,
+        leaseStart: null,
+        leaseEnd: null,
       });
-      
-      const unit = await storage.createUnit(validatedData);
+
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
+
+      const unit = await storage.createUnit(parsed.data);
       res.status(201).json(unit);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
       next(error);
     }
   });
@@ -137,100 +363,354 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/units/:id", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "property_manager") return res.sendStatus(403);
-
-      const unit = await storage.getUnit(req.params.id);
-      if (!unit) return res.sendStatus(404);
-      const property = await storage.getProperty(unit.propertyId);
-      if (!property || property.managerId !== req.user.id) return res.sendStatus(403);
-
-      const updates = z.object({
-        unitNumber: z.string().trim().min(1).optional(),
-        floor: z.string().trim().nullable().optional(),
-        type: z.enum(["apartment", "room", "house"]).optional(),
-        rentAmount: z.string().regex(/^\d+(\.\d{1,2})?$/).optional(),
-        status: z.enum(["vacant", "reserved"]).optional(),
-      }).strict().parse(req.body);
-
-      if (unit.currentTenantId && updates.status) {
-        return res.status(400).json({ error: "A tenant is assigned to this unit. End the tenancy before changing availability." });
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
       }
 
-      const updatedUnit = await storage.updateUnit(req.params.id, updates);
-      res.json(updatedUnit);
+      // FIX (5): verify the unit belongs to user's property
+      const ok = await canAccessUnit(req.user.id, req.user.role, req.params.id);
+      if (!ok) return res.sendStatus(403);
+
+      const parsed = insertUnitSchema.partial().omit({ propertyId: true }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      // FIX (D): tenancy/occupancy fields are owned exclusively by lease
+      // activation/termination. Strip them here so a direct unit PATCH can only
+      // change non-tenancy attributes (unit number, floor, type, rent, etc.).
+      // propertyId is already immutable via the .omit above.
+      const unitUpdates: any = { ...parsed.data };
+      delete unitUpdates.currentTenantId;
+      delete unitUpdates.status;
+      delete unitUpdates.leaseStart;
+      delete unitUpdates.leaseEnd;
+
+      const unit = await storage.updateUnit(req.params.id, unitUpdates);
+      res.json(unit);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
       next(error);
     }
   });
 
-  // Tenant onboarding is intentionally separate from self-registration so
-  // managers stay signed in while creating a tenant account.
-  app.post("/api/tenants", async (req, res, next) => {
+  // ------------------------------------------------------------
+  // LEASES
+  // ------------------------------------------------------------
+  app.get("/api/leases", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "property_manager") return res.sendStatus(403);
 
-      const payload = z.object({
-        name: z.string().trim().min(1),
-        email: z.string().trim().email(),
-        phone: z.string().trim().optional(),
-        password: z.string().min(8),
-        unitId: z.string().min(1).optional(),
-        leaseStart: z.string().datetime().optional(),
-        leaseEnd: z.string().datetime().optional(),
-      }).parse(req.body);
-
-      const existingUser = await storage.getUserByEmail(payload.email);
-      if (existingUser) {
-        return res.status(409).json({ error: "A user with this email already exists" });
+      let leaseList;
+      if (req.user.role === "tenant") {
+        leaseList = await storage.getLeasesByTenant(req.user.id);
+      } else if (req.user.role === "landlord") {
+        leaseList = await storage.getLeasesByOwner(req.user.id);
+      } else if (req.user.role === "property_manager") {
+        leaseList = await storage.getLeasesByManager(req.user.id);
+      } else {
+        return res.sendStatus(403);
       }
 
-      let assignedUnit;
-      if (payload.unitId) {
-        assignedUnit = await storage.getUnit(payload.unitId);
-        if (!assignedUnit) return res.status(400).json({ error: "Select a valid unit" });
-        const property = await storage.getProperty(assignedUnit.propertyId);
-        if (!property || property.managerId !== req.user.id) return res.sendStatus(403);
-        if (assignedUnit.status !== "vacant") {
-          return res.status(409).json({ error: "This unit is no longer available" });
+      res.json(leaseList);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/leases/:id", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+
+      const lease = await storage.getLease(req.params.id);
+      if (!lease) return res.sendStatus(404);
+
+      if (req.user.role === "tenant" && lease.tenantId !== req.user.id) return res.sendStatus(403);
+      if (req.user.role === "landlord" || req.user.role === "property_manager") {
+        const ok = await canAccessProperty(req.user.id, req.user.role, lease.propertyId);
+        if (!ok) return res.sendStatus(403);
+      } else if (req.user.role !== "tenant") {
+        return res.sendStatus(403);
+      }
+
+      res.json(lease);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/leases", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const parsed = insertLeaseSchema.safeParse({
+        ...req.body,
+        createdBy: req.user.id,
+      });
+
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
+
+      const ok = await canAccessProperty(req.user.id, req.user.role, parsed.data.propertyId);
+      if (!ok) return res.sendStatus(403);
+      const unit = await storage.getUnit(parsed.data.unitId);
+      if (!unit || unit.propertyId !== parsed.data.propertyId) {
+        return res.status(400).json({ error: "Unit does not belong to the selected property" });
+      }
+      const tenant = await storage.getUser(parsed.data.tenantId);
+      if (!tenant || tenant.role !== "tenant") {
+        return res.status(400).json({ error: "tenantId must identify a tenant" });
+      }
+
+      // FIX (4): validate lease date range.
+      if (parsed.data.endDate && parsed.data.endDate.getTime() < parsed.data.startDate.getTime()) {
+        return res.status(400).json({ error: "endDate must be on or after startDate" });
+      }
+
+      // FIX (4): prevent more than one active/notice lease per unit.
+      const status = parsed.data.status ?? "draft";
+      if (status === "active" || status === "notice_given") {
+        const blocking = await storage.getBlockingLeasesForUnit(parsed.data.unitId);
+        if (blocking.length > 0) {
+          return res.status(409).json({ error: "Unit already has an active or notice-period lease" });
         }
       }
 
-      const tenantData = {
-        name: payload.name,
-        email: payload.email,
-        phone: payload.phone,
-        password: await hashPassword(payload.password),
-        role: "tenant",
-      } as const;
-
-      const tenant = assignedUnit
-        ? await storage.createTenantAndAssignUnit({
-            tenant: tenantData,
-            unitId: assignedUnit.id,
-            managerId: req.user.id,
-            leaseStart: payload.leaseStart ? new Date(payload.leaseStart) : null,
-            leaseEnd: payload.leaseEnd ? new Date(payload.leaseEnd) : null,
-          })
-        : await storage.createUser(tenantData);
-
-      const { password, ...safeTenant } = tenant;
-      res.status(201).json(safeTenant);
-    } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
+      // FIX (5): direct activation OR notice_given on create synchronizes the
+      // unit assignment atomically (both keep the unit occupied).
+      if (status === "active" || status === "notice_given") {
+        const lease = await storage.createLease({
+          ...parsed.data,
+          status: "draft", // create as draft, then transition atomically
+          signedAt: parsed.data.signedAt ?? new Date(),
+          noticeGivenAt:
+            status === "notice_given"
+              ? parsed.data.noticeGivenAt ?? new Date()
+              : parsed.data.noticeGivenAt ?? null,
+        });
+        const syncUpdates: any = { signedAt: lease.signedAt ?? new Date() };
+        if (status === "notice_given") {
+          syncUpdates.noticeGivenAt = lease.noticeGivenAt ?? new Date();
+        }
+        const activated = await storage.activateLease(lease.id, syncUpdates, status);
+        return res.status(201).json(activated);
       }
-      if (error instanceof Error && error.message === "UNIT_NOT_AVAILABLE") {
-        return res.status(409).json({ error: "This unit is no longer available" });
+
+      const lease = await storage.createLease(parsed.data);
+      res.status(201).json(lease);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        /Unit (already has an active or notice-period lease|is occupied by another tenant or unavailable)/i.test(
+          error.message,
+        )
+      ) {
+        return res.status(409).json({ error: error.message });
       }
       next(error);
     }
   });
 
-  // Maintenance requests routes
+  app.patch("/api/leases/:id", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const lease = await storage.getLease(req.params.id);
+      if (!lease) return res.sendStatus(404);
+
+      const ok = await canAccessProperty(req.user.id, req.user.role, lease.propertyId);
+      if (!ok) return res.sendStatus(403);
+
+      const parsed = updateLeaseSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
+
+      const updates: any = { ...parsed.data };
+      delete updates.propertyId;
+      delete updates.unitId;
+      delete updates.tenantId;
+      delete updates.createdBy;
+      delete updates.renewalOfLeaseId;
+
+      // FIX (4): validate the resulting date range.
+      const effStart = updates.startDate ?? lease.startDate;
+      const effEnd = updates.endDate !== undefined ? updates.endDate : lease.endDate;
+      if (effStart && effEnd && effEnd.getTime() < effStart.getTime()) {
+        return res.status(400).json({ error: "endDate must be on or after startDate" });
+      }
+
+      const newStatus = updates.status;
+
+      // FIX (4): prevent multiple active/notice leases per unit on transition.
+      if (
+        (newStatus === "active" || newStatus === "notice_given") &&
+        newStatus !== lease.status
+      ) {
+        const blocking = await storage.getBlockingLeasesForUnit(lease.unitId, lease.id);
+        if (blocking.length > 0) {
+          return res.status(409).json({ error: "Unit already has an active or notice-period lease" });
+        }
+      }
+
+      if (newStatus === "notice_given" && !lease.noticeGivenAt) updates.noticeGivenAt = new Date();
+      if (newStatus === "terminated" && !lease.terminatedAt) updates.terminatedAt = new Date();
+      if (newStatus === "active" && !lease.signedAt) updates.signedAt = new Date();
+
+      // FIX (4)+(5): activation and notice_given transitions synchronize the unit
+      // assignment atomically (including draft->notice_given); terminal
+      // transitions release the unit atomically.
+      if (
+        (newStatus === "active" || newStatus === "notice_given") &&
+        newStatus !== lease.status
+      ) {
+        const activated = await storage.activateLease(req.params.id, updates, newStatus);
+        return res.json(activated);
+      }
+      if ((newStatus === "terminated" || newStatus === "expired") && newStatus !== lease.status) {
+        const transitioned = await storage.transitionLease(req.params.id, updates);
+        return res.json(transitioned);
+      }
+
+      const updated = await storage.updateLease(req.params.id, updates);
+      res.json(updated);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        /Unit (already has an active or notice-period lease|is occupied by another tenant or unavailable)/i.test(
+          error.message,
+        )
+      ) {
+        return res.status(409).json({ error: error.message });
+      }
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // EXPENSES
+  // ------------------------------------------------------------
+  app.get("/api/expenses", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role === "tenant" || req.user.role === "maintenance_staff") return res.sendStatus(403);
+
+      let expenseList;
+      if (req.user.role === "landlord") {
+        expenseList = await storage.getExpensesByOwner(req.user.id);
+      } else if (req.user.role === "property_manager") {
+        expenseList = await storage.getExpensesByManager(req.user.id);
+      } else {
+        expenseList = await storage.getExpenses();
+      }
+
+      res.json(expenseList);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/expenses", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") return res.sendStatus(403);
+
+      const parsed = insertExpenseSchema.safeParse(req.body);
+
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      // FIX (4): never trust client-supplied audit/ownership fields. Force
+      // createdBy to the acting user, force isDemo=false for the live UI, and
+      // drop any client-supplied approvedBy/paidBy.
+      const expenseData: any = { ...parsed.data };
+      expenseData.createdBy = req.user.id;
+      expenseData.approvedBy = req.user.id;
+      expenseData.isDemo = false;
+      delete expenseData.paidBy;
+
+      const ok = await canAccessProperty(req.user.id, req.user.role, expenseData.propertyId);
+      if (!ok) return res.sendStatus(403);
+      if (expenseData.unitId) {
+        const unit = await storage.getUnit(expenseData.unitId);
+        if (!unit || unit.propertyId !== expenseData.propertyId) {
+          return res.status(400).json({ error: "Unit does not belong to the selected property" });
+        }
+      }
+      if (expenseData.maintenanceRequestId) {
+        const request = await storage.getMaintenanceRequest(expenseData.maintenanceRequestId);
+        if (!request || request.propertyId !== expenseData.propertyId) {
+          return res.status(400).json({ error: "Work order does not belong to the selected property" });
+        }
+        // FIX (2): a maintenance-linked expense is always categorized as maintenance
+        // so it is counted canonically as maintenance cost.
+        expenseData.category = "maintenance";
+      }
+
+      const expense = await storage.createExpense(expenseData);
+      res.status(201).json(expense);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/api/expenses/:id", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") return res.sendStatus(403);
+
+      const expense = await storage.getExpense(req.params.id);
+      if (!expense) return res.sendStatus(404);
+
+      const ok = await canAccessProperty(req.user.id, req.user.role, expense.propertyId);
+      if (!ok) return res.sendStatus(403);
+
+      const parsed = updateExpenseSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      const expenseUpdates: any = { ...parsed.data };
+      // FIX (4): these fields are immutable via PATCH — never trust the client.
+      delete expenseUpdates.propertyId;
+      delete expenseUpdates.createdBy;
+      delete expenseUpdates.isDemo;
+      delete expenseUpdates.approvedBy;
+      delete expenseUpdates.paidBy;
+
+      // FIX (4): if unitId or maintenanceRequestId changes, it must belong to the
+      // expense's existing property (property itself is immutable here).
+      if (expenseUpdates.unitId) {
+        const unit = await storage.getUnit(expenseUpdates.unitId);
+        if (!unit || unit.propertyId !== expense.propertyId) {
+          return res.status(400).json({ error: "Unit does not belong to the expense property" });
+        }
+      }
+      if (expenseUpdates.maintenanceRequestId) {
+        const request = await storage.getMaintenanceRequest(expenseUpdates.maintenanceRequestId);
+        if (!request || request.propertyId !== expense.propertyId) {
+          return res.status(400).json({ error: "Work order does not belong to the expense property" });
+        }
+      }
+
+      // FIX (2): a maintenance-linked expense is always categorized as maintenance.
+      const effectiveMrId =
+        expenseUpdates.maintenanceRequestId !== undefined
+          ? expenseUpdates.maintenanceRequestId
+          : expense.maintenanceRequestId;
+      if (effectiveMrId) expenseUpdates.category = "maintenance";
+
+      const updated = await storage.updateExpense(req.params.id, expenseUpdates);
+      res.json(updated);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // MAINTENANCE REQUESTS
+  // ------------------------------------------------------------
   app.get("/api/maintenance", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
@@ -239,9 +719,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.user.role === "tenant") {
         requests = await storage.getMaintenanceRequestsByTenant(req.user.id);
       } else if (req.user.role === "maintenance_staff") {
+        // FIX (5): staff sees only requests assigned to them
         requests = await storage.getMaintenanceRequestsByAssignee(req.user.id);
       } else if (req.user.role === "property_manager") {
         requests = await storage.getMaintenanceRequestsByManager(req.user.id);
+      } else if (req.user.role === "landlord") {
+        requests = await storage.getMaintenanceRequestsByOwner(req.user.id);
       } else {
         requests = await storage.getMaintenanceRequests();
       }
@@ -252,222 +735,527 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // FIX (3): preserve req.body.photos for JSON submissions; only override when multipart files uploaded
   app.post("/api/maintenance", upload.array("photos", 5), async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "tenant") return res.sendStatus(403);
+      if (req.user.role === "maintenance_staff") return res.sendStatus(403);
 
-      const tenantUnit = await storage.getUnitByTenant(req.user.id);
-      if (!tenantUnit) {
-        return res.status(400).json({ error: "You need an assigned unit before submitting a maintenance request" });
+      // Use uploaded file names if any files were provided via multipart,
+      // otherwise preserve req.body.photos (JSON array) or default to []
+      let photos: any;
+      if (req.files && (req.files as Express.Multer.File[]).length > 0) {
+        photos = (req.files as Express.Multer.File[]).map((f) => f.filename);
+      } else if (req.body.photos !== undefined) {
+        // Could be a JSON array string or already an array. Parse safely.
+        if (typeof req.body.photos === "string") {
+          try {
+            photos = JSON.parse(req.body.photos);
+          } catch {
+            return res.status(400).json({ error: "photos must be a valid JSON array" });
+          }
+        } else {
+          photos = req.body.photos;
+        }
+      } else {
+        photos = [];
       }
 
-      const photos = req.files ? (req.files as Express.Multer.File[]).map(file => file.filename) : [];
+      const unitId = req.body.unitId;
+      const propertyId = req.body.propertyId;
+      if (!unitId || !propertyId) {
+        return res.status(400).json({ error: "unitId and propertyId are required" });
+      }
 
-      const tenantRequest = z.object({
-        title: z.string().trim().min(1),
-        description: z.string().trim().min(1),
-        category: z.string().trim().min(1),
-        priority: z.enum(["low", "medium", "high"]).default("medium"),
-        location: z.string().trim().min(1),
-        photos: z.array(z.string()).optional(),
-      }).strict().parse(req.body);
+      // A work order's location is a server-enforced invariant for every role:
+      // the selected unit must exist and belong to the stated property.
+      const unit = await storage.getUnit(unitId);
+      if (!unit || unit.propertyId !== propertyId) {
+        return res.status(400).json({ error: "Unit does not belong to the selected property" });
+      }
 
-      const validatedData = {
-        ...tenantRequest,
+      if (req.user.role === "tenant") {
+        if (unit.currentTenantId !== req.user.id) {
+          return res.status(403).json({ error: "Unit does not belong to your tenancy" });
+        }
+      } else if (!(await canAccessProperty(req.user.id, req.user.role, propertyId))) {
+        return res.sendStatus(403);
+      }
+
+      const parsed = insertMaintenanceRequestSchema.safeParse({
+        ...req.body,
         photos,
         requestedBy: req.user.id,
-        unitId: tenantUnit.id,
-        propertyId: tenantUnit.propertyId,
+        // New requests always enter through the safe initial lifecycle state.
+        // Assignment and scheduling are controlled by PATCH after roster checks;
+        // progress, completion, costs, notes, and timestamps are staff/server owned.
+        status: "open",
         assignedTo: null,
-        status: "open" as const,
-      };
+        scheduledDate: null,
+        scheduledEndDate: null,
+        actualCost: null,
+        completionNotes: null,
+      });
 
-      const request = await storage.createMaintenanceRequest(validatedData);
-      
-      // Get property details to find landlord and manager
-      const property = await storage.getProperty(validatedData.propertyId);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
 
+      const request = await storage.createMaintenanceRequest(parsed.data);
+
+      const property = await storage.getProperty(parsed.data.propertyId);
       if (property) {
-        // Create notifications for property manager
-        if (property.managerId) {
-          await storage.createNotification({
-            userId: property.managerId,
-            type: "maintenance_request",
-            title: "New Maintenance Request",
-            message: `New ${validatedData.priority} priority request: ${validatedData.title}`,
-            relatedId: request.id,
-          });
-        }
+        const notifyTargets = new Set<string>();
+        if (property.managerId) notifyTargets.add(property.managerId);
+        if (property.ownerId && property.ownerId !== property.managerId) notifyTargets.add(property.ownerId);
+        notifyTargets.delete(req.user.id);
 
-        // Create notifications for landlord (owner)
-        if (property.ownerId && property.ownerId !== property.managerId) {
+        for (const targetId of Array.from(notifyTargets)) {
           await storage.createNotification({
-            userId: property.ownerId,
+            userId: targetId,
             type: "maintenance_request",
             title: "New Maintenance Request",
-            message: `New ${validatedData.priority} priority request: ${validatedData.title}`,
+            message: `New ${parsed.data.priority} priority request: ${parsed.data.title}`,
             relatedId: request.id,
+            isRead: false,
           });
         }
       }
 
       res.status(201).json(request);
     } catch (error) {
-      console.error("Maintenance request creation error:", error);
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
+      if (error instanceof z.ZodError) return res.status(400).json({ error: error.errors });
       next(error);
     }
   });
 
+  // FIX (5): PATCH /api/maintenance/:id — assignee scope for staff, property scope for manager/landlord
   app.patch("/api/maintenance/:id", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
 
-      const request = await storage.getMaintenanceRequest(req.params.id);
-      if (!request) return res.sendStatus(404);
+      const existing = await storage.getMaintenanceRequest(req.params.id);
+      if (!existing) return res.sendStatus(404);
 
-      const updates = z.object({
-        assignedTo: z.string().min(1).optional(),
-        status: z.enum(["open", "in_progress", "closed"]).optional(),
-      }).strict().parse(req.body);
+      const role = req.user.role;
 
-      const property = await storage.getProperty(request.propertyId);
-      if (!property) return res.status(400).json({ error: "The request property could not be found" });
+      if (role === "tenant") return res.sendStatus(403);
 
-      const isPortfolioLead =
-        (req.user.role === "property_manager" && property.managerId === req.user.id) ||
-        (req.user.role === "landlord" && property.ownerId === req.user.id);
-      const isAssignedStaff =
-        req.user.role === "maintenance_staff" && request.assignedTo === req.user.id;
-
-      let persistedUpdates: Partial<typeof request>;
-
-      if (isAssignedStaff) {
-        if (!updates.status || updates.assignedTo) {
-          return res.status(403).json({ error: "Maintenance staff can only update the status of assigned work orders" });
-        }
-
-        const allowedTransition =
-          (request.status === "open" && updates.status === "in_progress") ||
-          (request.status === "in_progress" && updates.status === "closed");
-        if (!allowedTransition) {
-          return res.status(400).json({ error: "That work-order status change is not allowed" });
-        }
-
-        persistedUpdates = {
-          status: updates.status,
-          closedAt: updates.status === "closed" ? new Date() : null,
-        };
-      } else if (isPortfolioLead) {
-        if (!updates.assignedTo || updates.status) {
-          return res.status(400).json({ error: "Portfolio leads can assign a maintenance staff member to an open work order" });
-        }
-        if (request.status !== "open") {
-          return res.status(400).json({ error: "Only open work orders can be assigned" });
-        }
-
-        const assignee = await storage.getUser(updates.assignedTo);
-        if (!assignee || assignee.role !== "maintenance_staff") {
-          return res.status(400).json({ error: "Select a valid maintenance staff member" });
-        }
-
-        persistedUpdates = {
-          assignedTo: updates.assignedTo,
-          status: "open",
-          closedAt: null,
-        };
-      } else {
+      // FIX (5): maintenance_staff can only update requests assigned to them
+      if (role === "maintenance_staff" && existing.assignedTo !== req.user.id) {
         return res.sendStatus(403);
       }
 
-      const updatedRequest = await storage.updateMaintenanceRequest(req.params.id, persistedUpdates);
+      // Scope check for manager/landlord
+      if (role === "property_manager" || role === "landlord") {
+        const ok = await canAccessProperty(req.user.id, role, existing.propertyId);
+        if (!ok) return res.sendStatus(403);
+      }
 
-      if (persistedUpdates.assignedTo) {
+      const parsed = updateMaintenanceRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return res.status(400).json({ error: parsed.error.errors });
+      }
+
+      const updates: any = { ...parsed.data, updatedBy: req.user.id };
+
+      // FIX (C): assignee is immutable once work has begun. A no-op (assigning
+      // the same staff already on the request) is permitted; changing or clearing
+      // it once in_progress/completed/closed is rejected.
+      if (updates.assignedTo !== undefined) {
+        const changingAssignee = (updates.assignedTo ?? null) !== (existing.assignedTo ?? null);
+        if (changingAssignee && !(existing.status === "open" || existing.status === "scheduled")) {
+          return res.status(409).json({
+            error: "Assignee cannot be changed once work is in progress, completed, or closed",
+          });
+        }
+      }
+
+      if (updates.assignedTo) {
+        const assignee = await storage.getUser(updates.assignedTo);
+        if (!assignee || assignee.role !== "maintenance_staff") {
+          return res.status(400).json({ error: "assignedTo must identify maintenance staff" });
+        }
+        // FIX (B): the assignee must be associated with this work order's property.
+        const associated = await storage.isStaffAssignedToProperty(existing.propertyId, updates.assignedTo);
+        if (!associated) {
+          return res.status(400).json({
+            error: "assignedTo is not part of this property's maintenance roster",
+          });
+        }
+      }
+
+      // FIX (5): timestamps are server-owned; never trust client-supplied ones.
+      delete updates.startedAt;
+      delete updates.completedAt;
+      delete updates.closedAt;
+
+      const targetStatus: string | undefined = updates.status;
+
+      if (role === "maintenance_staff") {
+        // FIX (5): staff can only touch a request they are assigned to, and only
+        // via the open/scheduled -> in_progress -> completed pipeline.
+        const staffAllowed = new Set(["status", "completionNotes", "actualCost", "updatedBy"]);
+        for (const key of Object.keys(updates)) {
+          if (!staffAllowed.has(key)) delete updates[key];
+        }
+        // Staff cannot start work on an unassigned request.
+        if (!existing.assignedTo) {
+          return res.status(409).json({ error: "Request must be assigned before work can begin" });
+        }
+        if (targetStatus !== undefined) {
+          const from = existing.status;
+          const valid =
+            (targetStatus === "in_progress" && (from === "open" || from === "scheduled")) ||
+            (targetStatus === "completed" && from === "in_progress");
+          if (!valid) {
+            return res.status(409).json({ error: `Invalid status transition from ${from} to ${targetStatus}` });
+          }
+        }
+      } else {
+        delete updates.actualCost;
+        delete updates.completionNotes;
+
+        // FIX (6): managers/owners assign & schedule, and may close only a
+        // completed request. They do NOT perform the in_progress/completed work
+        // steps, and may never reopen a request. Allowed status targets:
+        //   - same-status (no-op) is always allowed
+        //   - open      : only if already open (open may only remain open)
+        //   - scheduled : only from open or scheduled
+        //   - closed    : only from completed
+        //   - in_progress / completed : never (staff-only)
+        //   - any other/unknown target : rejected
+        if (targetStatus !== undefined && targetStatus !== existing.status) {
+          const from = existing.status;
+          if (targetStatus === "in_progress") {
+            return res.status(409).json({ error: "Only assigned staff can start work" });
+          }
+          if (targetStatus === "completed") {
+            return res.status(409).json({ error: "Only assigned staff can complete work" });
+          }
+          if (targetStatus === "open") {
+            return res.status(409).json({ error: "A maintenance request cannot be reopened" });
+          }
+          if (targetStatus === "scheduled") {
+            if (from !== "open" && from !== "scheduled") {
+              return res.status(409).json({ error: `Invalid status transition from ${from} to scheduled` });
+            }
+          } else if (targetStatus === "closed") {
+            if (from !== "completed") {
+              return res.status(409).json({ error: "Only a completed request can be closed" });
+            }
+          } else {
+            return res.status(409).json({ error: `Invalid status transition to ${targetStatus}` });
+          }
+        }
+        // Scheduling a request requires it to be assigned.
+        if (targetStatus === "scheduled" && !existing.assignedTo && !updates.assignedTo) {
+          return res.status(409).json({ error: "Request must be assigned before scheduling" });
+        }
+      }
+
+      // Server-owned timestamp transitions (only on an actual status change).
+      const statusChanged = targetStatus !== undefined && targetStatus !== existing.status;
+      if (statusChanged && targetStatus === "in_progress" && !existing.startedAt) {
+        updates.startedAt = new Date();
+      }
+      if (statusChanged && targetStatus === "completed") {
+        if (!updates.completionNotes?.trim()) {
+          return res.status(400).json({ error: "Completion notes are required" });
+        }
+        updates.completedAt = new Date();
+      }
+      if (statusChanged && targetStatus === "closed" && !existing.closedAt) {
+        updates.closedAt = new Date();
+      }
+
+      const updated = await storage.updateMaintenanceRequest(req.params.id, updates);
+
+      // Notifications
+      const property = await storage.getProperty(existing.propertyId);
+      const notifyTargets = new Set<string>();
+
+      if (updates.status && updates.status !== existing.status) {
+        if (existing.requestedBy !== req.user.id) notifyTargets.add(existing.requestedBy);
+        if (existing.assignedTo && existing.assignedTo !== req.user.id) notifyTargets.add(existing.assignedTo);
+        if (property) {
+          if (property.managerId && property.managerId !== req.user.id) notifyTargets.add(property.managerId);
+          if (property.ownerId && property.ownerId !== req.user.id) notifyTargets.add(property.ownerId);
+        }
+      }
+
+      // Notify newly assigned person
+      if (updates.assignedTo && updates.assignedTo !== existing.assignedTo && updates.assignedTo !== req.user.id) {
+        notifyTargets.add(updates.assignedTo);
+      }
+
+      for (const targetId of Array.from(notifyTargets)) {
+        const statusMsg = updates.status ? `Status changed to ${updates.status}` : "Updated";
         await storage.createNotification({
-          userId: persistedUpdates.assignedTo,
-          type: "maintenance_assignment",
-          title: "New work order assigned",
-          message: `"${request.title}" has been assigned to you.`,
-          relatedId: updatedRequest.id,
+          userId: targetId,
+          type: "maintenance_update",
+          title: "Maintenance Request Updated",
+          message: `${statusMsg}: ${existing.title}`,
+          relatedId: existing.id,
+          isRead: false,
         });
       }
 
-      if (isAssignedStaff && persistedUpdates.status) {
-        const statusLabel = persistedUpdates.status === "in_progress" ? "in progress" : "completed";
-        const recipients = new Set(
-          [request.requestedBy, property.managerId, property.ownerId].filter(
-            (id): id is string => Boolean(id) && id !== req.user.id,
-          ),
-        );
-        await Promise.all(
-          Array.from(recipients).map((userId) =>
-            storage.createNotification({
-              userId,
-              type: "maintenance_update",
-              title: "Work order updated",
-              message: `"${request.title}" is now ${statusLabel}.`,
-              relatedId: updatedRequest.id,
-            }),
-          ),
-        );
-      }
-
-      res.json(updatedRequest);
+      res.json(updated);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
       next(error);
     }
   });
 
-  // Payments routes
+  // ------------------------------------------------------------
+  // PAYMENTS — FIX (5): restrict POST; scope reads
+  // ------------------------------------------------------------
   app.get("/api/payments", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
 
-      let payments;
+      let paymentList;
       if (req.user.role === "tenant") {
-        payments = await storage.getPaymentsByTenant(req.user.id);
+        paymentList = await storage.getPaymentsByTenant(req.user.id);
+      } else if (req.user.role === "landlord") {
+        paymentList = await storage.getPaymentsByOwner(req.user.id);
+      } else if (req.user.role === "property_manager") {
+        paymentList = await storage.getPaymentsByManager(req.user.id);
       } else {
-        payments = await storage.getPayments();
+        return res.sendStatus(403);
       }
 
-      res.json(payments);
+      res.json(paymentList);
     } catch (error) {
       next(error);
     }
   });
 
+  // FIX (3)+(5): Only tenant (own) or manager/landlord (scoped unit) may POST payments.
+  // Resolve & validate lease↔tenant↔unit↔property, canonical period + overlap, and
+  // guard against duplicate non-failed records for the same tenant/unit/period.
   app.post("/api/payments", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
 
-      const validatedData = insertPaymentSchema.parse({
+      const role = req.user.role;
+      if (role === "maintenance_staff") return res.sendStatus(403);
+
+      const unitId: string | undefined = req.body.unitId;
+      if (!unitId) return res.status(400).json({ error: "unitId is required" });
+
+      const unit = await storage.getUnit(unitId);
+      if (!unit) return res.status(400).json({ error: "Unit not found" });
+
+      // Resolve the tenant. Never trust tenant-supplied tenantId/status/paid fields.
+      let tenantId: string;
+      let paymentStatus: string;
+      if (role === "tenant") {
+        if (unit.currentTenantId !== req.user.id) return res.sendStatus(403);
+        tenantId = req.user.id;
+        paymentStatus = "pending"; // tenants can only record pending payments
+      } else {
+        if (!(await canAccessUnit(req.user.id, role, unitId))) return res.sendStatus(403);
+        tenantId = req.body.tenantId;
+        if (!tenantId) return res.status(400).json({ error: "tenantId is required" });
+        if (unit.currentTenantId !== tenantId) {
+          return res.status(400).json({ error: "Tenant is not assigned to this unit" });
+        }
+        paymentStatus = req.body.status === "completed" || req.body.status === "failed"
+          ? req.body.status
+          : "pending";
+      }
+
+      // Canonical period is required and must be a real month.
+      const period: string = req.body.period;
+      if (typeof period !== "string" || !CANONICAL_PERIOD_REGEX.test(period)) {
+        return res.status(400).json({ error: "period must be a canonical YYYY-MM value" });
+      }
+
+      // Resolve/validate lease link: lease must belong to this tenant+unit+property,
+      // must not be a draft, and its date range must overlap the payment period.
+      // The billing month uses the same Africa/Lagos half-open boundaries as the
+      // financial summary (UTC+1, no DST), NOT a plain UTC month.
+      const LAGOS_OFFSET_MS = 1 * 60 * 60 * 1000;
+      const DAY_MS = 24 * 60 * 60 * 1000;
+      const [pYearStr, pMonthStr] = period.split("-");
+      const pYear = Number(pYearStr);
+      const pMonth0 = Number(pMonthStr) - 1;
+      const periodStartMs = Date.UTC(pYear, pMonth0, 1, 0, 0, 0, 0) - LAGOS_OFFSET_MS;
+      const periodEndMs = Date.UTC(pYear, pMonth0 + 1, 1, 0, 0, 0, 0) - LAGOS_OFFSET_MS;
+
+      // Effective exclusive end: inclusive endDate (+1 day) capped by exact terminatedAt.
+      const leaseEffectiveEnd = (endDate: Date | null, terminatedAt: Date | null): number => {
+        const byEnd = endDate ? endDate.getTime() + DAY_MS : Number.POSITIVE_INFINITY;
+        const byTerm = terminatedAt ? terminatedAt.getTime() : Number.POSITIVE_INFINITY;
+        return Math.min(byEnd, byTerm);
+      };
+      const leaseOverlapsPeriod = (lease: {
+        startDate: Date;
+        endDate: Date | null;
+        terminatedAt: Date | null;
+      }): boolean => {
+        const ls = lease.startDate.getTime();
+        const le = leaseEffectiveEnd(lease.endDate ?? null, lease.terminatedAt ?? null);
+        return ls < periodEndMs && le > periodStartMs;
+      };
+
+      let leaseId: string | null = req.body.leaseId ?? null;
+
+      if (leaseId) {
+        const lease = await storage.getLease(leaseId);
+        if (
+          !lease ||
+          lease.tenantId !== tenantId ||
+          lease.unitId !== unitId ||
+          lease.propertyId !== unit.propertyId
+        ) {
+          return res.status(400).json({ error: "Lease does not match tenant, unit and property" });
+        }
+        if (lease.status === "draft") {
+          return res.status(400).json({ error: "Cannot record a payment against a draft lease" });
+        }
+        if (!leaseOverlapsPeriod(lease)) {
+          return res.status(400).json({ error: "Lease does not cover the payment period" });
+        }
+      } else {
+        // Resolve exactly one non-draft lease matching tenant+unit+property and
+        // overlapping the billing month. Reject if none or ambiguous.
+        const unitLeases = await storage.getLeasesByUnit(unitId);
+        const candidates = unitLeases.filter(
+          (l) =>
+            l.status !== "draft" &&
+            l.tenantId === tenantId &&
+            l.propertyId === unit.propertyId &&
+            leaseOverlapsPeriod(l),
+        );
+        if (candidates.length === 0) {
+          return res.status(400).json({
+            error: "No non-draft lease matches this tenant, unit and billing period",
+          });
+        }
+        if (candidates.length > 1) {
+          return res.status(409).json({
+            error: "Multiple leases match this tenant, unit and billing period; specify leaseId",
+          });
+        }
+        leaseId = candidates[0].id;
+      }
+
+      // Duplicate guard: no existing non-failed record for tenant/unit/period.
+      const duplicate = await storage.findDuplicatePayment(tenantId, unitId, period);
+      if (duplicate) {
+        return res.status(409).json({ error: "A payment for this tenant, unit and period already exists" });
+      }
+
+      const parsed = insertPaymentSchema.safeParse({
         ...req.body,
-        tenantId: req.user.id,
+        tenantId,
+        unitId,
+        leaseId,
+        period,
+        status: paymentStatus,
+        recordedBy: req.user.id,
       });
 
-      const payment = await storage.createPayment(validatedData);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      let payment = await storage.createPayment(parsed.data);
+
+      // Completed manager/landlord entries set paidAmount + verifier metadata.
+      if (role !== "tenant" && payment.status === "completed") {
+        payment = await storage.updatePayment(payment.id, {
+          paidAmount: payment.paidAmount ?? payment.amount,
+          verifiedAt: new Date(),
+          verifiedBy: req.user.id,
+        });
+      }
       res.status(201).json(payment);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
+      if (
+        typeof error === "object" &&
+        error !== null &&
+        "code" in error &&
+        error.code === "23505" &&
+        "constraint" in error &&
+        error.constraint === "payments_tenant_unit_period_non_failed_uniq"
+      ) {
+        return res.status(409).json({
+          error: "A payment for this tenant, unit and period already exists",
+        });
       }
       next(error);
     }
   });
 
-  // Messages routes
+  app.patch("/api/payments/:id", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const payment = await storage.getPayment(req.params.id);
+      if (!payment) return res.sendStatus(404);
+      if (!(await canAccessUnit(req.user.id, req.user.role, payment.unitId))) {
+        return res.sendStatus(403);
+      }
+
+      const parsed = updatePaymentSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      const updates: Partial<typeof payment> = { ...parsed.data } as Partial<typeof payment>;
+      if (updates.status && updates.status !== payment.status) {
+        if (payment.status !== "pending" || !["completed", "failed"].includes(updates.status)) {
+          return res.status(409).json({ error: "Only pending payments can be approved or rejected" });
+        }
+      }
+      if (updates.status === "pending" && payment.status !== "pending") {
+        return res.status(409).json({ error: "Verified payment outcomes cannot be reopened" });
+      }
+      if (updates.status === "completed" || updates.status === "failed") {
+        updates.verifiedAt = new Date();
+        updates.verifiedBy = req.user.id;
+      }
+      if (updates.status === "completed" && updates.paidAmount == null) {
+        updates.paidAmount = payment.amount;
+      }
+
+      const updated = await storage.updatePayment(payment.id, updates);
+      res.json(updated);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // FINANCIAL SUMMARY
+  // ------------------------------------------------------------
+  app.get("/api/financial-summary", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "landlord" && req.user.role !== "property_manager") return res.sendStatus(403);
+
+      const period = typeof req.query.period === "string" ? req.query.period : undefined;
+      // FIX (3): enforce a strict, real calendar month (rejects e.g. 2024-13).
+      if (period && !CANONICAL_PERIOD_REGEX.test(period)) {
+        return res.status(400).json({ error: "period must be a canonical YYYY-MM value" });
+      }
+
+      const summary = await storage.getFinancialSummary(req.user.id, req.user.role, period);
+      res.json(summary);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // MESSAGES — FIX (5): scope mark-read to sender or receiver
+  // ------------------------------------------------------------
   app.get("/api/messages", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
-      const messages = await storage.getMessagesByUser(req.user.id);
-      res.json(messages);
+      const msgs = await storage.getMessagesByUser(req.user.id);
+      res.json(msgs);
     } catch (error) {
       next(error);
     }
@@ -477,38 +1265,67 @@ export async function registerRoutes(app: Express): Promise<Server> {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
 
-      const validatedData = insertMessageSchema.parse({
+      const parsed = insertMessageSchema.safeParse({
         ...req.body,
         senderId: req.user.id,
       });
 
-      const message = await storage.createMessage(validatedData);
-      
-      // Create notification for receiver
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      // FIX (7): validate the recipient exists and has an allowed relationship
+      // with the sender; reject unrelated / cross-portfolio recipients.
+      if (parsed.data.receiverId === req.user.id) {
+        return res.status(400).json({ error: "Cannot message yourself" });
+      }
+      const receiver = await storage.getUser(parsed.data.receiverId);
+      if (!receiver) return res.status(400).json({ error: "Recipient not found" });
+      const allowed = await canMessageRecipient(
+        { id: req.user.id, role: req.user.role },
+        { id: receiver.id, role: receiver.role },
+      );
+      if (!allowed) return res.status(403).json({ error: "You cannot message this recipient" });
+
+      const message = await storage.createMessage(parsed.data);
+
       await storage.createNotification({
-        userId: validatedData.receiverId,
+        userId: parsed.data.receiverId,
         type: "message",
         title: "New Message",
         message: `New message from ${req.user.name}`,
         relatedId: message.id,
+        isRead: false,
       });
 
       res.status(201).json(message);
     } catch (error) {
-      if (error instanceof z.ZodError) {
-        return res.status(400).json({ error: error.errors });
-      }
       next(error);
     }
   });
 
-  // Notifications routes
+  // FIX (5): mark-read only if user is sender or receiver
+  app.patch("/api/messages/:id/read", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+
+      const message = await storage.getMessage(req.params.id);
+      if (!message) return res.sendStatus(404);
+      if (message.senderId !== req.user.id && message.receiverId !== req.user.id) return res.sendStatus(403);
+
+      const updated = await storage.updateMessage(req.params.id, { isRead: true });
+      res.json(updated);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // NOTIFICATIONS — FIX (5): scope mark-read to owner
+  // ------------------------------------------------------------
   app.get("/api/notifications", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
-      const notifications = await storage.getNotificationsByUser(req.user.id);
-      res.json(notifications);
+      const notifs = await storage.getNotificationsByUser(req.user.id);
+      res.json(notifs);
     } catch (error) {
       next(error);
     }
@@ -517,66 +1334,223 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.patch("/api/notifications/:id/read", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
-      const notification = await storage.updateNotification(req.params.id, { isRead: true });
-      res.json(notification);
+
+      // FIX (5): verify notification belongs to the authenticated user
+      const notification = await storage.getNotification(req.params.id);
+      if (!notification) return res.sendStatus(404);
+      if (notification.userId !== req.user.id) return res.sendStatus(403);
+
+      const updated = await storage.updateNotification(req.params.id, { isRead: true });
+      res.json(updated);
     } catch (error) {
       next(error);
     }
   });
 
-  // Mark message as read
-  app.patch("/api/messages/:id/read", async (req, res, next) => {
-    try {
-      if (!req.isAuthenticated()) return res.sendStatus(401);
-      
-      const message = await storage.updateMessage(req.params.id, { isRead: true });
-      res.json(message);
-    } catch (error) {
-      next(error);
-    }
-  });
-
-  // Tenants routes
+  // ------------------------------------------------------------
+  // TENANTS
+  // ------------------------------------------------------------
   app.get("/api/tenants", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
+
       let tenants;
       if (req.user.role === "property_manager") {
         tenants = await storage.getTenantsByManager(req.user.id);
       } else if (req.user.role === "landlord") {
-        // For landlords, get tenants from their properties
-        tenants = await storage.getTenants();
-        // Filter to only show tenants from landlord's properties
-        tenants = tenants.filter(tenant => tenant.managerId === null || tenant.managerId === req.user.id);
+        tenants = await storage.getTenantsByOwner(req.user.id);
       } else {
-        tenants = await storage.getTenants();
+        return res.sendStatus(403);
       }
-      
-      res.json(tenants);
+
+      // Never expose passwords — tenant rows come from storage but include user fields
+      res.json(tenants.map((t: any) => {
+        const { password, ...safe } = t;
+        return safe;
+      }));
     } catch (error) {
       next(error);
     }
   });
 
-  app.get("/api/users/:role", async (req, res, next) => {
+  // FIX (6): Secure POST /api/tenants — manager/landlord creates tenant without session takeover
+  app.post("/api/tenants", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "property_manager") return res.sendStatus(403);
-      
-      const users = await storage.getUsersByRole(req.params.role);
-      res.json(users);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const {
+        name, email, phone,
+        unitId,
+        leaseStart, leaseEnd, rentAmount, depositAmount,
+        temporaryPassword,
+      } = req.body;
+
+      if (!name || !email) {
+        return res.status(400).json({ error: "name and email are required" });
+      }
+
+      // FIX (4): parse ISO dates safely.
+      const parseDate = (v: any): Date | null => {
+        if (v === null || v === undefined || v === "") return null;
+        const d = new Date(v);
+        return isNaN(d.getTime()) ? null : d;
+      };
+      const leaseStartDate = parseDate(leaseStart);
+      const leaseEndDate = parseDate(leaseEnd);
+
+      let selectedUnit = null;
+      if (unitId) {
+        const ok = await canAccessUnit(req.user.id, req.user.role, unitId);
+        if (!ok) {
+          return res.status(403).json({ error: "Unit not accessible" });
+        }
+        selectedUnit = await storage.getUnit(unitId);
+        if (!selectedUnit || selectedUnit.status !== "vacant" || selectedUnit.currentTenantId) {
+          return res.status(409).json({ error: "Unit is no longer available" });
+        }
+        // FIX (4): assigning a unit requires a lease start date (lease is mandatory).
+        if (!leaseStartDate) {
+          return res.status(400).json({ error: "leaseStart is required when assigning a unit" });
+        }
+        if (leaseEndDate && leaseEndDate.getTime() < leaseStartDate.getTime()) {
+          return res.status(400).json({ error: "leaseEnd must be on or after leaseStart" });
+        }
+      }
+
+      // Check email uniqueness
+      const existing = await storage.getUserByEmail(email);
+      if (existing) return res.status(400).json({ error: "User with this email already exists" });
+
+      // Generate temp password if not provided
+      const plainPassword: string = temporaryPassword || randomBytes(8).toString("hex");
+      const hashedPwd = await hashPassword(plainPassword);
+
+      // FIX (4): create tenant + unit assignment + required lease atomically.
+      let result;
+      try {
+        result = await storage.createTenantWithLease({
+          tenant: {
+            name,
+            email,
+            phone: phone ?? null,
+            role: "tenant",
+            password: hashedPwd,
+            profilePhotoUrl: null,
+          },
+          unitId: unitId || undefined,
+          unitLeaseStart: leaseStartDate,
+          unitLeaseEnd: leaseEndDate,
+          lease: unitId && selectedUnit && leaseStartDate
+            ? {
+                unitId,
+                tenantId: "", // set inside the transaction
+                propertyId: selectedUnit.propertyId,
+                startDate: leaseStartDate,
+                endDate: leaseEndDate,
+                rentAmount: rentAmount ?? selectedUnit.rentAmount,
+                depositAmount: depositAmount ?? null,
+                status: "active",
+                signedAt: new Date(),
+                createdBy: req.user.id,
+                notes: null,
+                noticeGivenAt: null,
+                terminatedAt: null,
+                terminationReason: null,
+                renewalOfLeaseId: null,
+              }
+            : undefined,
+        });
+      } catch (e: any) {
+        if (/no longer available|active or notice/i.test(e?.message ?? "")) {
+          return res.status(409).json({ error: e.message });
+        }
+        throw e;
+      }
+
+      // Return sanitized user + temp password metadata (never store plaintext)
+      res.status(201).json({
+        user: sanitizeUser(result.user),
+        temporaryPassword: plainPassword, // caller should send to tenant securely
+        unit: result.unit,
+        lease: result.lease,
+      });
     } catch (error) {
       next(error);
     }
   });
 
-  // Dashboard stats
+  // ------------------------------------------------------------
+  // PROPERTY ↔ MAINTENANCE-STAFF ROSTER (property-scoped)
+  // ------------------------------------------------------------
+
+  // FIX (B): scoped roster — only staff associated with THIS property.
+  app.get("/api/properties/:propertyId/maintenance-staff", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+      const ok = await canAccessProperty(req.user.id, req.user.role, req.params.propertyId);
+      if (!ok) return res.sendStatus(403);
+
+      const staff = await storage.getMaintenanceStaffByProperty(req.params.propertyId);
+      res.json(staff.map(sanitizeUser));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // FIX (B): add a staff member to a property's roster by EXACT email.
+  app.post("/api/properties/:propertyId/maintenance-staff", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+      const ok = await canAccessProperty(req.user.id, req.user.role, req.params.propertyId);
+      if (!ok) return res.sendStatus(403);
+
+      const parsed = addPropertyStaffSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      // Exact-email resolution — no global directory browsing.
+      const staffUser = await storage.getUserByEmail(parsed.data.email);
+      if (!staffUser || staffUser.role !== "maintenance_staff") {
+        return res.status(400).json({ error: "No maintenance staff account exists for that email" });
+      }
+
+      const assignment = await storage.createPropertyStaffAssignment(
+        req.params.propertyId,
+        staffUser.id,
+        req.user.id,
+      );
+
+      // Notify the staff member they have been added to the property.
+      const property = await storage.getProperty(req.params.propertyId);
+      await storage.createNotification({
+        userId: staffUser.id,
+        type: "staff_assignment",
+        title: "Added to Property",
+        message: `You have been added to ${property?.name ?? "a property"} for maintenance work.`,
+        relatedId: req.params.propertyId,
+        isRead: false,
+      });
+
+      res.status(201).json({ assignment, staff: sanitizeUser(staffUser) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // ------------------------------------------------------------
+  // DASHBOARD STATS
+  // ------------------------------------------------------------
   app.get("/api/dashboard/stats", async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
-      
       const stats = await storage.getDashboardStats(req.user.id, req.user.role);
       res.json(stats);
     } catch (error) {
@@ -584,15 +1558,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // File upload endpoint for maintenance photos
-  app.post("/api/upload", upload.single("file"), (req, res) => {
-    if (!req.file) {
-      return res.status(400).json({ error: "No file uploaded" });
-    }
-    
-    res.json({ filename: req.file.filename, path: req.file.path });
+  // ------------------------------------------------------------
+  // FILE UPLOAD — protected + auth-gated
+  // ------------------------------------------------------------
+  app.post("/api/upload", (req, res, next) => {
+    if (!req.isAuthenticated()) return res.sendStatus(401);
+    upload.single("file")(req, res, (err) => {
+      if (err) return res.status(400).json({ error: err.message });
+      if (!req.file) return res.status(400).json({ error: "No file uploaded" });
+      res.json({ filename: req.file.filename, path: `/uploads/${req.file.filename}` });
+    });
+  });
+
+  app.use("/api", (_req, res) => {
+    res.status(404).json({ error: "API route not found" });
   });
 
   const httpServer = createServer(app);
   return httpServer;
+}
+
+// Local helper: get the unit where this tenant is currently assigned
+async function db_getUnitForTenant(tenantId: string) {
+  const allUnits = await storage.getUnits();
+  return allUnits.find((u) => u.currentTenantId === tenantId) ?? null;
 }

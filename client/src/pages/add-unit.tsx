@@ -121,7 +121,7 @@ export default function AddUnit() {
                         <Input 
                           placeholder="e.g., A101, B205"
                           data-testid="input-unit-number"
-                          {...field} 
+                          {...field}
                         />
                       </FormControl>
                       <FormMessage />
@@ -140,7 +140,7 @@ export default function AddUnit() {
                         <Input 
                           placeholder="e.g., Ground Floor, 1st Floor"
                           data-testid="input-floor"
-                          {...field}
+                          {...field} 
                           value={field.value ?? ""}
                         />
                       </FormControl>
@@ -173,29 +173,9 @@ export default function AddUnit() {
                   )}
                 />
 
-                {/* Status */}
-                <FormField
-                  control={form.control}
-                  name="status"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Status *</FormLabel>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-status">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="vacant">Vacant</SelectItem>
-                          <SelectItem value="occupied">Occupied</SelectItem>
-                          <SelectItem value="reserved">Reserved</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
+                <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
+                  New units start vacant. Occupancy is updated automatically when an active lease is created.
+                </p>
 
                 {/* Rent Amount */}
                 <FormField

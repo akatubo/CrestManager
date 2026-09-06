@@ -1,4 +1,4 @@
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
 import { useForm } from "react-hook-form";
@@ -17,6 +17,7 @@ import { Building, Hotel, Home, KeyRound } from "lucide-react";
 
 const propertyFormSchema = insertPropertySchema.extend({
   ownerId: z.string().optional(),
+  ownerEmail: z.string().trim().email("Enter the property owner's exact email").optional(),
   location: z.object({
     lat: z.number(),
     lng: z.number(),
@@ -65,11 +66,6 @@ export default function AddProperty() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const { toast } = useToast();
-  const { data: landlords = [] } = useQuery<any[]>({
-    queryKey: ["/api/users", "landlord"],
-    enabled: user?.role === "property_manager",
-  });
-
   const form = useForm<PropertyFormData>({
     resolver: zodResolver(propertyFormSchema),
     defaultValues: {
@@ -79,6 +75,7 @@ export default function AddProperty() {
       region: "",
       status: "active",
       ownerId: "",
+      ownerEmail: "",
     },
   });
 
@@ -105,10 +102,10 @@ export default function AddProperty() {
   });
 
   const onSubmit = (data: PropertyFormData) => {
-    if (user?.role === "property_manager" && !data.ownerId) {
+    if (user?.role === "property_manager" && !data.ownerEmail) {
       toast({
-        title: "Select a property owner",
-        description: "Choose the owner before creating this property.",
+        title: "Enter the property owner's email",
+        description: "Use the exact email of an existing property-owner account.",
         variant: "destructive",
       });
       return;
@@ -170,24 +167,21 @@ export default function AddProperty() {
                 {user?.role === "property_manager" && (
                   <FormField
                     control={form.control}
-                    name="ownerId"
+                    name="ownerEmail"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Property owner</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value}>
-                          <FormControl>
-                            <SelectTrigger>
-                              <SelectValue placeholder="Select the owner for this property" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {landlords.map((landlord) => (
-                              <SelectItem key={landlord.id} value={landlord.id}>
-                                {landlord.name} ({landlord.email})
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
+                        <FormLabel>Property owner email</FormLabel>
+                        <FormControl>
+                          <Input
+                            type="email"
+                            autoComplete="off"
+                            placeholder="owner@example.com"
+                            {...field}
+                          />
+                        </FormControl>
+                        <p className="text-xs text-muted-foreground">
+                          Enter the exact email for an existing property-owner account. The platform does not expose a global owner directory.
+                        </p>
                         <FormMessage />
                       </FormItem>
                     )}

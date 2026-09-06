@@ -10,6 +10,7 @@ import { Building, Eye, EyeOff } from "lucide-react";
 import CowrisLogo from "@/assets/cowris-logo.jpg";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { insertUserSchema } from "@shared/schema";
 import { z } from "zod";
 
 const loginSchema = z.object({
@@ -17,11 +18,7 @@ const loginSchema = z.object({
   password: z.string().min(1, "Password is required"),
 });
 
-const registerSchema = z.object({
-  name: z.string().trim().min(1, "Name is required"),
-  email: z.string().trim().email("Enter a valid email"),
-  phone: z.string().trim().optional(),
-  password: z.string().min(8, "Password must be at least 8 characters"),
+const registerSchema = insertUserSchema.extend({
   confirmPassword: z.string(),
 }).refine((data) => data.password === data.confirmPassword, {
   message: "Passwords don't match",
@@ -51,6 +48,7 @@ export default function AuthPage() {
       name: "",
       email: "",
       phone: "",
+      role: "tenant",
       password: "",
       confirmPassword: "",
     },
@@ -72,7 +70,7 @@ export default function AuthPage() {
   };
 
   const onRegister = (data: RegisterForm) => {
-    const { confirmPassword, ...registerData } = data;
+    const { confirmPassword, role: _role, ...registerData } = data;
     registerMutation.mutate({ ...registerData, role: "tenant" }, {
       onSuccess: () => {
         setLocation("/");
@@ -220,6 +218,8 @@ export default function AuthPage() {
                         </p>
                       )}
                     </div>
+
+                    <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">Public accounts are created as tenant accounts. Contact management for an operational role.</p>
 
                     <div>
                       <Label htmlFor="register-password">Password</Label>
