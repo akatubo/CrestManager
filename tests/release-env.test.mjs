@@ -81,6 +81,9 @@ test("rejects release manifests that are out of sync", () => {
       JSON.stringify({
         name: "release-test",
         version: "1.0.0",
+        engines: {
+          node: ">=20",
+        },
         dependencies: {
           example: "^2.0.0",
         },
@@ -96,6 +99,9 @@ test("rejects release manifests that are out of sync", () => {
           "": {
             name: "release-test",
             version: "1.0.0",
+            engines: {
+              node: ">=18",
+            },
             dependencies: {
               example: "^1.0.0",
             },
@@ -113,6 +119,10 @@ test("rejects release manifests that are out of sync", () => {
     assert.match(
       result.stderr,
       /package\.json and package-lock\.json are out of sync/,
+    );
+    assert.match(
+      result.stderr,
+      /changed keys: engines\.node, dependencies\.example/,
     );
     assert.match(
       result.stderr,
