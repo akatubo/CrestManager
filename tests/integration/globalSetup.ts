@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 const schemaName = `integration_${randomBytes(12).toString("hex")}`;
+const permissionProbeSchemaName = `integration_probe_${randomBytes(12).toString("hex")}`;
+const connectionTimeoutMillis = 10_000;
 
 function scopedUrl(databaseUrl: string) {
   const url = new URL(databaseUrl);
@@ -11,9 +13,69 @@ function scopedUrl(databaseUrl: string) {
   return url.toString();
 }
 
+function integrationRoleTargetUrl(applicationDatabaseUrl: string, integrationDatabaseUrl: string) {
+  const applicationUrl = new URL(applicationDatabaseUrl);
+  const integrationUrl = new URL(integrationDatabaseUrl);
+  applicationUrl.username = integrationUrl.username;
+  applicationUrl.password = integrationUrl.password;
+  return applicationUrl.toString();
+}
+
+async function verifyReleaseDatabaseBoundary(
+  integrationDatabaseUrl: string,
+  applicationDatabaseUrl: string | undefined,
+) {
+  if (!applicationDatabaseUrl) {
+    throw new Error(
+      "Release validation requires DATABASE_URL so it can verify that the integration role cannot access the application database.",
+    );
+  }
+
+  const applicationProbe = new Pool({
+    connectionString: applicationDatabaseUrl,
+    max: 1,
+    connectionTimeoutMillis,
+  });
+  try {
+    // Confirm the target is the application database without selecting any
+    // property data. This prevents an unreachable target from looking like a
+    // successful permission denial.
+    await applicationProbe.query("SELECT 1");
+  } catch {
+    throw new Error("Release validation could not reach the application database for its permission check.");
+  } finally {
+    await applicationProbe.end();
+  }
+
+  const integrationRoleApplicationTarget = new Pool({
+    connectionString: integrationRoleTargetUrl(applicationDatabaseUrl, integrationDatabaseUrl),
+    max: 1,
+    connectionTimeoutMillis,
+  });
+  let connectedToApplication = false;
+  try {
+    const client = await integrationRoleApplicationTarget.connect();
+    connectedToApplication = true;
+    client.release();
+  } catch {
+    // A connection failure is the required least-privilege result. Since the
+    // same role already created its dedicated schema, this is not an
+    // authentication check accidentally passing for the wrong credentials.
+  }
+  finally {
+    await integrationRoleApplicationTarget.end();
+  }
+  if (connectedToApplication) {
+    throw new Error(
+      "Release validation found that the integration role can connect to the application database; revoke its CONNECT and application-schema privileges.",
+    );
+  }
+}
+
 export default async function setup() {
   const integrationDatabaseUrl = process.env.INTEGRATION_TEST_DATABASE_URL;
   const releaseValidation = process.env.RELEASE_VALIDATION === "1";
+  const applicationDatabaseUrl = process.env.DATABASE_URL;
 
   if (releaseValidation && !integrationDatabaseUrl) {
     throw new Error(
@@ -38,11 +100,24 @@ export default async function setup() {
     throw new Error("Integration tests cannot run with NODE_ENV=production.");
   }
 
-  const admin = new Pool({ connectionString: databaseUrl });
+  const admin = new Pool({
+    connectionString: databaseUrl,
+    max: 1,
+    connectionTimeoutMillis,
+  });
   try {
     await admin.query(`CREATE SCHEMA "${schemaName}"`);
+    if (releaseValidation) {
+      await admin.query(`CREATE SCHEMA "${permissionProbeSchemaName}"`);
+      await admin.query(`DROP SCHEMA "${permissionProbeSchemaName}"`);
+      await verifyReleaseDatabaseBoundary(databaseUrl, applicationDatabaseUrl);
+    }
     const url = scopedUrl(databaseUrl);
-    const migrationPool = new Pool({ connectionString: url });
+    const migrationPool = new Pool({
+      connectionString: url,
+      max: 1,
+      connectionTimeoutMillis,
+    });
     try {
       // This fixture intentionally models the schema immediately before 0001.
       // Never derive it from today's Drizzle schema: doing so would make
@@ -65,7 +140,10 @@ export default async function setup() {
     }
   } catch (error) {
     await admin.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`).catch(() => undefined);
-    throw new Error("Could not establish isolated integration-test schema.", { cause: error });
+    if (error instanceof Error && error.message.startsWith("Release validation")) {
+      throw error;
+    }
+    throw new Error("Could not establish isolated integration-test schema.");
   } finally {
     await admin.end();
   }
@@ -75,7 +153,11 @@ export default async function setup() {
   process.env.EXTERNAL_DATABASE_URL = scopedUrl(databaseUrl);
 
   return async () => {
-    const cleanup = new Pool({ connectionString: databaseUrl });
+    const cleanup = new Pool({
+      connectionString: databaseUrl,
+      max: 1,
+      connectionTimeoutMillis,
+    });
     try {
       await cleanup.query(`DROP SCHEMA IF EXISTS "${schemaName}" CASCADE`);
     } finally {

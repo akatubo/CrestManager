@@ -94,6 +94,10 @@ The application implements comprehensive role-based access:
   dedicated integration database and least-privileged role. Use a separate
   database from the application database so the role cannot connect to or read
   production application tables.
+- Release validation also requires `DATABASE_URL` as the application-database
+  target. The integration role is tested against that target without selecting
+  property data; validation fails if it can connect. The application URL is
+  never printed.
 - Grant the integration role only `CONNECT` and `CREATE` on the dedicated
   integration database. The role owns the random schemas it creates during a
   run, so it can clean up those schemas without being able to drop application
