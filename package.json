@@ -10,7 +10,7 @@
     "check": "tsc",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "validate": "npm run check && npm run build && npm run test:integration",
-    "validate:release": "node scripts/validate-release-env.mjs && EXTERNAL_DATABASE_URL=\"$INTEGRATION_TEST_DATABASE_URL\" RELEASE_VALIDATION=1 npm run validate",
+    "validate:release": "node scripts/validate-release-env.mjs && APPLICATION_DATABASE_URL=\"${APPLICATION_DATABASE_URL:-${EXTERNAL_DATABASE_URL:-$DATABASE_URL}}\" EXTERNAL_DATABASE_URL=\"$INTEGRATION_TEST_DATABASE_URL\" RELEASE_VALIDATION=1 npm run validate",
     "db:push": "drizzle-kit push"
   },
   "dependencies": {

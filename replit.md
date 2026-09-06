@@ -97,12 +97,12 @@ The application implements comprehensive role-based access:
 - `npm run validate:release` validates that URL before starting the test suite
   and maps it to `EXTERNAL_DATABASE_URL`, which is the database connection
   selected by the application when both URLs are present. The post-merge hook
-  performs the same validation before dependency installation and exports this
+  performs the same validation before dependency installation, preserves the
+  live target in process-only `APPLICATION_DATABASE_URL`, and exports the test
   mapping explicitly.
-- Release validation also requires `DATABASE_URL` as the application-database
-  target. The integration role is tested against that target without selecting
-  property data; validation fails if it can connect. The application URL is
-  never printed and is not used as the integration test connection.
+- Release validation uses the preserved application URL only to confirm the
+  expected application relation exists without selecting property rows. The
+  application URL is never printed or used as the integration test connection.
 - Grant the integration role only `CONNECT` and `CREATE` on the dedicated
   integration database. The role owns the random schemas it creates during a
   run, so it can clean up those schemas without being able to drop application

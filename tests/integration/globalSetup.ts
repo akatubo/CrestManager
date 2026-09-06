@@ -67,7 +67,10 @@ export default async function setup() {
   const integrationDatabaseUrl = process.env.INTEGRATION_TEST_DATABASE_URL;
   const releaseValidation = process.env.RELEASE_VALIDATION === "1";
   const applicationDatabaseUrl =
-    process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL;
+    process.env.APPLICATION_DATABASE_URL ||
+    (releaseValidation
+      ? process.env.DATABASE_URL
+      : process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL);
 
   if (releaseValidation && !integrationDatabaseUrl) {
     throw new Error(
