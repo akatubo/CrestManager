@@ -373,6 +373,72 @@ exit 1
   }
 });
 
+test("post-merge setup fails clearly when a release manifest is missing", () => {
+  for (const [missingFile, presentFile] of [
+    ["package.json", "package-lock.json"],
+    ["package-lock.json", "package.json"],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), "post-merge-missing-manifest-test-"),
+    );
+    const fakeBinDirectory = join(temporaryDirectory, "bin");
+    const eventsFile = join(temporaryDirectory, "events.txt");
+    const fakeNodePath = join(fakeBinDirectory, "node");
+    const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+    try {
+      const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
+        cwd: projectRoot,
+        encoding: "utf8",
+      });
+      assert.equal(mkdirResult.status, 0);
+
+      writeFileSync(join(temporaryDirectory, presentFile), "{}");
+      writeFileSync(eventsFile, "");
+      writeFileSync(
+        fakeNodePath,
+        `#!/bin/sh
+printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        fakeNpmPath,
+        `#!/bin/sh
+printf 'unexpected npm command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+        { mode: 0o755 },
+      );
+
+      const env = {
+        ...process.env,
+        POST_MERGE_EVENTS_FILE: eventsFile,
+        PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+      };
+
+      const result = spawnSync("bash", [postMergeScript], {
+        cwd: temporaryDirectory,
+        encoding: "utf8",
+        env,
+      });
+
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        new RegExp(
+          `${missingFile.replace(".", "\\.")} is required for release setup`,
+        ),
+      );
+      assert.equal(result.stdout, "");
+      assert.equal(readFileSync(eventsFile, "utf8"), "");
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("post-merge setup stops before release validation when dependency installation fails", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "post-merge-install-failure-test-"),
