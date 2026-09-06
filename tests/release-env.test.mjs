@@ -210,3 +210,61 @@ exit 1
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
+
+test("post-merge setup stops before installing dependencies when validation fails", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-validation-failure-test-"),
+  );
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
+      cwd: projectRoot,
+      encoding: "utf8",
+    });
+    assert.equal(mkdirResult.status, 0);
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  printf 'validator\\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 1
+fi
+printf 'unexpected node command: %s\\n' "$*" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
+exit 0
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      INTEGRATION_TEST_DATABASE_URL: "not-a-valid-integration-url",
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+
+    const result = spawnSync("bash", [postMergeScript], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 1);
+    assert.equal(readFileSync(eventsFile, "utf8"), "validator\n");
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
