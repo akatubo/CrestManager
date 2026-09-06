@@ -252,6 +252,86 @@ test("rejects release manifests that are out of sync", () => {
   }
 });
 
+test("names packages added to or removed from either manifest", () => {
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+    dependencies: {
+      example: "^2.0.0",
+    },
+  };
+  const lockfile = {
+    name: "release-test",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name: "release-test",
+        version: "1.0.0",
+        dependencies: {
+          example: "^2.0.0",
+        },
+      },
+    },
+  };
+
+  for (const [description, packageDependencies, lockfileDependencies, packageName] of [
+    [
+      "added",
+      {
+        ...packageManifest.dependencies,
+        "new-package": "^1.0.0",
+      },
+      lockfile.packages[""].dependencies,
+      "new-package",
+    ],
+    [
+      "removed",
+      packageManifest.dependencies,
+      {
+        ...lockfile.packages[""].dependencies,
+        "stale-package": "^1.0.0",
+      },
+      "stale-package",
+    ],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `release-manifest-${description}-package-test-`),
+    );
+
+    try {
+      const result = runManifestCheck(
+        temporaryDirectory,
+        {
+          ...packageManifest,
+          dependencies: packageDependencies,
+        },
+        {
+          ...lockfile,
+          packages: {
+            "": {
+              ...lockfile.packages[""],
+              dependencies: lockfileDependencies,
+            },
+          },
+        },
+      );
+
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        new RegExp(`changed keys: dependencies\\.${packageName}`),
+      );
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("maps the dedicated URL for the release validation child process", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "release-env-test-"),
