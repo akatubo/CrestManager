@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Resolve the checkout from this wrapper's location rather than from the
+# caller's working directory. Release hooks may be invoked from elsewhere.
+release_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd -- "$release_root"
+
 # Fail clearly before any release validation when the runtime is unavailable
 # in the release environment.
 if ! command -v node >/dev/null 2>&1; then
@@ -61,7 +66,7 @@ fi
 for release_input in package.json package-lock.json; do
   if [[ ! -f "$release_input" ]]; then
     printf 'post-merge: %s is required for release setup but was not found in %s\n' \
-      "$release_input" "$PWD" >&2
+      "$release_input" "$release_root" >&2
     exit 1
   fi
 done

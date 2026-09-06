@@ -548,20 +548,31 @@ test("post-merge setup fails clearly when a release manifest is missing", () => 
     const temporaryDirectory = mkdtempSync(
       join(tmpdir(), "post-merge-missing-manifest-test-"),
     );
+    const checkoutDirectory = join(temporaryDirectory, "checkout");
+    const checkoutScriptsDirectory = join(checkoutDirectory, "scripts");
     const fakeBinDirectory = join(temporaryDirectory, "bin");
     const eventsFile = join(temporaryDirectory, "events.txt");
     const fakeNodePath = join(fakeBinDirectory, "node");
     const fakeNpmPath = join(fakeBinDirectory, "npm");
 
     try {
-      const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
-        cwd: projectRoot,
-        encoding: "utf8",
-      });
+      const mkdirResult = spawnSync(
+        "mkdir",
+        ["-p", checkoutScriptsDirectory, fakeBinDirectory],
+        {
+          cwd: projectRoot,
+          encoding: "utf8",
+        },
+      );
       assert.equal(mkdirResult.status, 0);
-
-      writeFileSync(join(temporaryDirectory, presentFile), "{}");
+      writeFileSync(
+        join(checkoutScriptsDirectory, "post-merge.sh"),
+        readFileSync(postMergeScript),
+        { mode: 0o755 },
+      );
+      writeFileSync(join(checkoutDirectory, presentFile), "{}");
       writeFileSync(eventsFile, "");
+
       writeFileSync(
         fakeNodePath,
         `#!/bin/sh
@@ -569,7 +580,7 @@ if [ "$1" = "--version" ]; then
   printf 'v20.20.0\n'
   exit 0
 fi
-printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+printf 'unexpected node command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
 exit 1
 `,
         { mode: 0o755 },
@@ -581,7 +592,7 @@ if [ "$1" = "--version" ]; then
   printf '10.8.2\n'
   exit 0
 fi
-printf 'unexpected npm command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+printf 'unexpected npm command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
 exit 1
 `,
         { mode: 0o755 },
@@ -593,11 +604,15 @@ exit 1
         PATH: `${fakeBinDirectory}:${process.env.PATH}`,
       };
 
-      const result = spawnSync("bash", [postMergeScript], {
-        cwd: temporaryDirectory,
-        encoding: "utf8",
-        env,
-      });
+      const result = spawnSync(
+        "bash",
+        [join(checkoutScriptsDirectory, "post-merge.sh")],
+        {
+          cwd: temporaryDirectory,
+          encoding: "utf8",
+          env,
+        },
+      );
 
       assert.equal(result.status, 1);
       assert.match(
@@ -606,6 +621,7 @@ exit 1
           `${missingFile.replace(".", "\\.")} is required for release setup`,
         ),
       );
+      assert.match(result.stderr, new RegExp(checkoutDirectory));
       assert.equal(result.stdout, "");
       assert.equal(readFileSync(eventsFile, "utf8"), "");
     } finally {
@@ -614,9 +630,9 @@ exit 1
   }
 });
 
-test("post-merge setup stops before validation or installation when manifests are out of sync", () => {
+test("post-merge setup resolves the checkout when invoked outside its root", () => {
   const temporaryDirectory = mkdtempSync(
-    join(tmpdir(), "post-merge-manifest-mismatch-test-"),
+    join(tmpdir(), "post-merge-outside-checkout-test-"),
   );
   const fakeBinDirectory = join(temporaryDirectory, "bin");
   const eventsFile = join(temporaryDirectory, "events.txt");
@@ -629,8 +645,103 @@ test("post-merge setup stops before validation or installation when manifests ar
       encoding: "utf8",
     });
     assert.equal(mkdirResult.status, 0);
-    writeFileSync(join(temporaryDirectory, "package.json"), "{}");
-    writeFileSync(join(temporaryDirectory, "package-lock.json"), "{}");
+    writeFileSync(eventsFile, "");
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
+  printf 'manifest-check-pwd=%s args=%s\n' "$PWD" "$*" >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+if [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  printf 'validator-pwd=%s args=%s\n' "$PWD" "$*" >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected node command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
+if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
+  printf 'ci-pwd=%s args=%s\n' "$PWD" "$*" >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+if [ "$1" = "run" ] && [ "$2" = "validate:release" ]; then
+  printf 'validate-pwd=%s args=%s\n' "$PWD" "$*" >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected npm command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      INTEGRATION_TEST_DATABASE_URL: dedicatedDatabaseUrl,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+
+    const result = spawnSync("bash", [postMergeScript], {
+      cwd: temporaryDirectory,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(eventsFile, "utf8"),
+      [
+        `manifest-check-pwd=${projectRoot} args=scripts/check-release-manifests.mjs`,
+        `validator-pwd=${projectRoot} args=scripts/validate-release-env.mjs`,
+        `ci-pwd=${projectRoot} args=ci --no-audit --no-fund`,
+        `validate-pwd=${projectRoot} args=run validate:release`,
+        "",
+      ].join("\n"),
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test("post-merge setup stops before validation or installation when manifests are out of sync", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-manifest-mismatch-test-"),
+  );
+  const checkoutDirectory = join(temporaryDirectory, "checkout");
+  const checkoutScriptsDirectory = join(checkoutDirectory, "scripts");
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync(
+      "mkdir",
+      ["-p", checkoutScriptsDirectory, fakeBinDirectory],
+      { cwd: projectRoot, encoding: "utf8" },
+    );
+    assert.equal(mkdirResult.status, 0);
+    writeFileSync(
+      join(checkoutScriptsDirectory, "post-merge.sh"),
+      readFileSync(postMergeScript),
+      { mode: 0o755 },
+    );
+    writeFileSync(join(checkoutDirectory, "package.json"), "{}");
+    writeFileSync(join(checkoutDirectory, "package-lock.json"), "{}");
     writeFileSync(eventsFile, "");
 
     writeFileSync(
@@ -668,11 +779,15 @@ exit 1
       POST_MERGE_EVENTS_FILE: eventsFile,
       PATH: `${fakeBinDirectory}:${process.env.PATH}`,
     };
-    const result = spawnSync("bash", [postMergeScript], {
-      cwd: temporaryDirectory,
-      encoding: "utf8",
-      env,
-    });
+    const result = spawnSync(
+      "bash",
+      [join(checkoutScriptsDirectory, "post-merge.sh")],
+      {
+        cwd: temporaryDirectory,
+        encoding: "utf8",
+        env,
+      },
+    );
 
     assert.equal(result.status, 1);
     assert.match(
