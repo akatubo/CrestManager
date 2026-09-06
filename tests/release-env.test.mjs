@@ -12,6 +12,7 @@ import assert from "node:assert/strict";
 
 const projectRoot = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const guardScript = join(projectRoot, "scripts", "validate-release-env.mjs");
+const postMergeScript = join(projectRoot, "scripts", "post-merge.sh");
 const dedicatedDatabaseUrl =
   "postgresql://integration_role:integration-secret@integration.example.test/integration";
 
@@ -118,6 +119,73 @@ printf 'external=%s\\napplication=%s\\nrelease=%s\\n' "$EXTERNAL_DATABASE_URL" "
         "",
       ].join("\n"),
     );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
+test("post-merge validation picks up a rotated dedicated URL without changing the application URL", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-env-test-"),
+  );
+  const fakeNpmDirectory = join(temporaryDirectory, "bin");
+  const captureFile = join(temporaryDirectory, "environment.txt");
+  const fakeNpmPath = join(fakeNpmDirectory, "npm");
+  const applicationDatabaseUrl =
+    "postgresql://application-role:secret@app.example.test/application";
+  const rotatedDedicatedDatabaseUrls = [
+    dedicatedDatabaseUrl,
+    "postgresql://integration_role:rotated-secret@integration.example.test/integration",
+  ];
+
+  try {
+    const mkdirResult = spawnSync("mkdir", ["-p", fakeNpmDirectory], {
+      cwd: projectRoot,
+      encoding: "utf8",
+    });
+    assert.equal(mkdirResult.status, 0);
+
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "ci" ]; then
+  exit 0
+fi
+printf 'external=%s\\napplication=%s\\nrelease=%s\\n' "$EXTERNAL_DATABASE_URL" "$APPLICATION_DATABASE_URL" "$RELEASE_VALIDATION" > "$RELEASE_ENV_CAPTURE_FILE"
+`,
+      { mode: 0o755 },
+    );
+
+    for (const dedicatedUrl of rotatedDedicatedDatabaseUrls) {
+      writeFileSync(captureFile, "");
+      const env = {
+        ...process.env,
+        DATABASE_URL: applicationDatabaseUrl,
+        EXTERNAL_DATABASE_URL: applicationDatabaseUrl,
+        INTEGRATION_TEST_DATABASE_URL: dedicatedUrl,
+        RELEASE_ENV_CAPTURE_FILE: captureFile,
+        PATH: `${fakeNpmDirectory}:${process.env.PATH}`,
+      };
+      delete env.APPLICATION_DATABASE_URL;
+      delete env.RELEASE_VALIDATION;
+
+      const result = spawnSync("bash", [postMergeScript], {
+        cwd: projectRoot,
+        encoding: "utf8",
+        env,
+      });
+
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        readFileSync(captureFile, "utf8"),
+        [
+          `external=${dedicatedUrl}`,
+          `application=${applicationDatabaseUrl}`,
+          "release=",
+          "",
+        ].join("\n"),
+      );
+    }
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }

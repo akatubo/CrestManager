@@ -108,6 +108,17 @@ The application implements comprehensive role-based access:
   run, so it can clean up those schemas without being able to drop application
   schemas. Revoke its access to the application database and any application
   schemas/tables.
+- To rotate the integration credential, create the replacement role/password
+  on the dedicated database, grant it only `CONNECT` and `CREATE` there, and
+  revoke `CONNECT` on the application database. Update only the release
+  environment secret `INTEGRATION_TEST_DATABASE_URL`; do not change
+  `DATABASE_URL`, `EXTERNAL_DATABASE_URL`, or application configuration.
+- After rotation, run `bash scripts/post-merge.sh` in the release environment.
+  The hook must validate the replacement URL, install from the lockfile, and
+  run `npm run validate:release`. The integration setup creates a random
+  schema in the dedicated database, applies the migration fixture and
+  migrations, and removes that schema during cleanup. Use placeholders in
+  documentation and logs; never print the connection URL or password.
 - `npm run validate:release` and the post-merge hook fail if
   `INTEGRATION_TEST_DATABASE_URL` is missing or malformed. They run the
   integration suite through `npm run validate`.
