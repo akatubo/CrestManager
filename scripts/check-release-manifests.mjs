@@ -50,14 +50,40 @@ function readJson(path) {
 
 const packageManifest = readJson("package.json");
 const lockfile = readJson("package-lock.json");
-const lockfileRoot = lockfile.packages?.[""];
+const lockfileVersion = lockfile?.lockfileVersion ?? "unknown";
+const lockfilePackages = lockfile?.packages;
 
-if (!lockfileRoot || typeof lockfileRoot !== "object") {
+// npm lockfile v2 and v3 both describe the project package at packages[""].
+// Keep this check based on that stable shape rather than an exact version so a
+// future npm lockfile can continue to work when it preserves the same root
+// descriptor location.
+if (!isObject(lockfilePackages)) {
   console.error(
-    "post-merge: package.json and package-lock.json are out of sync; package-lock.json has no root package entry",
+    `post-merge: package.json and package-lock.json are out of sync; package-lock.json has no usable packages map for lockfileVersion ${lockfileVersion}`,
   );
   console.error(
-    "post-merge: regenerate package-lock.json with npm install and commit the updated lockfile",
+    'post-merge: expected an object containing the root package entry at packages[""]; regenerate package-lock.json with npm install and commit the updated lockfile',
+  );
+  process.exit(1);
+}
+
+if (!Object.hasOwn(lockfilePackages, "")) {
+  console.error(
+    `post-merge: package.json and package-lock.json are out of sync; package-lock.json has no root package entry for lockfileVersion ${lockfileVersion}`,
+  );
+  console.error(
+    'post-merge: expected the root package entry at packages[""]; regenerate package-lock.json with npm install and commit the updated lockfile',
+  );
+  process.exit(1);
+}
+
+const lockfileRoot = lockfilePackages[""];
+if (!isObject(lockfileRoot)) {
+  console.error(
+    `post-merge: package.json and package-lock.json are out of sync; package-lock.json has a malformed root package entry for lockfileVersion ${lockfileVersion}`,
+  );
+  console.error(
+    'post-merge: expected packages[""] to be an object; regenerate package-lock.json with npm install and commit the updated lockfile',
   );
   process.exit(1);
 }

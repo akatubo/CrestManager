@@ -70,6 +70,125 @@ test("accepts a valid dedicated integration database URL", () => {
   assert.equal(result.stderr, "");
 });
 
+function runManifestCheck(temporaryDirectory, packageManifest, lockfile) {
+  writeFileSync(
+    join(temporaryDirectory, "package.json"),
+    JSON.stringify(packageManifest),
+  );
+  writeFileSync(
+    join(temporaryDirectory, "package-lock.json"),
+    JSON.stringify(lockfile),
+  );
+
+  return spawnSync(process.execPath, [manifestCheckScript], {
+    cwd: temporaryDirectory,
+    encoding: "utf8",
+  });
+}
+
+test("accepts supported and future lockfile versions with a packages root entry", () => {
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+    engines: {
+      node: ">=20",
+    },
+    dependencies: {
+      example: "^2.0.0",
+    },
+  };
+
+  for (const lockfileVersion of [2, 3, 4]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), "release-lockfile-version-test-"),
+    );
+
+    try {
+      const result = runManifestCheck(temporaryDirectory, packageManifest, {
+        name: packageManifest.name,
+        version: packageManifest.version,
+        lockfileVersion,
+        packages: {
+          "": packageManifest,
+        },
+      });
+
+      assert.equal(
+        result.status,
+        0,
+        `expected lockfileVersion ${lockfileVersion} to be accepted: ${result.stderr}`,
+      );
+      assert.equal(result.stderr, "");
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
+test("rejects missing or malformed lockfile root entries with actionable guidance", () => {
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+  };
+  const malformedLockfiles = [
+    {
+      name: "release-test",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: {},
+      expectedMessage: /has no root package entry/,
+    },
+    {
+      name: "release-test",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: {
+        "": null,
+      },
+      expectedMessage: /has a malformed root package entry/,
+    },
+    {
+      name: "release-test",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: {
+        "": [],
+      },
+      expectedMessage: /has a malformed root package entry/,
+    },
+    {
+      name: "release-test",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: [],
+      expectedMessage: /has no usable packages map/,
+    },
+  ];
+
+  for (const lockfile of malformedLockfiles) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), "release-malformed-lockfile-test-"),
+    );
+
+    try {
+      const result = runManifestCheck(
+        temporaryDirectory,
+        packageManifest,
+        lockfile,
+      );
+
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, lockfile.expectedMessage);
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("rejects release manifests that are out of sync", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "release-manifest-mismatch-test-"),
