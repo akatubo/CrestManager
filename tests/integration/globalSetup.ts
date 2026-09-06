@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { Pool } from "pg";
+import { Pool, type PoolConfig } from "pg";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -7,15 +7,32 @@ const schemaName = `integration_${randomBytes(12).toString("hex")}`;
 const permissionProbeSchemaName = `integration_probe_${randomBytes(12).toString("hex")}`;
 const connectionTimeoutMillis = 10_000;
 
+type ReleaseValidationPool = {
+  query: <Row = unknown>(text: string) => Promise<{ rows: Row[] }>;
+  end: () => Promise<void>;
+};
+
+type PoolFactory = (config: PoolConfig) => ReleaseValidationPool;
+
+const createPool: PoolFactory = (config) => new Pool(config);
+
 function scopedUrl(databaseUrl: string) {
   const url = new URL(databaseUrl);
   url.searchParams.set("options", `-c search_path=${schemaName}`);
   return url.toString();
 }
 
-async function verifyReleaseDatabaseBoundary(
+export async function verifyReleaseSchemaOwnership(
+  pool: ReleaseValidationPool,
+  schema: string,
+) {
+  await pool.query(`CREATE SCHEMA "${schema}"`);
+  await pool.query(`DROP SCHEMA "${schema}"`);
+}
+export async function verifyReleaseDatabaseBoundary(
   integrationDatabaseUrl: string,
   applicationDatabaseUrl: string | undefined,
+  poolFactory: PoolFactory = createPool,
 ) {
   if (!applicationDatabaseUrl) {
     throw new Error(
@@ -23,7 +40,7 @@ async function verifyReleaseDatabaseBoundary(
     );
   }
 
-  const applicationProbe = new Pool({
+  const applicationProbe = poolFactory({
     connectionString: applicationDatabaseUrl,
     max: 1,
     connectionTimeoutMillis,
@@ -44,15 +61,22 @@ async function verifyReleaseDatabaseBoundary(
     await applicationProbe.end();
   }
 
-  const integrationBoundaryProbe = new Pool({
+  const integrationBoundaryProbe = poolFactory({
     connectionString: integrationDatabaseUrl,
     max: 1,
     connectionTimeoutMillis,
   });
   try {
-    const integrationTable = await integrationBoundaryProbe.query<{ table_name: string | null }>(
-      "SELECT to_regclass('public.properties')::text AS table_name",
-    );
+    let integrationTable;
+    try {
+      integrationTable = await integrationBoundaryProbe.query<{
+        table_name: string | null;
+      }>("SELECT to_regclass('public.properties')::text AS table_name");
+    } catch {
+      throw new Error(
+        "Release validation could not verify the integration role's application boundary.",
+      );
+    }
     if (integrationTable.rows[0]?.table_name !== null) {
       throw new Error(
         "Release validation found public.properties through the integration credentials; use a database with no application tables.",
@@ -64,6 +88,7 @@ async function verifyReleaseDatabaseBoundary(
 }
 
 export default async function setup() {
+  const poolFactory = createPool;
   const integrationDatabaseUrl = process.env.INTEGRATION_TEST_DATABASE_URL;
   const releaseValidation = process.env.RELEASE_VALIDATION === "1";
   const applicationDatabaseUrl =
@@ -95,7 +120,7 @@ export default async function setup() {
     throw new Error("Integration tests cannot run with NODE_ENV=production.");
   }
 
-  const admin = new Pool({
+  const admin = poolFactory({
     connectionString: databaseUrl,
     max: 1,
     connectionTimeoutMillis,
@@ -103,12 +128,15 @@ export default async function setup() {
   try {
     await admin.query(`CREATE SCHEMA "${schemaName}"`);
     if (releaseValidation) {
-      await admin.query(`CREATE SCHEMA "${permissionProbeSchemaName}"`);
-      await admin.query(`DROP SCHEMA "${permissionProbeSchemaName}"`);
-      await verifyReleaseDatabaseBoundary(databaseUrl, applicationDatabaseUrl);
+      await verifyReleaseSchemaOwnership(admin, permissionProbeSchemaName);
+      await verifyReleaseDatabaseBoundary(
+        databaseUrl,
+        applicationDatabaseUrl,
+        poolFactory,
+      );
     }
     const url = scopedUrl(databaseUrl);
-    const migrationPool = new Pool({
+    const migrationPool = poolFactory({
       connectionString: url,
       max: 1,
       connectionTimeoutMillis,
@@ -148,7 +176,7 @@ export default async function setup() {
   process.env.EXTERNAL_DATABASE_URL = scopedUrl(databaseUrl);
 
   return async () => {
-    const cleanup = new Pool({
+    const cleanup = poolFactory({
       connectionString: databaseUrl,
       max: 1,
       connectionTimeoutMillis,
