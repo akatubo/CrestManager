@@ -2071,7 +2071,7 @@ exit 1
   }
 });
 
-test("post-merge setup stops before release validation when dependency installation fails", () => {
+test("post-merge setup preserves npm diagnostics and stops before release validation when dependency installation fails", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "post-merge-install-failure-test-"),
   );
@@ -2119,6 +2119,8 @@ if [ "$1" = "--version" ]; then
 fi
 if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
   printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
+   printf 'npm error code EUSAGE\\n' >&2
+   printf 'npm error npm ci can only install packages when package.json and package-lock.json are in sync\\n' >&2
   exit 1
 fi
 if [ "$1" = "run" ] && [ "$2" = "validate:release" ]; then
@@ -2145,6 +2147,11 @@ exit 1
     });
 
     assert.equal(result.status, 1);
+    assert.match(result.stderr, /npm error code EUSAGE/);
+    assert.match(
+      result.stderr,
+      /npm error npm ci can only install packages when package\.json and package-lock\.json are in sync/,
+    );
     assert.equal(
       readFileSync(eventsFile, "utf8"),
       ["validator", "dependency-install", ""].join("\n"),
