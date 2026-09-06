@@ -146,6 +146,10 @@ test("post-merge validation picks up a rotated dedicated URL without changing th
     writeFileSync(
       fakeNodePath,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
 if [ "$1" = "scripts/validate-release-env.mjs" ]; then
   printf 'validator\\n' >> "$POST_MERGE_EVENTS_FILE"
   exit 0
@@ -159,6 +163,10 @@ exit 1
     writeFileSync(
       fakeNpmPath,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
 if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
   printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
   exit 0
@@ -230,6 +238,10 @@ test("post-merge setup stops before installing dependencies when validation fail
     writeFileSync(
       fakeNodePath,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
 if [ "$1" = "scripts/validate-release-env.mjs" ]; then
   printf 'validator\\n' >> "$POST_MERGE_EVENTS_FILE"
   exit 1
@@ -243,6 +255,10 @@ exit 1
     writeFileSync(
       fakeNpmPath,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
 printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
 exit 0
 `,
@@ -373,6 +389,90 @@ exit 1
   }
 });
 
+test("post-merge setup rejects unsupported runtimes before validation or installation", () => {
+  for (const {
+    nodeVersion,
+    npmVersion,
+    expectedMessage,
+  } of [
+    {
+      nodeVersion: "v18.20.0",
+      npmVersion: "10.8.2",
+      expectedMessage:
+        /Node\.js v18\.20\.0 is unsupported; Node\.js >=20\.0\.0 is required/,
+    },
+    {
+      nodeVersion: "v20.20.0",
+      npmVersion: "9.9.0",
+      expectedMessage:
+        /npm 9\.9\.0 is unsupported; npm >=10\.0\.0 is required/,
+    },
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), "post-merge-unsupported-runtime-test-"),
+    );
+    const fakeBinDirectory = join(temporaryDirectory, "bin");
+    const eventsFile = join(temporaryDirectory, "events.txt");
+    const fakeNodePath = join(fakeBinDirectory, "node");
+    const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+    try {
+      const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
+        cwd: projectRoot,
+        encoding: "utf8",
+      });
+      assert.equal(mkdirResult.status, 0);
+
+      writeFileSync(
+        fakeNodePath,
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' "$FAKE_NODE_VERSION"
+  exit 0
+fi
+printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(
+        fakeNpmPath,
+        `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' "$FAKE_NPM_VERSION"
+  exit 0
+fi
+printf 'unexpected npm command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+        { mode: 0o755 },
+      );
+      writeFileSync(eventsFile, "");
+
+      const env = {
+        ...process.env,
+        FAKE_NODE_VERSION: nodeVersion,
+        FAKE_NPM_VERSION: npmVersion,
+        POST_MERGE_EVENTS_FILE: eventsFile,
+        PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+      };
+
+      const result = spawnSync("bash", [postMergeScript], {
+        cwd: projectRoot,
+        encoding: "utf8",
+        env,
+      });
+
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, expectedMessage);
+      assert.equal(result.stdout, "");
+      assert.equal(readFileSync(eventsFile, "utf8"), "");
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("post-merge setup fails clearly when a release manifest is missing", () => {
   for (const [missingFile, presentFile] of [
     ["package.json", "package-lock.json"],
@@ -398,6 +498,10 @@ test("post-merge setup fails clearly when a release manifest is missing", () => 
       writeFileSync(
         fakeNodePath,
         `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
 printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
 exit 1
 `,
@@ -406,6 +510,10 @@ exit 1
       writeFileSync(
         fakeNpmPath,
         `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
 printf 'unexpected npm command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
 exit 1
 `,
@@ -458,6 +566,10 @@ test("post-merge setup stops before release validation when dependency installat
     writeFileSync(
       fakeNodePath,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
 if [ "$1" = "scripts/validate-release-env.mjs" ]; then
   printf 'validator\\n' >> "$POST_MERGE_EVENTS_FILE"
   exit 0
@@ -471,6 +583,10 @@ exit 1
     writeFileSync(
       fakeNpmPath,
       `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
 if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
   printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
   exit 1

@@ -14,6 +14,48 @@ if ! command -v npm >/dev/null 2>&1; then
   exit 1
 fi
 
+# Keep these minimums aligned with the package engines. Check versions before
+# reading manifests, validating the environment, or installing dependencies so
+# an unsupported release runtime cannot leave behind a partial setup.
+release_version_at_least() {
+  local actual="$1"
+  local required="$2"
+  local actual_major actual_minor actual_patch
+  local required_major required_minor required_patch
+
+  actual="${actual#v}"
+  IFS=. read -r actual_major actual_minor actual_patch _ <<< "$actual"
+  IFS=. read -r required_major required_minor required_patch _ <<< "$required"
+
+  [[ "$actual_major" =~ ^[0-9]+$ ]] &&
+    [[ "$actual_minor" =~ ^[0-9]+$ ]] &&
+    [[ "$actual_patch" =~ ^[0-9]+$ ]] || return 1
+
+  if (( actual_major != required_major )); then
+    (( actual_major > required_major ))
+    return
+  fi
+  if (( actual_minor != required_minor )); then
+    (( actual_minor > required_minor ))
+    return
+  fi
+  (( actual_patch >= required_patch ))
+}
+
+release_node_version="$(node --version 2>/dev/null || true)"
+if ! release_version_at_least "$release_node_version" "20.0.0"; then
+  printf 'post-merge: Node.js %s is unsupported; Node.js >=20.0.0 is required\n' \
+    "${release_node_version:-unknown}" >&2
+  exit 1
+fi
+
+release_npm_version="$(npm --version 2>/dev/null || true)"
+if ! release_version_at_least "$release_npm_version" "10.0.0"; then
+  printf 'post-merge: npm %s is unsupported; npm >=10.0.0 is required\n' \
+    "${release_npm_version:-unknown}" >&2
+  exit 1
+fi
+
 # npm ci and release validation both depend on the committed manifests. Fail
 # here so a partial checkout does not produce a less actionable npm error.
 for release_input in package.json package-lock.json; do
