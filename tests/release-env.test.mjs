@@ -396,6 +396,106 @@ test("names packages added to or removed from each dependency section", () => {
   }
 });
 
+test("names peers affected by peerDependenciesMeta drift", () => {
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+    peerDependenciesMeta: {
+      "existing-peer": {
+        optional: false,
+      },
+    },
+  };
+  const lockfile = {
+    name: "release-test",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name: "release-test",
+        version: "1.0.0",
+        peerDependenciesMeta: packageManifest.peerDependenciesMeta,
+      },
+    },
+  };
+
+  for (const [
+    description,
+    packagePeerDependenciesMeta,
+    lockfilePeerDependenciesMeta,
+    affectedPeer,
+  ] of [
+    [
+      "added",
+      {
+        ...packageManifest.peerDependenciesMeta,
+        "new-peer": {
+          optional: true,
+        },
+      },
+      packageManifest.peerDependenciesMeta,
+      "new-peer",
+    ],
+    [
+      "removed",
+      packageManifest.peerDependenciesMeta,
+      {
+        ...lockfile.packages[""].peerDependenciesMeta,
+        "stale-peer": {
+          optional: true,
+        },
+      },
+      "stale-peer",
+    ],
+    [
+      "changed",
+      {
+        "existing-peer": {
+          optional: true,
+        },
+      },
+      lockfile.packages[""].peerDependenciesMeta,
+      "existing-peer",
+    ],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `release-peer-dependencies-meta-${description}-test-`),
+    );
+
+    try {
+      const result = runManifestCheck(
+        temporaryDirectory,
+        {
+          ...packageManifest,
+          peerDependenciesMeta: packagePeerDependenciesMeta,
+        },
+        {
+          ...lockfile,
+          packages: {
+            "": {
+              ...lockfile.packages[""],
+              peerDependenciesMeta: lockfilePeerDependenciesMeta,
+            },
+          },
+        },
+      );
+
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /peerDependenciesMeta/);
+      assert.match(
+        result.stderr,
+        new RegExp(`changed keys: peerDependenciesMeta\\.${affectedPeer}`),
+      );
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("summarizes large changed-key sets in deterministic order", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "release-manifest-large-mismatch-test-"),
