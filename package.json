@@ -9,9 +9,10 @@
     "start": "NODE_ENV=production node dist/index.js",
     "check": "tsc",
     "test:integration": "vitest run --config vitest.integration.config.ts",
-    "validate": "npm run check && npm run build && npm run test:integration",
+    "validate": "npm run check && npm run build && npm run test:release-env && npm run test:integration",
     "validate:release": "node scripts/validate-release-env.mjs && APPLICATION_DATABASE_URL=\"${APPLICATION_DATABASE_URL:-${EXTERNAL_DATABASE_URL:-$DATABASE_URL}}\" EXTERNAL_DATABASE_URL=\"$INTEGRATION_TEST_DATABASE_URL\" RELEASE_VALIDATION=1 npm run validate",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "test:release-env": "node --test tests/release-env.test.mjs"
   },
   "dependencies": {
     "@googlemaps/js-api-loader": "^1.16.10",

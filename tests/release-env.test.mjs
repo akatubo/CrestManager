@@ -1,0 +1,124 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import test from "node:test";
+import assert from "node:assert/strict";
+
+const projectRoot = resolve(dirname(new URL(import.meta.url).pathname), "..");
+const guardScript = join(projectRoot, "scripts", "validate-release-env.mjs");
+const dedicatedDatabaseUrl =
+  "postgresql://integration_role:integration-secret@integration.example.test/integration";
+
+function runGuard(integrationDatabaseUrl) {
+  const env = { ...process.env };
+  delete env.INTEGRATION_TEST_DATABASE_URL;
+
+  if (integrationDatabaseUrl !== undefined) {
+    env.INTEGRATION_TEST_DATABASE_URL = integrationDatabaseUrl;
+  }
+
+  return spawnSync(process.execPath, [guardScript], {
+    cwd: projectRoot,
+    encoding: "utf8",
+    env,
+  });
+}
+
+test("rejects a missing dedicated integration database URL", () => {
+  const result = runGuard();
+
+  assert.equal(result.status, 1);
+  assert.match(
+    result.stderr,
+    /INTEGRATION_TEST_DATABASE_URL is required and must point to the dedicated integration database/,
+  );
+});
+
+test("rejects malformed or non-PostgreSQL integration database URLs", () => {
+  for (const value of [
+    "not-a-url",
+    "mysql://integration.example.test/integration",
+    "postgresql://integration.example.test/",
+    "postgresql:///integration",
+  ]) {
+    const result = runGuard(value);
+
+    assert.equal(result.status, 1, `expected ${value} to be rejected`);
+    assert.match(
+      result.stderr,
+      /INTEGRATION_TEST_DATABASE_URL must be a valid PostgreSQL connection URL/,
+    );
+  }
+});
+
+test("accepts a valid dedicated integration database URL", () => {
+  const result = runGuard(dedicatedDatabaseUrl);
+
+  assert.equal(result.status, 0);
+  assert.equal(result.stderr, "");
+});
+
+test("maps the dedicated URL for the release validation child process", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "release-env-test-"),
+  );
+  const fakeNpmDirectory = join(temporaryDirectory, "bin");
+  const captureFile = join(temporaryDirectory, "environment.txt");
+  const fakeNpmPath = join(fakeNpmDirectory, "npm");
+
+  try {
+    const mkdirScript = `mkdir -p "${fakeNpmDirectory}"`;
+    const mkdirResult = spawnSync("sh", ["-c", mkdirScript], {
+      cwd: projectRoot,
+      encoding: "utf8",
+    });
+    assert.equal(mkdirResult.status, 0);
+
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+printf 'external=%s\\napplication=%s\\nrelease=%s\\n' "$EXTERNAL_DATABASE_URL" "$APPLICATION_DATABASE_URL" "$RELEASE_VALIDATION" > "$RELEASE_ENV_CAPTURE_FILE"
+`,
+      { mode: 0o755 },
+    );
+
+    const npmPath = execFileSync("which", ["npm"], {
+      encoding: "utf8",
+    }).trim();
+    const env = {
+      ...process.env,
+      DATABASE_URL: "postgresql://database-role:secret@database.example.test/database",
+      EXTERNAL_DATABASE_URL:
+        "postgresql://application-role:secret@app.example.test/application",
+      INTEGRATION_TEST_DATABASE_URL: dedicatedDatabaseUrl,
+      RELEASE_ENV_CAPTURE_FILE: captureFile,
+      PATH: `${fakeNpmDirectory}:${process.env.PATH}`,
+    };
+    delete env.APPLICATION_DATABASE_URL;
+
+    const result = spawnSync(npmPath, ["run", "validate:release"], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(captureFile, "utf8"),
+      [
+        `external=${dedicatedDatabaseUrl}`,
+        "application=postgresql://application-role:secret@app.example.test/application",
+        "release=1",
+        "",
+      ].join("\n"),
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
