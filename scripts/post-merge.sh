@@ -72,8 +72,20 @@ for release_input in package.json package-lock.json; do
 done
 
 release_manifest_checker="scripts/check-release-manifests.mjs"
-if [[ ! -f "$release_manifest_checker" ]]; then
+if [[ ! -e "$release_manifest_checker" ]]; then
   printf 'post-merge: %s is required for release setup but was not found; the release checkout is incomplete\n' \
+    "$release_manifest_checker" >&2
+  exit 1
+fi
+
+if [[ ! -f "$release_manifest_checker" || ! -r "$release_manifest_checker" ]]; then
+  printf 'post-merge: %s is present but cannot be used; repair the release checkout so the checker is a readable regular file\n' \
+    "$release_manifest_checker" >&2
+  exit 1
+fi
+
+if ! node --check "$release_manifest_checker" >/dev/null 2>&1; then
+  printf 'post-merge: %s is present but cannot be executed because it is not valid JavaScript; restore the checker in the release checkout and rerun setup\n' \
     "$release_manifest_checker" >&2
   exit 1
 fi
