@@ -268,3 +268,72 @@ exit 0
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
+
+test("post-merge setup stops before release validation when dependency installation fails", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-install-failure-test-"),
+  );
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
+      cwd: projectRoot,
+      encoding: "utf8",
+    });
+    assert.equal(mkdirResult.status, 0);
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  printf 'validator\\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected node command: %s\\n' "$*" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
+  printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 1
+fi
+if [ "$1" = "run" ] && [ "$2" = "validate:release" ]; then
+  printf 'release-validation\\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected npm command: %s\\n' "$*" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      INTEGRATION_TEST_DATABASE_URL: dedicatedDatabaseUrl,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+
+    const result = spawnSync("bash", [postMergeScript], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 1);
+    assert.equal(
+      readFileSync(eventsFile, "utf8"),
+      ["validator", "dependency-install", ""].join("\n"),
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
