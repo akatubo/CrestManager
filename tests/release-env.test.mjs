@@ -1360,6 +1360,129 @@ exit 1
   }
 });
 
+test("post-merge setup stops before installation when peer metadata drifts", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-peer-metadata-drift-test-"),
+  );
+  const checkoutDirectory = join(temporaryDirectory, "checkout");
+  const checkoutScriptsDirectory = join(checkoutDirectory, "scripts");
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync(
+      "mkdir",
+      ["-p", checkoutScriptsDirectory, fakeBinDirectory],
+      { cwd: projectRoot, encoding: "utf8" },
+    );
+    assert.equal(mkdirResult.status, 0);
+    writeFileSync(
+      join(checkoutScriptsDirectory, "post-merge.sh"),
+      readFileSync(postMergeScript),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(checkoutScriptsDirectory, "check-release-manifests.mjs"),
+      readFileSync(manifestCheckScript),
+    );
+    writeFileSync(
+      join(checkoutDirectory, "package.json"),
+      JSON.stringify({
+        name: "release-test",
+        version: "1.0.0",
+        peerDependenciesMeta: {
+          "optional-peer": {
+            optional: true,
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      join(checkoutDirectory, "package-lock.json"),
+      JSON.stringify({
+        name: "release-test",
+        version: "1.0.0",
+        lockfileVersion: 3,
+        packages: {
+          "": {
+            name: "release-test",
+            version: "1.0.0",
+            peerDependenciesMeta: {
+              "optional-peer": {
+                optional: false,
+              },
+            },
+          },
+        },
+      }),
+    );
+    writeFileSync(eventsFile, "");
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
+  exec "$REAL_NODE" "$@"
+fi
+if [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  printf 'release-validation-env\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 1
+fi
+printf 'unexpected node command: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
+printf 'dependency-install: %s\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      REAL_NODE: process.execPath,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+    const result = spawnSync(
+      "bash",
+      [join(checkoutScriptsDirectory, "post-merge.sh")],
+      {
+        cwd: temporaryDirectory,
+        encoding: "utf8",
+        env,
+      },
+    );
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /peerDependenciesMeta.*optional-peer/,
+    );
+    assert.match(
+      result.stderr,
+      /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+    );
+    assert.equal(readFileSync(eventsFile, "utf8"), "");
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("post-merge setup stops before release validation when dependency installation fails", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "post-merge-install-failure-test-"),
