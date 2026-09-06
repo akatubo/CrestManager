@@ -1,8 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Fail clearly before any release validation when the package manager is
-# unavailable in the release environment.
+# Fail clearly before any release validation when the runtime is unavailable
+# in the release environment.
+if ! command -v node >/dev/null 2>&1; then
+  printf 'post-merge: Node.js executable is required but was not found on PATH\n' >&2
+  exit 1
+fi
+
+# npm is required for dependency reconciliation and release validation.
 if ! command -v npm >/dev/null 2>&1; then
   printf 'post-merge: npm executable is required but was not found on PATH\n' >&2
   exit 1
