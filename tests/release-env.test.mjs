@@ -2160,3 +2160,176 @@ exit 1
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
 });
+
+test("post-merge setup recovers from an interrupted dependency installation", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-install-recovery-test-"),
+  );
+  const checkoutDirectory = join(temporaryDirectory, "checkout");
+  const checkoutScriptsDirectory = join(checkoutDirectory, "scripts");
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const installStateFile = join(temporaryDirectory, "install-state");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync(
+      "mkdir",
+      ["-p", checkoutScriptsDirectory, fakeBinDirectory],
+      { cwd: projectRoot, encoding: "utf8" },
+    );
+    assert.equal(mkdirResult.status, 0);
+    writeFileSync(
+      join(checkoutDirectory, "package.json"),
+      JSON.stringify({
+        name: "release-recovery-test",
+        version: "1.0.0",
+      }),
+    );
+    writeFileSync(
+      join(checkoutDirectory, "package-lock.json"),
+      JSON.stringify({
+        name: "release-recovery-test",
+        version: "1.0.0",
+        lockfileVersion: 3,
+        packages: {
+          "": {
+            name: "release-recovery-test",
+            version: "1.0.0",
+          },
+        },
+      }),
+    );
+    writeFileSync(
+      join(checkoutScriptsDirectory, "post-merge.sh"),
+      readFileSync(postMergeScript),
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(checkoutScriptsDirectory, "check-release-manifests.mjs"),
+      readFileSync(manifestCheckScript),
+    );
+    writeFileSync(
+      join(checkoutScriptsDirectory, "validate-release-env.mjs"),
+      readFileSync(guardScript),
+    );
+    writeFileSync(eventsFile, "");
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "--check" ]; then
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ] || [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  exec "$REAL_NODE" "$@"
+fi
+printf 'unexpected node command: %s\n' "$*" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
+if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
+  if [ ! -f "$RELEASE_INSTALL_STATE_FILE" ]; then
+    mkdir -p node_modules
+    printf 'partial dependency tree\n' > node_modules/partial.txt
+    : > "$RELEASE_INSTALL_STATE_FILE"
+    printf 'dependency-install-interrupted\n' >> "$POST_MERGE_EVENTS_FILE"
+    printf 'npm error code EINTR\n' >&2
+    printf 'npm error process interrupted during dependency installation\n' >&2
+    exit 130
+  fi
+  rm -rf node_modules
+  mkdir -p node_modules
+  printf 'reconciled dependency tree\n' > node_modules/reconciled.txt
+  printf 'dependency-install-recovered\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+if [ "$1" = "run" ] && [ "$2" = "validate:release" ]; then
+  if [ ! -f node_modules/reconciled.txt ]; then
+    printf 'release validation ran before dependencies were reconciled\n' >&2
+    exit 1
+  fi
+  printf 'release-validation\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+printf 'unexpected npm command: %s\n' "$*" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      INTEGRATION_TEST_DATABASE_URL: dedicatedDatabaseUrl,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      REAL_NODE: process.execPath,
+      RELEASE_INSTALL_STATE_FILE: installStateFile,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+
+    const firstAttempt = spawnSync(
+      "bash",
+      [join(checkoutScriptsDirectory, "post-merge.sh")],
+      {
+        cwd: temporaryDirectory,
+        encoding: "utf8",
+        env,
+      },
+    );
+
+    assert.equal(firstAttempt.status, 130);
+    assert.match(firstAttempt.stderr, /npm error code EINTR/);
+    assert.match(
+      firstAttempt.stderr,
+      /npm error process interrupted during dependency installation/,
+    );
+    assert.equal(readFileSync(eventsFile, "utf8"), "dependency-install-interrupted\n");
+    assert.equal(
+      readFileSync(join(checkoutDirectory, "node_modules", "partial.txt"), "utf8"),
+      "partial dependency tree\n",
+    );
+
+    const secondAttempt = spawnSync(
+      "bash",
+      [join(checkoutScriptsDirectory, "post-merge.sh")],
+      {
+        cwd: temporaryDirectory,
+        encoding: "utf8",
+        env,
+      },
+    );
+
+    assert.equal(secondAttempt.status, 0, secondAttempt.stderr);
+    assert.equal(
+      readFileSync(eventsFile, "utf8"),
+      [
+        "dependency-install-interrupted",
+        "dependency-install-recovered",
+        "release-validation",
+        "",
+      ].join("\n"),
+    );
+    assert.equal(
+      readFileSync(
+        join(checkoutDirectory, "node_modules", "reconciled.txt"),
+        "utf8",
+      ),
+      "reconciled dependency tree\n",
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
