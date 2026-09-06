@@ -70,21 +70,71 @@ test("accepts a valid dedicated integration database URL", () => {
   assert.equal(result.stderr, "");
 });
 
-function runManifestCheck(temporaryDirectory, packageManifest, lockfile) {
-  writeFileSync(
-    join(temporaryDirectory, "package.json"),
-    JSON.stringify(packageManifest),
-  );
-  writeFileSync(
-    join(temporaryDirectory, "package-lock.json"),
-    JSON.stringify(lockfile),
-  );
+function runManifestCheckWithFiles(
+  temporaryDirectory,
+  { packageContents, lockfileContents },
+) {
+  if (packageContents !== undefined) {
+    writeFileSync(join(temporaryDirectory, "package.json"), packageContents);
+  }
+  if (lockfileContents !== undefined) {
+    writeFileSync(
+      join(temporaryDirectory, "package-lock.json"),
+      lockfileContents,
+    );
+  }
 
   return spawnSync(process.execPath, [manifestCheckScript], {
     cwd: temporaryDirectory,
     encoding: "utf8",
   });
 }
+
+function runManifestCheck(temporaryDirectory, packageManifest, lockfile) {
+  return runManifestCheckWithFiles(temporaryDirectory, {
+    packageContents: JSON.stringify(packageManifest),
+    lockfileContents: JSON.stringify(lockfile),
+  });
+}
+
+test("rejects missing or malformed package.json with actionable guidance", () => {
+  const lockfile = {
+    name: "release-test",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name: "release-test",
+        version: "1.0.0",
+      },
+    },
+  };
+
+  for (const [description, packageContents] of [
+    ["missing", undefined],
+    ["malformed", '{"name":'],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `release-${description}-package-manifest-test-`),
+    );
+
+    try {
+      const result = runManifestCheckWithFiles(temporaryDirectory, {
+        packageContents,
+        lockfileContents: JSON.stringify(lockfile),
+      });
+
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /package\.json is missing or invalid/);
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
 
 test("accepts supported and future lockfile versions with a packages root entry", () => {
   const packageManifest = {
