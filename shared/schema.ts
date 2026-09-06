@@ -49,28 +49,36 @@ export const units = pgTable("units", {
 });
 
 // Leases table — auditable lease lifecycle
-export const leases = pgTable("leases", {
-  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
-  unitId: varchar("unit_id").references(() => units.id).notNull(),
-  tenantId: varchar("tenant_id").references(() => users.id).notNull(),
-  propertyId: varchar("property_id").references(() => properties.id).notNull(),
-  startDate: timestamp("start_date").notNull(),
-  endDate: timestamp("end_date"),
-  rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }).notNull(),
-  depositAmount: decimal("deposit_amount", { precision: 10, scale: 2 }),
-  status: text("status", {
-    enum: ["draft", "active", "notice_given", "expired", "terminated"],
-  }).default("draft").notNull(),
-  signedAt: timestamp("signed_at"),
-  noticeGivenAt: timestamp("notice_given_at"),
-  terminatedAt: timestamp("terminated_at"),
-  terminationReason: text("termination_reason"),
-  renewalOfLeaseId: varchar("renewal_of_lease_id"),
-  notes: text("notes"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at"),
-  createdBy: varchar("created_by").references(() => users.id),
-});
+export const leases = pgTable(
+  "leases",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    unitId: varchar("unit_id").references(() => units.id).notNull(),
+    tenantId: varchar("tenant_id").references(() => users.id).notNull(),
+    propertyId: varchar("property_id").references(() => properties.id).notNull(),
+    startDate: timestamp("start_date").notNull(),
+    endDate: timestamp("end_date"),
+    rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }).notNull(),
+    depositAmount: decimal("deposit_amount", { precision: 10, scale: 2 }),
+    status: text("status", {
+      enum: ["draft", "active", "notice_given", "expired", "terminated"],
+    }).default("draft").notNull(),
+    signedAt: timestamp("signed_at"),
+    noticeGivenAt: timestamp("notice_given_at"),
+    terminatedAt: timestamp("terminated_at"),
+    terminationReason: text("termination_reason"),
+    renewalOfLeaseId: varchar("renewal_of_lease_id"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at"),
+    createdBy: varchar("created_by").references(() => users.id),
+  },
+  (table) => ({
+    unitActiveNoticeUnique: uniqueIndex("leases_unit_active_notice_uniq")
+      .on(table.unitId)
+      .where(sql`${table.status} IN ('active', 'notice_given')`),
+  }),
+);
 
 // Payments table — extended with ledger metadata
 export const payments = pgTable(

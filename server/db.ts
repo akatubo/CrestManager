@@ -13,12 +13,21 @@ if (!databaseUrl) {
 const parsedDatabaseUrl = new URL(databaseUrl);
 const sslMode = parsedDatabaseUrl.searchParams.get("sslmode");
 parsedDatabaseUrl.searchParams.delete("sslmode");
+const testSchema = process.env.INTEGRATION_TEST_SCHEMA;
+
+if (testSchema && !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(testSchema)) {
+  throw new Error("INTEGRATION_TEST_SCHEMA must be a simple PostgreSQL identifier.");
+}
 
 const poolConfig: PoolConfig = {
   connectionString: parsedDatabaseUrl.toString(),
   ...(sslMode && sslMode !== "disable"
     ? { ssl: { rejectUnauthorized: true } }
     : {}),
+  // The integration runner sets this only after creating a random schema.  Using
+  // PostgreSQL's connection option makes every pooled connection (including
+  // transaction connections) stay inside that schema.
+  ...(testSchema ? { options: `-c search_path=${testSchema}` } : {}),
 };
 
 export const pool = new Pool(poolConfig);

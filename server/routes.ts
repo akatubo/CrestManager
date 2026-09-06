@@ -371,18 +371,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const ok = await canAccessUnit(req.user.id, req.user.role, req.params.id);
       if (!ok) return res.sendStatus(403);
 
+      const leaseOwnedFields = ["status", "currentTenantId", "leaseStart", "leaseEnd"];
+      if (
+        req.body &&
+        typeof req.body === "object" &&
+        leaseOwnedFields.some((field) => Object.prototype.hasOwnProperty.call(req.body, field))
+      ) {
+        return res.status(400).json({
+          error: "Unit occupancy can only be changed through lease transitions",
+        });
+      }
+
       const parsed = insertUnitSchema.partial().omit({ propertyId: true }).safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
 
-      // FIX (D): tenancy/occupancy fields are owned exclusively by lease
-      // activation/termination. Strip them here so a direct unit PATCH can only
-      // change non-tenancy attributes (unit number, floor, type, rent, etc.).
-      // propertyId is already immutable via the .omit above.
       const unitUpdates: any = { ...parsed.data };
-      delete unitUpdates.currentTenantId;
-      delete unitUpdates.status;
-      delete unitUpdates.leaseStart;
-      delete unitUpdates.leaseEnd;
+
+      if (Object.keys(unitUpdates).length === 0) {
+        return res.status(400).json({
+          error: "Unit occupancy can only be changed through lease transitions",
+        });
+      }
 
       const unit = await storage.updateUnit(req.params.id, unitUpdates);
       res.json(unit);
@@ -480,20 +489,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // FIX (5): direct activation OR notice_given on create synchronizes the
       // unit assignment atomically (both keep the unit occupied).
       if (status === "active" || status === "notice_given") {
-        const lease = await storage.createLease({
+        const leaseInput = {
           ...parsed.data,
-          status: "draft", // create as draft, then transition atomically
+          status: "draft" as const, // create as draft, then transition atomically
           signedAt: parsed.data.signedAt ?? new Date(),
           noticeGivenAt:
             status === "notice_given"
               ? parsed.data.noticeGivenAt ?? new Date()
               : parsed.data.noticeGivenAt ?? null,
-        });
-        const syncUpdates: any = { signedAt: lease.signedAt ?? new Date() };
+        };
+        const syncUpdates: any = { signedAt: parsed.data.signedAt ?? new Date() };
         if (status === "notice_given") {
-          syncUpdates.noticeGivenAt = lease.noticeGivenAt ?? new Date();
+          syncUpdates.noticeGivenAt = parsed.data.noticeGivenAt ?? new Date();
         }
-        const activated = await storage.activateLease(lease.id, syncUpdates, status);
+        const activated = await storage.createAndActivateLease(leaseInput, syncUpdates, status);
         return res.status(201).json(activated);
       }
 

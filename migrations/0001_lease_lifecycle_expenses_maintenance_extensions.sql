@@ -102,8 +102,10 @@ BEGIN
     INTO v_con_name, v_con_def
     FROM pg_constraint c
     JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
     JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY(c.conkey)
    WHERE t.relname = 'maintenance_requests'
+     AND n.nspname = current_schema()
      AND c.contype = 'c'
      AND a.attname = 'status'
    LIMIT 1;
@@ -209,7 +211,11 @@ DECLARE
   v_dupes INTEGER;
 BEGIN
   IF EXISTS (
-    SELECT 1 FROM pg_class WHERE relname = 'leases_unit_active_notice_uniq'
+    SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE c.relname = 'leases_unit_active_notice_uniq'
+       AND n.nspname = current_schema()
   ) THEN
     RAISE NOTICE 'Index leases_unit_active_notice_uniq already exists — skipping.';
   ELSE

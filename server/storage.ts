@@ -80,6 +80,8 @@ export interface IStorage {
   getLeasesByUnit(unitId: string): Promise<Lease[]>;
   getLease(id: string): Promise<Lease | undefined>;
   createLease(lease: InsertLease): Promise<Lease>;
+  /** Atomically create a draft lease and activate it with its unit assignment. */
+  createAndActivateLease(lease: InsertLease, updates: UpdateLease, targetStatus: "active" | "notice_given"): Promise<Lease>;
   updateLease(id: string, updates: UpdateLease): Promise<Lease>;
   getLeasesByOwner(ownerId: string): Promise<Lease[]>;
   getLeasesByManager(managerId: string): Promise<Lease[]>;
@@ -386,6 +388,59 @@ export class DatabaseStorage implements IStorage {
   async createLease(lease: InsertLease): Promise<Lease> {
     const [newLease] = await db.insert(leases).values(lease).returning();
     return newLease;
+  }
+
+  async createAndActivateLease(
+    leaseInput: InsertLease,
+    updates: UpdateLease,
+    targetStatus: "active" | "notice_given",
+  ): Promise<Lease> {
+    return await db.transaction(async (tx) => {
+      const [created] = await tx.insert(leases).values(leaseInput).returning();
+      const [unit] = await tx
+        .select()
+        .from(units)
+        .where(eq(units.id, created.unitId))
+        .for("update");
+      if (!unit) throw new Error("Unit not found");
+
+      const isVacant = unit.status === "vacant" && !unit.currentTenantId;
+      const isConsistentAssignment =
+        unit.status === "occupied" && unit.currentTenantId === created.tenantId;
+      if (!isVacant && !isConsistentAssignment) {
+        throw new Error("Unit is occupied by another tenant or unavailable");
+      }
+
+      const blocking = await tx
+        .select({ id: leases.id })
+        .from(leases)
+        .where(
+          and(
+            eq(leases.unitId, created.unitId),
+            inArray(leases.status, ["active", "notice_given"] as any),
+            ne(leases.id, created.id),
+          ),
+        );
+      if (blocking.length > 0) {
+        throw new Error("Unit already has an active or notice-period lease");
+      }
+
+      const [activated] = await tx
+        .update(leases)
+        .set({ ...updates, status: targetStatus, updatedAt: new Date() } as any)
+        .where(eq(leases.id, created.id))
+        .returning();
+      await tx
+        .update(units)
+        .set({
+          currentTenantId: activated.tenantId,
+          status: "occupied",
+          leaseStart: activated.startDate,
+          leaseEnd: activated.endDate ?? null,
+        })
+        .where(eq(units.id, activated.unitId));
+      return activated;
+    });
   }
 
   async updateLease(id: string, updates: UpdateLease): Promise<Lease> {
