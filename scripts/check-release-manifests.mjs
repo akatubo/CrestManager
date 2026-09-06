@@ -20,6 +20,19 @@ function isObject(value) {
 }
 
 function changedKeys(packageValue, lockfileValue) {
+  if (Array.isArray(packageValue) && Array.isArray(lockfileValue)) {
+    const packageItems = new Set(packageValue);
+    const lockfileItems = new Set(lockfileValue);
+
+    return [
+      ...new Set([...packageItems, ...lockfileItems]),
+    ]
+      .filter(
+        (item) => packageItems.has(item) !== lockfileItems.has(item),
+      )
+      .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+  }
+
   if (!isObject(packageValue) || !isObject(lockfileValue)) {
     return [];
   }

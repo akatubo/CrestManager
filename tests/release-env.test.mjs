@@ -496,6 +496,81 @@ test("names peers affected by peerDependenciesMeta drift", () => {
   }
 });
 
+test("names bundled dependencies added to or removed from the manifest", () => {
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+    bundleDependencies: ["existing-package"],
+  };
+  const lockfile = {
+    name: "release-test",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name: "release-test",
+        version: "1.0.0",
+        bundleDependencies: packageManifest.bundleDependencies,
+      },
+    },
+  };
+
+  for (const [
+    description,
+    packageBundleDependencies,
+    lockfileBundleDependencies,
+    affectedPackage,
+  ] of [
+    [
+      "added",
+      [...packageManifest.bundleDependencies, "new-package"],
+      packageManifest.bundleDependencies,
+      "new-package",
+    ],
+    [
+      "removed",
+      packageManifest.bundleDependencies,
+      [...lockfile.packages[""].bundleDependencies, "stale-package"],
+      "stale-package",
+    ],
+  ]) {
+    const temporaryDirectory = mkdtempSync(
+      join(tmpdir(), `release-bundle-dependencies-${description}-test-`),
+    );
+
+    try {
+      const result = runManifestCheck(
+        temporaryDirectory,
+        {
+          ...packageManifest,
+          bundleDependencies: packageBundleDependencies,
+        },
+        {
+          ...lockfile,
+          packages: {
+            "": {
+              ...lockfile.packages[""],
+              bundleDependencies: lockfileBundleDependencies,
+            },
+          },
+        },
+      );
+
+      assert.equal(result.status, 1);
+      assert.match(
+        result.stderr,
+        new RegExp(`changed keys: bundleDependencies\\.${affectedPackage}`),
+      );
+      assert.match(
+        result.stderr,
+        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+      );
+    } finally {
+      rmSync(temporaryDirectory, { recursive: true, force: true });
+    }
+  }
+});
+
 test("summarizes large changed-key sets in deterministic order", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "release-manifest-large-mismatch-test-"),
