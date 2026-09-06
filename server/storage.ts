@@ -396,17 +396,16 @@ export class DatabaseStorage implements IStorage {
     targetStatus: "active" | "notice_given",
   ): Promise<Lease> {
     return await db.transaction(async (tx) => {
-      const [created] = await tx.insert(leases).values(leaseInput).returning();
       const [unit] = await tx
         .select()
         .from(units)
-        .where(eq(units.id, created.unitId))
+        .where(eq(units.id, leaseInput.unitId))
         .for("update");
       if (!unit) throw new Error("Unit not found");
 
       const isVacant = unit.status === "vacant" && !unit.currentTenantId;
       const isConsistentAssignment =
-        unit.status === "occupied" && unit.currentTenantId === created.tenantId;
+        unit.status === "occupied" && unit.currentTenantId === leaseInput.tenantId;
       if (!isVacant && !isConsistentAssignment) {
         throw new Error("Unit is occupied by another tenant or unavailable");
       }
@@ -416,15 +415,18 @@ export class DatabaseStorage implements IStorage {
         .from(leases)
         .where(
           and(
-            eq(leases.unitId, created.unitId),
+            eq(leases.unitId, leaseInput.unitId),
             inArray(leases.status, ["active", "notice_given"] as any),
-            ne(leases.id, created.id),
           ),
         );
       if (blocking.length > 0) {
         throw new Error("Unit already has an active or notice-period lease");
       }
 
+      // Lock the unit before inserting the draft so concurrent assignments
+      // serialize on one row instead of deadlocking while upgrading the
+      // foreign-key lock acquired by the insert.
+      const [created] = await tx.insert(leases).values(leaseInput).returning();
       const [activated] = await tx
         .update(leases)
         .set({ ...updates, status: targetStatus, updatedAt: new Date() } as any)

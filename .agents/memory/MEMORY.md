@@ -1,1 +1,2 @@
 - [Database connection quirk](database-connection.md) — verify managed PostgreSQL access before applying schema changes; do not add startup-time DDL.
+- [PostgreSQL parent-row locking](postgres-parent-row-locking.md) — lock referenced parent rows before concurrent child inserts to avoid foreign-key lock upgrade deadlocks.

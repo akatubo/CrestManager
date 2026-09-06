@@ -159,6 +159,48 @@ describe("lease and maintenance workflow", () => {
     expect((await db.select().from(leases)).filter((lease) => lease.unitId === "unit-reserved")).toHaveLength(0);
   });
 
+  it("allows only one of two concurrent active lease assignments for a vacant unit", async () => {
+    await db.insert(units).values({
+      id: "unit-race",
+      propertyId: ids.propertyA,
+      unitNumber: "A4",
+      type: "apartment",
+      status: "vacant",
+      rentAmount: "1500",
+    });
+    const [managerOne, managerTwo] = await Promise.all([
+      agent(`${ids.managerA}@integration.invalid`),
+      agent(`${ids.managerA}@integration.invalid`),
+    ]);
+    const payload = (tenantId: string) => ({
+      propertyId: ids.propertyA,
+      unitId: "unit-race",
+      tenantId,
+      startDate: "2025-03-01T00:00:00+01:00",
+      rentAmount: "1500",
+      status: "active",
+    });
+
+    const responses = await Promise.all([
+      managerOne.post("/api/leases").send(payload(ids.tenantA)),
+      managerTwo.post("/api/leases").send(payload(ids.tenantB)),
+    ]);
+
+    expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
+    const winningResponse = responses.find((response) => response.status === 201);
+    expect(winningResponse?.body.status).toBe("active");
+
+    const unitLeases = (await db.select().from(leases)).filter((lease) => lease.unitId === "unit-race");
+    expect(unitLeases).toHaveLength(1);
+    expect(unitLeases[0].status).toBe("active");
+    expect(unitLeases[0].id).toBe(winningResponse?.body.id);
+
+    const assignedUnit = (await db.select().from(units)).find((unit) => unit.id === "unit-race");
+    expect(assignedUnit?.status).toBe("occupied");
+    expect(assignedUnit?.currentTenantId).toBe(unitLeases[0].tenantId);
+    expect(assignedUnit?.currentTenantId).toBe(winningResponse?.body.tenantId);
+  });
+
   it("links staff per property, notifies tenant workflow, and enforces lifecycle notes", async () => {
     const manager = await agent(`${ids.managerA}@integration.invalid`);
     const tenant = await agent(`${ids.tenantA}@integration.invalid`);
