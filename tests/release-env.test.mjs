@@ -12,6 +12,11 @@ import assert from "node:assert/strict";
 
 const projectRoot = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const guardScript = join(projectRoot, "scripts", "validate-release-env.mjs");
+const manifestCheckScript = join(
+  projectRoot,
+  "scripts",
+  "check-release-manifests.mjs",
+);
 const postMergeScript = join(projectRoot, "scripts", "post-merge.sh");
 const dedicatedDatabaseUrl =
   "postgresql://integration_role:integration-secret@integration.example.test/integration";
@@ -63,6 +68,59 @@ test("accepts a valid dedicated integration database URL", () => {
 
   assert.equal(result.status, 0);
   assert.equal(result.stderr, "");
+});
+
+test("rejects release manifests that are out of sync", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "release-manifest-mismatch-test-"),
+  );
+
+  try {
+    writeFileSync(
+      join(temporaryDirectory, "package.json"),
+      JSON.stringify({
+        name: "release-test",
+        version: "1.0.0",
+        dependencies: {
+          example: "^2.0.0",
+        },
+      }),
+    );
+    writeFileSync(
+      join(temporaryDirectory, "package-lock.json"),
+      JSON.stringify({
+        name: "release-test",
+        version: "1.0.0",
+        lockfileVersion: 3,
+        packages: {
+          "": {
+            name: "release-test",
+            version: "1.0.0",
+            dependencies: {
+              example: "^1.0.0",
+            },
+          },
+        },
+      }),
+    );
+
+    const result = spawnSync(process.execPath, [manifestCheckScript], {
+      cwd: temporaryDirectory,
+      encoding: "utf8",
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /package\.json and package-lock\.json are out of sync/,
+    );
+    assert.match(
+      result.stderr,
+      /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
 });
 
 test("maps the dedicated URL for the release validation child process", () => {
@@ -148,6 +206,9 @@ test("post-merge validation picks up a rotated dedicated URL without changing th
       `#!/bin/sh
 if [ "$1" = "--version" ]; then
   printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
   exit 0
 fi
 if [ "$1" = "scripts/validate-release-env.mjs" ]; then
@@ -240,6 +301,9 @@ test("post-merge setup stops before installing dependencies when validation fail
       `#!/bin/sh
 if [ "$1" = "--version" ]; then
   printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
   exit 0
 fi
 if [ "$1" = "scripts/validate-release-env.mjs" ]; then
@@ -430,6 +494,9 @@ if [ "$1" = "--version" ]; then
   printf '%s\\n' "$FAKE_NODE_VERSION"
   exit 0
 fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
+  exit 0
+fi
 printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
 exit 1
 `,
@@ -547,6 +614,81 @@ exit 1
   }
 });
 
+test("post-merge setup stops before validation or installation when manifests are out of sync", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "post-merge-manifest-mismatch-test-"),
+  );
+  const fakeBinDirectory = join(temporaryDirectory, "bin");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeBinDirectory, "node");
+  const fakeNpmPath = join(fakeBinDirectory, "npm");
+
+  try {
+    const mkdirResult = spawnSync("mkdir", ["-p", fakeBinDirectory], {
+      cwd: projectRoot,
+      encoding: "utf8",
+    });
+    assert.equal(mkdirResult.status, 0);
+    writeFileSync(join(temporaryDirectory, "package.json"), "{}");
+    writeFileSync(join(temporaryDirectory, "package-lock.json"), "{}");
+    writeFileSync(eventsFile, "");
+
+    writeFileSync(
+      fakeNodePath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
+  printf 'post-merge: package.json and package-lock.json are out of sync\n' >&2
+  printf 'post-merge: regenerate package-lock.json with npm install and commit the updated lockfile\n' >&2
+  exit 1
+fi
+printf 'unexpected node command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf '10.8.2\n'
+  exit 0
+fi
+printf 'unexpected npm command: %s\\n' "$*" >> "$POST_MERGE_EVENTS_FILE"
+exit 1
+`,
+      { mode: 0o755 },
+    );
+
+    const env = {
+      ...process.env,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      PATH: `${fakeBinDirectory}:${process.env.PATH}`,
+    };
+    const result = spawnSync("bash", [postMergeScript], {
+      cwd: temporaryDirectory,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 1);
+    assert.match(
+      result.stderr,
+      /package\.json and package-lock\.json are out of sync/,
+    );
+    assert.match(
+      result.stderr,
+      /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+    );
+    assert.equal(readFileSync(eventsFile, "utf8"), "");
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("post-merge setup stops before release validation when dependency installation fails", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "post-merge-install-failure-test-"),
@@ -568,6 +710,9 @@ test("post-merge setup stops before release validation when dependency installat
       `#!/bin/sh
 if [ "$1" = "--version" ]; then
   printf 'v20.20.0\n'
+  exit 0
+fi
+if [ "$1" = "scripts/check-release-manifests.mjs" ]; then
   exit 0
 fi
 if [ "$1" = "scripts/validate-release-env.mjs" ]; then

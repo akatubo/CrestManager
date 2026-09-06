@@ -66,6 +66,10 @@ for release_input in package.json package-lock.json; do
   fi
 done
 
+# npm ci will reject a lockfile that does not match package.json. Detect that
+# state here so release operators get an actionable error before validation.
+node scripts/check-release-manifests.mjs
+
 # Release validation must use the least-privileged integration database role.
 # Keep the local `npm run validate` fallback available, but fail closed here so
 # a post-merge check can never point integration tests at live property data.
