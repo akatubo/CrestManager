@@ -130,13 +130,11 @@ test("post-merge validation picks up a rotated dedicated URL without changing th
   );
   const fakeNpmDirectory = join(temporaryDirectory, "bin");
   const captureFile = join(temporaryDirectory, "environment.txt");
+  const eventsFile = join(temporaryDirectory, "events.txt");
+  const fakeNodePath = join(fakeNpmDirectory, "node");
   const fakeNpmPath = join(fakeNpmDirectory, "npm");
   const applicationDatabaseUrl =
     "postgresql://application-role:secret@app.example.test/application";
-  const rotatedDedicatedDatabaseUrls = [
-    dedicatedDatabaseUrl,
-    "postgresql://integration_role:rotated-secret@integration.example.test/integration",
-  ];
 
   try {
     const mkdirResult = spawnSync("mkdir", ["-p", fakeNpmDirectory], {
@@ -146,46 +144,68 @@ test("post-merge validation picks up a rotated dedicated URL without changing th
     assert.equal(mkdirResult.status, 0);
 
     writeFileSync(
-      fakeNpmPath,
+      fakeNodePath,
       `#!/bin/sh
-if [ "$1" = "ci" ]; then
+if [ "$1" = "scripts/validate-release-env.mjs" ]; then
+  printf 'validator\\n' >> "$POST_MERGE_EVENTS_FILE"
   exit 0
 fi
-printf 'external=%s\\napplication=%s\\nrelease=%s\\n' "$EXTERNAL_DATABASE_URL" "$APPLICATION_DATABASE_URL" "$RELEASE_VALIDATION" > "$RELEASE_ENV_CAPTURE_FILE"
+printf 'unexpected node command: %s\\n' "$*" >&2
+exit 1
 `,
       { mode: 0o755 },
     );
 
-    for (const dedicatedUrl of rotatedDedicatedDatabaseUrls) {
-      writeFileSync(captureFile, "");
-      const env = {
-        ...process.env,
-        DATABASE_URL: applicationDatabaseUrl,
-        EXTERNAL_DATABASE_URL: applicationDatabaseUrl,
-        INTEGRATION_TEST_DATABASE_URL: dedicatedUrl,
-        RELEASE_ENV_CAPTURE_FILE: captureFile,
-        PATH: `${fakeNpmDirectory}:${process.env.PATH}`,
-      };
-      delete env.APPLICATION_DATABASE_URL;
-      delete env.RELEASE_VALIDATION;
+    writeFileSync(
+      fakeNpmPath,
+      `#!/bin/sh
+if [ "$1" = "ci" ] && [ "$2" = "--no-audit" ] && [ "$3" = "--no-fund" ]; then
+  printf 'dependency-install\\n' >> "$POST_MERGE_EVENTS_FILE"
+  exit 0
+fi
+if [ "$1" = "run" ] && [ "$2" = "validate:release" ]; then
+  printf 'release-validation\\n' >> "$POST_MERGE_EVENTS_FILE"
+  printf 'external=%s\\napplication=%s\\nrelease=%s\\n' "$EXTERNAL_DATABASE_URL" "$APPLICATION_DATABASE_URL" "$RELEASE_VALIDATION" > "$RELEASE_ENV_CAPTURE_FILE"
+  exit 0
+fi
+printf 'unexpected npm command: %s\\n' "$*" >&2
+exit 1
+`,
+      { mode: 0o755 },
+    );
 
-      const result = spawnSync("bash", [postMergeScript], {
-        cwd: projectRoot,
-        encoding: "utf8",
-        env,
-      });
+    const env = {
+      ...process.env,
+      DATABASE_URL: applicationDatabaseUrl,
+      EXTERNAL_DATABASE_URL: applicationDatabaseUrl,
+      INTEGRATION_TEST_DATABASE_URL: dedicatedDatabaseUrl,
+      POST_MERGE_EVENTS_FILE: eventsFile,
+      RELEASE_ENV_CAPTURE_FILE: captureFile,
+      PATH: `${fakeNpmDirectory}:${process.env.PATH}`,
+    };
+    delete env.APPLICATION_DATABASE_URL;
+    delete env.RELEASE_VALIDATION;
 
-      assert.equal(result.status, 0, result.stderr);
-      assert.equal(
-        readFileSync(captureFile, "utf8"),
-        [
-          `external=${dedicatedUrl}`,
-          `application=${applicationDatabaseUrl}`,
-          "release=",
-          "",
-        ].join("\n"),
-      );
-    }
+    const result = spawnSync("bash", [postMergeScript], {
+      cwd: projectRoot,
+      encoding: "utf8",
+      env,
+    });
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      readFileSync(eventsFile, "utf8"),
+      ["validator", "dependency-install", "release-validation", ""].join("\n"),
+    );
+    assert.equal(
+      readFileSync(captureFile, "utf8"),
+      [
+        `external=${dedicatedDatabaseUrl}`,
+        `application=${applicationDatabaseUrl}`,
+        "release=",
+        "",
+      ].join("\n"),
+    );
   } finally {
     rmSync(temporaryDirectory, { recursive: true, force: true });
   }
