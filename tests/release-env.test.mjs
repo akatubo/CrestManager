@@ -252,82 +252,96 @@ test("rejects release manifests that are out of sync", () => {
   }
 });
 
-test("names packages added to or removed from either manifest", () => {
-  const packageManifest = {
-    name: "release-test",
-    version: "1.0.0",
-    dependencies: {
-      example: "^2.0.0",
-    },
-  };
-  const lockfile = {
-    name: "release-test",
-    version: "1.0.0",
-    lockfileVersion: 3,
-    packages: {
-      "": {
-        name: "release-test",
-        version: "1.0.0",
-        dependencies: {
-          example: "^2.0.0",
-        },
-      },
-    },
-  };
-
-  for (const [description, packageDependencies, lockfileDependencies, packageName] of [
-    [
-      "added",
-      {
-        ...packageManifest.dependencies,
-        "new-package": "^1.0.0",
-      },
-      lockfile.packages[""].dependencies,
-      "new-package",
-    ],
-    [
-      "removed",
-      packageManifest.dependencies,
-      {
-        ...lockfile.packages[""].dependencies,
-        "stale-package": "^1.0.0",
-      },
-      "stale-package",
-    ],
+test("names packages added to or removed from each dependency section", () => {
+  for (const dependencySection of [
+    "dependencies",
+    "optionalDependencies",
+    "peerDependencies",
   ]) {
-    const temporaryDirectory = mkdtempSync(
-      join(tmpdir(), `release-manifest-${description}-package-test-`),
-    );
-
-    try {
-      const result = runManifestCheck(
-        temporaryDirectory,
-        {
-          ...packageManifest,
-          dependencies: packageDependencies,
-        },
-        {
-          ...lockfile,
-          packages: {
-            "": {
-              ...lockfile.packages[""],
-              dependencies: lockfileDependencies,
-            },
+    const packageManifest = {
+      name: "release-test",
+      version: "1.0.0",
+      [dependencySection]: {
+        example: "^2.0.0",
+      },
+    };
+    const lockfile = {
+      name: "release-test",
+      version: "1.0.0",
+      lockfileVersion: 3,
+      packages: {
+        "": {
+          name: "release-test",
+          version: "1.0.0",
+          [dependencySection]: {
+            example: "^2.0.0",
           },
         },
+      },
+    };
+
+    for (const [
+      description,
+      packageDependencies,
+      lockfileDependencies,
+      packageName,
+    ] of [
+      [
+        "added",
+        {
+          ...packageManifest[dependencySection],
+          "new-package": "^1.0.0",
+        },
+        lockfile.packages[""][dependencySection],
+        "new-package",
+      ],
+      [
+        "removed",
+        packageManifest[dependencySection],
+        {
+          ...lockfile.packages[""][dependencySection],
+          "stale-package": "^1.0.0",
+        },
+        "stale-package",
+      ],
+    ]) {
+      const temporaryDirectory = mkdtempSync(
+        join(
+          tmpdir(),
+          `release-manifest-${dependencySection}-${description}-package-test-`,
+        ),
       );
 
-      assert.equal(result.status, 1);
-      assert.match(
-        result.stderr,
-        new RegExp(`changed keys: dependencies\\.${packageName}`),
-      );
-      assert.match(
-        result.stderr,
-        /regenerate package-lock\.json with npm install and commit the updated lockfile/,
-      );
-    } finally {
-      rmSync(temporaryDirectory, { recursive: true, force: true });
+      try {
+        const result = runManifestCheck(
+          temporaryDirectory,
+          {
+            ...packageManifest,
+            [dependencySection]: packageDependencies,
+          },
+          {
+            ...lockfile,
+            packages: {
+              "": {
+                ...lockfile.packages[""],
+                [dependencySection]: lockfileDependencies,
+              },
+            },
+          },
+        );
+
+        assert.equal(result.status, 1);
+        assert.match(
+          result.stderr,
+          new RegExp(`changed keys: ${dependencySection}\\.${packageName}`),
+        );
+        assert.match(
+          result.stderr,
+          /regenerate package-lock\.json with npm install and commit the updated lockfile/,
+        );
+      } finally {
+        rmSync(temporaryDirectory, { recursive: true, force: true });
+      }
     }
   }
 });
