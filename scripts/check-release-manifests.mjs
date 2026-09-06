@@ -13,6 +13,7 @@ const manifestFields = [
   "peerDependenciesMeta",
   "bundleDependencies",
 ];
+const maxDisplayedChangedKeys = 10;
 
 function isObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -25,13 +26,28 @@ function changedKeys(packageValue, lockfileValue) {
 
   return [
     ...new Set([...Object.keys(packageValue), ...Object.keys(lockfileValue)]),
-  ].filter(
-    (key) =>
-      !isDeepStrictEqual(
-        packageValue[key] ?? null,
-        lockfileValue[key] ?? null,
-      ),
-  );
+  ]
+    .filter(
+      (key) =>
+        !isDeepStrictEqual(
+          packageValue[key] ?? null,
+          lockfileValue[key] ?? null,
+        ),
+    )
+    .sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+}
+
+function formatChangedKeys(keys) {
+  if (keys.length === 0) {
+    return "";
+  }
+
+  const displayedKeys = keys.slice(0, maxDisplayedChangedKeys);
+  const omittedCount = keys.length - displayedKeys.length;
+  const omittedKeys =
+    omittedCount > 0 ? `, ... (+${omittedCount} more)` : "";
+
+  return `; changed keys: ${displayedKeys.join(", ")}${omittedKeys}`;
 }
 
 function readJson(path) {
@@ -104,13 +120,8 @@ if (mismatches.length > 0) {
     );
     return keys.length > 0 ? keys.map((key) => `${field}.${key}`) : [];
   });
-  const mismatchDetails =
-    detailedMismatches.length > 0
-      ? `; changed keys: ${detailedMismatches.join(", ")}`
-      : "";
-
   console.error(
-    `post-merge: package.json and package-lock.json are out of sync (${mismatches.join(", ")} differ${mismatchDetails})`,
+    `post-merge: package.json and package-lock.json are out of sync (${mismatches.join(", ")} differ${formatChangedKeys(detailedMismatches)})`,
   );
   console.error(
     "post-merge: regenerate package-lock.json with npm install and commit the updated lockfile",

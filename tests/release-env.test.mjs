@@ -332,6 +332,67 @@ test("names packages added to or removed from either manifest", () => {
   }
 });
 
+test("summarizes large changed-key sets in deterministic order", () => {
+  const temporaryDirectory = mkdtempSync(
+    join(tmpdir(), "release-manifest-large-mismatch-test-"),
+  );
+  const packageDependencies = Object.fromEntries(
+    Array.from({ length: 15 }, (_, index) => [
+      `package-${String(index + 1).padStart(2, "0")}`,
+      "^2.0.0",
+    ]).reverse(),
+  );
+  const lockfileDependencies = Object.fromEntries(
+    Object.keys(packageDependencies).map((packageName) => [
+      packageName,
+      "^1.0.0",
+    ]),
+  );
+  const packageManifest = {
+    name: "release-test",
+    version: "1.0.0",
+    engines: {
+      node: ">=20",
+    },
+    dependencies: packageDependencies,
+  };
+  const lockfile = {
+    name: "release-test",
+    version: "1.0.0",
+    lockfileVersion: 3,
+    packages: {
+      "": {
+        name: "release-test",
+        version: "1.0.0",
+        engines: {
+          node: ">=18",
+        },
+        dependencies: lockfileDependencies,
+      },
+    },
+  };
+
+  try {
+    const result = runManifestCheck(
+      temporaryDirectory,
+      packageManifest,
+      lockfile,
+    );
+
+    assert.equal(result.status, 1);
+    assert.equal(
+      result.stderr,
+      [
+        "post-merge: package.json and package-lock.json are out of sync (engines, dependencies differ; changed keys: engines.node, dependencies.package-01, dependencies.package-02, dependencies.package-03, dependencies.package-04, dependencies.package-05, dependencies.package-06, dependencies.package-07, dependencies.package-08, dependencies.package-09, ... (+6 more))",
+        "post-merge: regenerate package-lock.json with npm install and commit the updated lockfile",
+        "",
+      ].join("\n"),
+    );
+  } finally {
+    rmSync(temporaryDirectory, { recursive: true, force: true });
+  }
+});
+
 test("maps the dedicated URL for the release validation child process", () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), "release-env-test-"),
