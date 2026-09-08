@@ -34,6 +34,8 @@ import HistoryPage from "@/pages/history";
 import AddUnit from "@/pages/add-unit";
 import AddTenant from "@/pages/add-tenant";
 import Financials from "@/pages/financials";
+import KycVerification from "@/pages/kyc-verification";
+import KycReview from "@/pages/kyc-review";
 
 function Router() {
   return (
@@ -65,6 +67,8 @@ function Router() {
       <ProtectedRoute path="/history" component={HistoryPage} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/add-unit" component={AddUnit} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/add-tenant" component={AddTenant} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/kyc-verification" component={KycVerification} allowedRoles={["tenant", "maintenance_staff"]} />
+      <ProtectedRoute path="/kyc-review" component={KycReview} allowedRoles={["property_manager", "landlord"]} />
       <Route path="/auth" component={AuthPage} />
       <Route component={NotFound} />
     </Switch>

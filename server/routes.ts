@@ -1,7 +1,7 @@
-import type { Express } from "express";
+import express, { type Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
-import { setupAuth, hashPassword, sanitizeUser } from "./auth";
+import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./auth";
 import multer from "multer";
 import path from "path";
 import {
@@ -19,6 +19,8 @@ import {
   updateExpenseSchema,
   insertUserSchema,
   addPropertyStaffSchema,
+  kycSubmitSchema,
+  kycReviewSchema,
   CANONICAL_PERIOD_REGEX,
   type Property,
 } from "@shared/schema";
@@ -162,6 +164,11 @@ async function canMessageRecipient(
 export async function registerRoutes(app: Express): Promise<Server> {
   setupAuth(app);
 
+  // Serve uploaded files (maintenance photos, KYC documents). Uploads are
+  // authenticated on write (see POST /api/upload and /api/maintenance) but
+  // served as static files here so <img> tags can load them directly.
+  app.use("/uploads", express.static(path.resolve(import.meta.dirname, "..", "uploads")));
+
   // ------------------------------------------------------------
   // PROPERTIES
   // ------------------------------------------------------------
@@ -216,21 +223,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       let ownerId = req.user.id;
+      let ownerTemporaryPassword: string | undefined;
       if (req.user.role === "property_manager") {
         const ownerEmail = z.string().trim().email().safeParse(req.body.ownerEmail);
         if (!ownerEmail.success) {
           return res.status(400).json({
-            error: "An existing property owner's exact email is required",
+            error: "The property owner's email is required",
           });
         }
 
-        const owner = await storage.getUserByEmail(ownerEmail.data);
-        if (!owner || owner.role !== "landlord") {
-          return res.status(400).json({
-            error: "No property-owner account exists for that email",
-          });
+        const existingOwner = await storage.getUserByEmail(ownerEmail.data);
+        if (existingOwner) {
+          if (existingOwner.role !== "landlord") {
+            return res.status(400).json({
+              error: "That email belongs to an account that isn't a property owner",
+            });
+          }
+          ownerId = existingOwner.id;
+        } else {
+          const ownerName = z.string().trim().min(1).safeParse(req.body.ownerName);
+          if (!ownerName.success) {
+            return res.status(400).json({
+              error: "The property owner's name is required to invite a new owner account",
+            });
+          }
+          const invited = await createInvitedAccount("landlord", ownerName.data, ownerEmail.data, req.user.id);
+          ownerId = invited.user.id;
+          ownerTemporaryPassword = invited.temporaryPassword;
         }
-        ownerId = owner.id;
       }
 
       const parsed = insertPropertySchema.safeParse({
@@ -254,7 +274,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const property = await storage.createProperty(parsed.data);
-      res.status(201).json(property);
+      res.status(201).json({ ...property, ownerTemporaryPassword });
     } catch (error) {
       next(error);
     }
@@ -898,6 +918,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       delete updates.startedAt;
       delete updates.completedAt;
       delete updates.closedAt;
+      delete (updates as any).assignedAt;
+
+      if (updates.assignedTo && updates.assignedTo !== existing.assignedTo) {
+        (updates as any).assignedAt = new Date();
+      }
 
       const targetStatus: string | undefined = updates.status;
 
@@ -1212,14 +1237,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = updatePaymentSchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
-      const updates: Partial<typeof payment> = { ...parsed.data } as Partial<typeof payment>;
-      if (updates.status && updates.status !== payment.status) {
-        if (payment.status !== "pending" || !["completed", "failed"].includes(updates.status)) {
-          return res.status(409).json({ error: "Only pending payments can be approved or rejected" });
-        }
-      }
-      if (updates.status === "pending" && payment.status !== "pending") {
+
+      // A payment already verified (completed/failed) is fully immutable — no
+      // field, not just status, may be changed after the fact.
+      if (payment.status !== "pending") {
         return res.status(409).json({ error: "Verified payment outcomes cannot be reopened" });
+      }
+
+      const updates: Partial<typeof payment> = { ...parsed.data } as Partial<typeof payment>;
+      if (updates.status && !["completed", "failed"].includes(updates.status)) {
+        return res.status(409).json({ error: "Only pending payments can be approved or rejected" });
       }
       if (updates.status === "completed" || updates.status === "failed") {
         updates.verifiedAt = new Date();
@@ -1448,6 +1475,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             role: "tenant",
             password: hashedPwd,
             profilePhotoUrl: null,
+            invitedBy: req.user.id,
           },
           unitId: unitId || undefined,
           unitLeaseStart: leaseStartDate,
@@ -1526,9 +1554,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
 
       // Exact-email resolution — no global directory browsing.
-      const staffUser = await storage.getUserByEmail(parsed.data.email);
-      if (!staffUser || staffUser.role !== "maintenance_staff") {
-        return res.status(400).json({ error: "No maintenance staff account exists for that email" });
+      let staffUser = await storage.getUserByEmail(parsed.data.email);
+      let temporaryPassword: string | undefined;
+      if (staffUser) {
+        if (staffUser.role !== "maintenance_staff") {
+          return res.status(400).json({ error: "That email belongs to an account that isn't maintenance staff" });
+        }
+      } else {
+        if (!parsed.data.name) {
+          return res.status(400).json({
+            error: "A name is required to invite a new maintenance staff account",
+          });
+        }
+        const invited = await createInvitedAccount("maintenance_staff", parsed.data.name, parsed.data.email, req.user.id);
+        staffUser = invited.user;
+        temporaryPassword = invited.temporaryPassword;
       }
 
       const assignment = await storage.createPropertyStaffAssignment(
@@ -1548,7 +1588,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isRead: false,
       });
 
-      res.status(201).json({ assignment, staff: sanitizeUser(staffUser) });
+      res.status(201).json({ assignment, staff: sanitizeUser(staffUser), temporaryPassword });
     } catch (error) {
       next(error);
     }
@@ -1577,6 +1617,127 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!req.file) return res.status(400).json({ error: "No file uploaded" });
       res.json({ filename: req.file.filename, path: `/uploads/${req.file.filename}` });
     });
+  });
+
+  // ------------------------------------------------------------
+  // KYC — identity verification for tenants and maintenance staff
+  // ------------------------------------------------------------
+
+  app.post("/api/kyc/submit", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "tenant" && req.user.role !== "maintenance_staff") {
+        return res.sendStatus(403);
+      }
+      if (req.user.kycStatus === "pending") {
+        return res.status(409).json({ error: "Your verification is already pending review" });
+      }
+      if (req.user.kycStatus === "approved") {
+        return res.status(409).json({ error: "Your account is already verified" });
+      }
+
+      const parsed = kycSubmitSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      const updated = await storage.updateUser(req.user.id, {
+        kycStatus: "pending",
+        kycDocumentUrl: parsed.data.documentUrl,
+        kycSubmittedAt: new Date(),
+        kycRejectionReason: null,
+      });
+      res.json(sanitizeUser(updated));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get("/api/kyc/pending", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const scopedTenants =
+        req.user.role === "property_manager"
+          ? await storage.getTenantsByManager(req.user.id)
+          : await storage.getTenantsByOwner(req.user.id);
+      const invitedTenants = await storage.getTenantsInvitedBy(req.user.id);
+      const tenantsById = new Map<string, any>();
+      for (const t of [...scopedTenants, ...invitedTenants]) tenantsById.set(t.id, t);
+
+      const pendingTenants = Array.from(tenantsById.values())
+        .filter((t: any) => t.kycStatus === "pending")
+        .map((t: any) => {
+          const { password, ...safe } = t;
+          return safe;
+        });
+
+      const propertyIds = Array.from(await accessiblePropertyIds(req.user.id, req.user.role));
+      const staff = await storage.getPendingKycStaffForProperties(propertyIds);
+
+      res.json({ tenants: pendingTenants, staff: staff.map(sanitizeUser) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/kyc/:userId/review", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
+        return res.sendStatus(403);
+      }
+
+      const target = await storage.getUser(req.params.userId);
+      if (!target) return res.sendStatus(404);
+      if (target.role !== "tenant" && target.role !== "maintenance_staff") {
+        return res.sendStatus(403);
+      }
+
+      const propertyIds = Array.from(await accessiblePropertyIds(req.user.id, req.user.role));
+      let allowed = false;
+      if (target.role === "tenant") {
+        const scopedTenants =
+          req.user.role === "property_manager"
+            ? await storage.getTenantsByManager(req.user.id)
+            : await storage.getTenantsByOwner(req.user.id);
+        const invitedTenants = await storage.getTenantsInvitedBy(req.user.id);
+        allowed = [...scopedTenants, ...invitedTenants].some((t: any) => t.id === target.id);
+      } else {
+        allowed = await storage.isStaffAssignedToAnyProperty(propertyIds, target.id);
+      }
+      if (!allowed) return res.sendStatus(403);
+
+      if (target.kycStatus !== "pending") {
+        return res.status(409).json({ error: "This account has no pending verification to review" });
+      }
+
+      const parsed = kycReviewSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      const updated = await storage.updateUser(target.id, {
+        kycStatus: parsed.data.approve ? "approved" : "rejected",
+        kycReviewedAt: new Date(),
+        kycReviewedBy: req.user.id,
+        kycRejectionReason: parsed.data.approve ? null : (parsed.data.reason || "Not specified"),
+      });
+
+      await storage.createNotification({
+        userId: target.id,
+        type: "kyc_review",
+        title: parsed.data.approve ? "Verification Approved" : "Verification Rejected",
+        message: parsed.data.approve
+          ? "Your identity verification has been approved."
+          : `Your identity verification was rejected: ${parsed.data.reason || "Not specified"}`,
+        relatedId: null,
+        isRead: false,
+      });
+
+      res.json(sanitizeUser(updated));
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.use("/api", (_req, res) => {

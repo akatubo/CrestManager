@@ -23,6 +23,7 @@ export function AssignModal({ request, children }: AssignModalProps) {
   const [selectedStaff, setSelectedStaff] = useState<string>("");
   const [open, setOpen] = useState(false);
   const [linkEmail, setLinkEmail] = useState("");
+  const [linkName, setLinkName] = useState("");
   const [linkError, setLinkError] = useState("");
 
   const canManage = user?.role === "property_manager" || user?.role === "landlord";
@@ -64,16 +65,22 @@ export function AssignModal({ request, children }: AssignModalProps) {
     mutationFn: async () => {
       const email = linkEmail.trim();
       if (!email) throw new Error("Enter the staff member's exact work email.");
-      const res = await apiRequest("POST", `/api/properties/${request.propertyId}/maintenance-staff`, { email });
+      const res = await apiRequest("POST", `/api/properties/${request.propertyId}/maintenance-staff`, {
+        email,
+        name: linkName.trim() || undefined,
+      });
       try { return await res.json(); } catch { return null; }
     },
-    onSuccess: () => {
+    onSuccess: (result: any) => {
       setLinkError("");
       setLinkEmail("");
+      setLinkName("");
       queryClient.invalidateQueries({ queryKey: staffKey });
       toast({
-        title: "Staff linked",
-        description: "The staff account is now eligible for this property.",
+        title: result?.temporaryPassword ? "Staff invited" : "Staff linked",
+        description: result?.temporaryPassword
+          ? `Account created — share this one-time temporary password securely: ${result.temporaryPassword}`
+          : "The staff account is now eligible for this property.",
       });
     },
     onError: (error: any) => {
@@ -127,29 +134,38 @@ export function AssignModal({ request, children }: AssignModalProps) {
 
           {canManage && (
             <div className="rounded-md border border-dashed p-3">
-              <Label className="text-sm font-medium text-gray-700">Link existing staff to this property</Label>
+              <Label className="text-sm font-medium text-gray-700">Invite maintenance staff</Label>
               <p className="mt-1 text-xs text-muted-foreground">
-                Enter a staff member's exact work email to make their existing account eligible here.
+                If a staff account already exists for this email, it's linked to this property. Otherwise a new account is created and invited — enter their name too.
               </p>
-              <div className="mt-2 flex items-center gap-2">
+              <div className="mt-2 space-y-2">
                 <Input
-                  type="email"
-                  value={linkEmail}
-                  placeholder="staff@company.com"
-                  onChange={(e) => { setLinkEmail(e.target.value); if (linkError) setLinkError(""); }}
+                  value={linkName}
+                  placeholder="Staff member's name (for a new account)"
+                  onChange={(e) => { setLinkName(e.target.value); if (linkError) setLinkError(""); }}
                   disabled={linkMutation.isPending}
-                  data-testid="input-link-staff-email"
+                  data-testid="input-link-staff-name"
                 />
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => linkMutation.mutate()}
-                  disabled={!linkEmail.trim() || linkMutation.isPending}
-                  data-testid="button-link-staff"
-                >
-                  <UserPlus className="mr-1 h-4 w-4" />
-                  {linkMutation.isPending ? "Linking…" : "Link"}
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="email"
+                    value={linkEmail}
+                    placeholder="staff@company.com"
+                    onChange={(e) => { setLinkEmail(e.target.value); if (linkError) setLinkError(""); }}
+                    disabled={linkMutation.isPending}
+                    data-testid="input-link-staff-email"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => linkMutation.mutate()}
+                    disabled={!linkEmail.trim() || linkMutation.isPending}
+                    data-testid="button-link-staff"
+                  >
+                    <UserPlus className="mr-1 h-4 w-4" />
+                    {linkMutation.isPending ? "Inviting…" : "Invite"}
+                  </Button>
+                </div>
               </div>
               {linkError && <p className="mt-2 text-xs text-destructive" data-testid="text-link-error">{linkError}</p>}
             </div>

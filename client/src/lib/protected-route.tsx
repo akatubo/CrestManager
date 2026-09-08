@@ -14,6 +14,12 @@ export function ProtectedRoute({
 }) {
   const { user, isLoading } = useAuth();
 
+  const needsKyc =
+    !!user &&
+    (user.role === "tenant" || user.role === "maintenance_staff") &&
+    user.kycStatus !== "approved" &&
+    path !== "/kyc-verification";
+
   return (
     <Route path={path}>
       {isLoading ? (
@@ -22,6 +28,8 @@ export function ProtectedRoute({
         </div>
       ) : !user ? (
         <Redirect to="/auth" />
+      ) : needsKyc ? (
+        <Redirect to="/kyc-verification" />
       ) : allowedRoles && !allowedRoles.includes(user.role) ? (
         <Redirect to="/" />
       ) : (

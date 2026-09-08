@@ -69,7 +69,7 @@ export default function AddTenant() {
       const response = await apiRequest("POST", "/api/tenants", {
         name: data.name,
         email: data.email,
-        phone: data.phone,
+        phone: data.phone || undefined,
         unitId: data.unitId || undefined,
         leaseStart: data.leaseStart || undefined,
         leaseEnd: data.leaseEnd || undefined,
@@ -182,10 +182,13 @@ export default function AddTenant() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Property</FormLabel>
-                      <Select onValueChange={(propertyId) => {
-                        setSelectedPropertyId(propertyId);
-                        field.onChange(""); // Reset unit selection when property changes
-                      }}>
+                      <Select
+                        value={selectedPropertyId}
+                        onValueChange={(propertyId) => {
+                          setSelectedPropertyId(propertyId);
+                          field.onChange(""); // Reset unit selection when property changes
+                        }}
+                      >
                         <FormControl>
                           <SelectTrigger data-testid="select-property">
                             <SelectValue placeholder="Select a property (optional)" />

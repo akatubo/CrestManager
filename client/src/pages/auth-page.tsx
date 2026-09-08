@@ -48,7 +48,7 @@ export default function AuthPage() {
       name: "",
       email: "",
       phone: "",
-      role: "tenant",
+      role: "property_manager",
       password: "",
       confirmPassword: "",
     },
@@ -71,7 +71,7 @@ export default function AuthPage() {
 
   const onRegister = (data: RegisterForm) => {
     const { confirmPassword, role: _role, ...registerData } = data;
-    registerMutation.mutate({ ...registerData, role: "tenant" }, {
+    registerMutation.mutate({ ...registerData, role: "property_manager" }, {
       onSuccess: () => {
         setLocation("/");
       },
@@ -219,7 +219,7 @@ export default function AuthPage() {
                       )}
                     </div>
 
-                    <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">Public accounts are created as tenant accounts. Contact management for an operational role.</p>
+                    <p className="rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">Public accounts are created as property manager accounts. Tenants and maintenance staff are invited by a manager or landlord and must complete identity verification.</p>
 
                     <div>
                       <Label htmlFor="register-password">Password</Label>

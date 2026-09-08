@@ -57,6 +57,7 @@ export interface IStorage {
   getTenants(): Promise<any[]>;
   getTenantsByManager(managerId: string): Promise<any[]>;
   getTenantsByOwner(ownerId: string): Promise<any[]>;
+  getTenantsInvitedBy(inviterId: string): Promise<any[]>;
 
   // Property methods
   getProperties(): Promise<Property[]>;
@@ -123,11 +124,13 @@ export interface IStorage {
   // Property ↔ maintenance-staff association methods
   getMaintenanceStaffByProperty(propertyId: string): Promise<User[]>;
   isStaffAssignedToProperty(propertyId: string, staffId: string): Promise<boolean>;
+  isStaffAssignedToAnyProperty(propertyIds: string[], staffId: string): Promise<boolean>;
   createPropertyStaffAssignment(
     propertyId: string,
     staffId: string,
     assignedBy: string | null,
   ): Promise<PropertyStaffAssignment>;
+  getPendingKycStaffForProperties(propertyIds: string[]): Promise<User[]>;
 
   // Payment methods
   getPayments(): Promise<Payment[]>;
@@ -216,6 +219,9 @@ export class DatabaseStorage implements IStorage {
       profilePhotoUrl: users.profilePhotoUrl,
       createdAt: users.createdAt,
       lastLogin: users.lastLogin,
+      kycStatus: users.kycStatus,
+      kycDocumentUrl: users.kycDocumentUrl,
+      kycRejectionReason: users.kycRejectionReason,
       unitId: units.id,
       unitNumber: units.unitNumber,
       floor: units.floor,
@@ -271,6 +277,21 @@ export class DatabaseStorage implements IStorage {
       .leftJoin(units, eq(users.id, units.currentTenantId))
       .leftJoin(properties, eq(units.propertyId, properties.id))
       .where(and(eq(users.role, "tenant"), eq(properties.ownerId, ownerId)))
+      .orderBy(desc(users.createdAt));
+  }
+
+  /**
+   * Tenants invited by this manager/landlord, regardless of unit assignment.
+   * Needed alongside getTenantsByManager/Owner because a tenant invited but
+   * not yet assigned a unit has no property association to scope through.
+   */
+  async getTenantsInvitedBy(inviterId: string): Promise<any[]> {
+    return await db
+      .select(this.tenantSelectShape())
+      .from(users)
+      .leftJoin(units, eq(users.id, units.currentTenantId))
+      .leftJoin(properties, eq(units.propertyId, properties.id))
+      .where(and(eq(users.role, "tenant"), eq(users.invitedBy, inviterId)))
       .orderBy(desc(users.createdAt));
   }
 
@@ -596,14 +617,28 @@ export class DatabaseStorage implements IStorage {
         .returning();
       if (!lease) throw new Error("Lease not found");
 
-      // On terminal transitions, release the unit if this lease is the occupant.
+      // On terminal transitions, release the unit if this lease is the occupant
+      // AND no other active/notice-period lease (e.g. a renewal) has since taken
+      // over the unit — otherwise we'd wrongly vacate a currently-housed tenant.
       if (lease.status === "terminated" || lease.status === "expired") {
         const [unit] = await tx.select().from(units).where(eq(units.id, lease.unitId));
         if (unit && unit.currentTenantId === lease.tenantId) {
-          await tx
-            .update(units)
-            .set({ currentTenantId: null, status: "vacant", leaseStart: null, leaseEnd: null })
-            .where(eq(units.id, lease.unitId));
+          const [stillOccupied] = await tx
+            .select()
+            .from(leases)
+            .where(
+              and(
+                eq(leases.unitId, lease.unitId),
+                inArray(leases.status, ["active", "notice_given"] as any),
+                ne(leases.id, leaseId),
+              ),
+            );
+          if (!stillOccupied) {
+            await tx
+              .update(units)
+              .set({ currentTenantId: null, status: "vacant", leaseStart: null, leaseEnd: null })
+              .where(eq(units.id, lease.unitId));
+          }
         }
       }
 
@@ -618,6 +653,9 @@ export class DatabaseStorage implements IStorage {
     unitLeaseStart?: Date | null;
     unitLeaseEnd?: Date | null;
   }): Promise<{ user: User; unit: Unit | null; lease: Lease | null }> {
+    if (input.lease && !input.unitId) {
+      throw new Error("A lease requires an associated unit");
+    }
     return await db.transaction(async (tx) => {
       const [user] = await tx.insert(users).values(input.tenant).returning();
 
@@ -812,6 +850,7 @@ export class DatabaseStorage implements IStorage {
         propertyId: r.maintenance_requests.propertyId,
         requestedBy: r.maintenance_requests.requestedBy,
         assignedTo: r.maintenance_requests.assignedTo,
+        assignedAt: r.maintenance_requests.assignedAt,
         title: r.maintenance_requests.title,
         description: r.maintenance_requests.description,
         category: r.maintenance_requests.category,
@@ -846,6 +885,7 @@ export class DatabaseStorage implements IStorage {
         propertyId: r.maintenance_requests.propertyId,
         requestedBy: r.maintenance_requests.requestedBy,
         assignedTo: r.maintenance_requests.assignedTo,
+        assignedAt: r.maintenance_requests.assignedAt,
         title: r.maintenance_requests.title,
         description: r.maintenance_requests.description,
         category: r.maintenance_requests.category,
@@ -922,6 +962,38 @@ export class DatabaseStorage implements IStorage {
       )
       .limit(1);
     return !!row;
+  }
+
+  /** Membership check across a set of properties (e.g. a reviewer's whole portfolio). */
+  async isStaffAssignedToAnyProperty(propertyIds: string[], staffId: string): Promise<boolean> {
+    if (propertyIds.length === 0) return false;
+    const [row] = await db
+      .select({ id: propertyStaffAssignments.id })
+      .from(propertyStaffAssignments)
+      .where(
+        and(
+          inArray(propertyStaffAssignments.propertyId, propertyIds),
+          eq(propertyStaffAssignments.staffId, staffId),
+        ),
+      )
+      .limit(1);
+    return !!row;
+  }
+
+  /** Maintenance staff with a pending KYC submission, across a reviewer's accessible properties. */
+  async getPendingKycStaffForProperties(propertyIds: string[]): Promise<User[]> {
+    if (propertyIds.length === 0) return [];
+    const rows = await db
+      .selectDistinctOn([users.id])
+      .from(propertyStaffAssignments)
+      .innerJoin(users, eq(propertyStaffAssignments.staffId, users.id))
+      .where(
+        and(
+          inArray(propertyStaffAssignments.propertyId, propertyIds),
+          eq(users.kycStatus, "pending"),
+        ),
+      );
+    return rows.map((r) => r.users);
   }
 
   /**
@@ -1176,11 +1248,11 @@ export class DatabaseStorage implements IStorage {
           .where(eq(properties.id, tenantUnit.propertyId))
           .limit(1);
 
-        // Get active lease
+        // Get active lease (notice_given still counts as occupying)
         const [activeLease] = await db
           .select()
           .from(leases)
-          .where(and(eq(leases.tenantId, userId), eq(leases.status, "active")))
+          .where(and(eq(leases.tenantId, userId), inArray(leases.status, ["active", "notice_given"] as any)))
           .orderBy(desc(leases.createdAt))
           .limit(1);
 
@@ -1236,7 +1308,7 @@ export class DatabaseStorage implements IStorage {
           .where(
             and(
               eq(maintenanceRequests.assignedTo, userId),
-              sql`DATE(${maintenanceRequests.createdAt}) = CURRENT_DATE`,
+              sql`DATE(${maintenanceRequests.assignedAt}) = CURRENT_DATE`,
             ),
           );
 
@@ -1441,6 +1513,8 @@ export class DatabaseStorage implements IStorage {
     // so we treat its effective exclusive end as endDate + 1 day.
     // ------------------------------------------------------------------
     const DAY_MS = 24 * 60 * 60 * 1000;
+    // Round accumulated currency totals to whole cents to avoid floating-point drift.
+    const round2 = (n: number): number => Math.round((n + Number.EPSILON) * 100) / 100;
     /**
      * Effective exclusive end instant of a lease.
      * - An endDate covers through the end of that calendar day (inclusive), so
@@ -1585,12 +1659,12 @@ export class DatabaseStorage implements IStorage {
 
       const theseUnits = allUnits.filter((u) => uSet.has(u.id));
       return {
-        collectedRent,
-        expectedRent,
-        outstandingBalance,
-        operatingExpenses,
-        maintenanceCosts,
-        netOperatingIncome: collectedRent - operatingExpenses - maintenanceCosts,
+        collectedRent: round2(collectedRent),
+        expectedRent: round2(expectedRent),
+        outstandingBalance: round2(outstandingBalance),
+        operatingExpenses: round2(operatingExpenses),
+        maintenanceCosts: round2(maintenanceCosts),
+        netOperatingIncome: round2(collectedRent - operatingExpenses - maintenanceCosts),
         totalUnits: theseUnits.length,
         occupiedUnits: occupiedUnitSet.size,
       };

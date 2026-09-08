@@ -35,13 +35,53 @@ export function sanitizeUser(user: SelectUser): Omit<SelectUser, "password"> {
   return safe;
 }
 
+/**
+ * Create an account on someone else's behalf (invited landlord or
+ * maintenance staff) with a random temporary password. There is no
+ * email-sending integration, so the plaintext password is returned once for
+ * the inviter to share manually.
+ */
+export async function createInvitedAccount(
+  role: "landlord" | "maintenance_staff",
+  name: string,
+  email: string,
+  invitedBy: string,
+): Promise<{ user: SelectUser; temporaryPassword: string }> {
+  const temporaryPassword = randomBytes(8).toString("hex");
+  const user = await storage.createUser({
+    name,
+    email,
+    phone: null,
+    profilePhotoUrl: null,
+    role,
+    password: await hashPassword(temporaryPassword),
+    invitedBy,
+  });
+  return { user, temporaryPassword };
+}
+
 /** Public registration input — only self-service identity fields are accepted. */
 const publicRegisterSchema = z.object({
   name: z.string().trim().min(1, "name is required"),
   email: z.string().trim().email("a valid email is required"),
   password: z.string().min(8, "password must be at least 8 characters"),
-  phone: z.string().trim().min(1).optional().nullable(),
-  profilePhotoUrl: z.string().trim().min(1).optional().nullable(),
+  phone: z.preprocess((v) => (v === "" ? undefined : v), z.string().trim().min(1).optional().nullable()),
+  profilePhotoUrl: z.preprocess((v) => (v === "" ? undefined : v), z.string().trim().min(1).optional().nullable()),
+});
+
+/** Self-service profile edit — identity/role/password are out of scope here. */
+const updateProfileSchema = z.object({
+  name: z.string().trim().min(1, "name is required").optional(),
+  phone: z.preprocess((v) => (v === "" ? undefined : v), z.string().trim().min(1).optional().nullable()),
+  emailNotifications: z.boolean().optional(),
+  smsNotifications: z.boolean().optional(),
+  maintenanceAlerts: z.boolean().optional(),
+  paymentReminders: z.boolean().optional(),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1, "current password is required"),
+  newPassword: z.string().min(8, "password must be at least 8 characters"),
 });
 
 export function setupAuth(app: Express) {
@@ -101,13 +141,16 @@ export function setupAuth(app: Express) {
         return res.status(400).json({ error: "User with this email already exists" });
       }
 
-      // Role is always forced to tenant for public self-service registration.
+      // Role is always forced to property_manager for public self-service
+      // registration. Tenants and maintenance staff are invited (and must
+      // complete KYC); landlords are created when a property manager links
+      // an owner's email while creating a property.
       const user = await storage.createUser({
         name: parsed.data.name,
         email: parsed.data.email,
         phone: parsed.data.phone ?? null,
         profilePhotoUrl: parsed.data.profilePhotoUrl ?? null,
-        role: "tenant",
+        role: "property_manager",
         password: await hashPassword(parsed.data.password),
       });
 
@@ -152,5 +195,44 @@ export function setupAuth(app: Express) {
   app.get("/api/user", (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
     res.json(sanitizeUser(req.user as SelectUser));
+  });
+
+  app.patch("/api/user", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      const parsed = updateProfileSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      const updates: Partial<SelectUser> = {};
+      if (parsed.data.name !== undefined) updates.name = parsed.data.name;
+      if ("phone" in parsed.data) updates.phone = parsed.data.phone ?? null;
+      if (parsed.data.emailNotifications !== undefined) updates.emailNotifications = parsed.data.emailNotifications;
+      if (parsed.data.smsNotifications !== undefined) updates.smsNotifications = parsed.data.smsNotifications;
+      if (parsed.data.maintenanceAlerts !== undefined) updates.maintenanceAlerts = parsed.data.maintenanceAlerts;
+      if (parsed.data.paymentReminders !== undefined) updates.paymentReminders = parsed.data.paymentReminders;
+
+      const updated = await storage.updateUser(req.user.id, updates);
+      res.json(sanitizeUser(updated));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.patch("/api/user/password", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      const parsed = changePasswordSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+
+      const user = await storage.getUser(req.user.id);
+      if (!user || !(await comparePasswords(parsed.data.currentPassword, user.password))) {
+        return res.status(400).json({ error: "Current password is incorrect" });
+      }
+
+      await storage.updateUser(user.id, { password: await hashPassword(parsed.data.newPassword) });
+      res.sendStatus(200);
+    } catch (error) {
+      next(error);
+    }
   });
 }

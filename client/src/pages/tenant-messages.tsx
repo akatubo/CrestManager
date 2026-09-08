@@ -63,7 +63,9 @@ export default function TenantMessages() {
   });
 
   const handleSendMessage = async () => {
-    if (!stats?.unit?.propertyId) {
+    const property = stats?.property;
+    const receiverId = property?.managerId || property?.ownerId;
+    if (!receiverId) {
       toast({
         title: "Error",
         description: "Unable to identify property manager. Please contact support.",
@@ -72,10 +74,8 @@ export default function TenantMessages() {
       return;
     }
 
-    // For now, we'll get the property owner ID from the property
-    // In a real app, you might have a way to get the property manager specifically
     const messageData = {
-      receiverId: "cb5a9d5f-4368-4182-818c-b5538e10c655", // Landlord ID for demo
+      receiverId,
       subject: subject.trim(),
       content: newMessage.trim(),
     };

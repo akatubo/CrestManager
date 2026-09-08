@@ -17,7 +17,14 @@ import { Building, Hotel, Home, KeyRound } from "lucide-react";
 
 const propertyFormSchema = insertPropertySchema.extend({
   ownerId: z.string().optional(),
-  ownerEmail: z.string().trim().email("Enter the property owner's exact email").optional(),
+  ownerEmail: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().trim().email("Enter the property owner's exact email").optional(),
+  ),
+  ownerName: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.string().trim().min(1).optional(),
+  ),
   location: z.object({
     lat: z.number(),
     lng: z.number(),
@@ -76,6 +83,7 @@ export default function AddProperty() {
       status: "active",
       ownerId: "",
       ownerEmail: "",
+      ownerName: "",
     },
   });
 
@@ -88,7 +96,9 @@ export default function AddProperty() {
       queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
       toast({
         title: "Property Created",
-        description: `${newProperty.name} has been added successfully.`,
+        description: newProperty.ownerTemporaryPassword
+          ? `${newProperty.name} has been added. Owner account created — share this one-time temporary password securely: ${newProperty.ownerTemporaryPassword}`
+          : `${newProperty.name} has been added successfully.`,
       });
       setLocation("/properties");
     },
@@ -165,27 +175,47 @@ export default function AddProperty() {
                 />
 
                 {user?.role === "property_manager" && (
-                  <FormField
-                    control={form.control}
-                    name="ownerEmail"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Property owner email</FormLabel>
-                        <FormControl>
-                          <Input
-                            type="email"
-                            autoComplete="off"
-                            placeholder="owner@example.com"
-                            {...field}
-                          />
-                        </FormControl>
-                        <p className="text-xs text-muted-foreground">
-                          Enter the exact email for an existing property-owner account. The platform does not expose a global owner directory.
-                        </p>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
+                  <>
+                    <FormField
+                      control={form.control}
+                      name="ownerEmail"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Property owner email</FormLabel>
+                          <FormControl>
+                            <Input
+                              type="email"
+                              autoComplete="off"
+                              placeholder="owner@example.com"
+                              {...field}
+                            />
+                          </FormControl>
+                          <p className="text-xs text-muted-foreground">
+                            If an owner account already exists for this email, the property links to it. Otherwise a new owner account is created and invited.
+                          </p>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+
+                    <FormField
+                      control={form.control}
+                      name="ownerName"
+                      render={({ field }) => (
+                        <FormItem>
+                          <FormLabel>Property owner name</FormLabel>
+                          <FormControl>
+                            <Input
+                              autoComplete="off"
+                              placeholder="Only needed when inviting a new owner"
+                              {...field}
+                            />
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      )}
+                    />
+                  </>
                 )}
 
                 <FormField

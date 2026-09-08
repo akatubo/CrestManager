@@ -14,6 +14,21 @@ export const users = pgTable("users", {
   profilePhotoUrl: text("profile_photo_url"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   lastLogin: timestamp("last_login"),
+  emailNotifications: boolean("email_notifications").default(true).notNull(),
+  smsNotifications: boolean("sms_notifications").default(false).notNull(),
+  maintenanceAlerts: boolean("maintenance_alerts").default(true).notNull(),
+  paymentReminders: boolean("payment_reminders").default(true).notNull(),
+  kycStatus: text("kyc_status", {
+    enum: ["not_submitted", "pending", "approved", "rejected"],
+  }).default("not_submitted").notNull(),
+  kycDocumentUrl: text("kyc_document_url"),
+  kycSubmittedAt: timestamp("kyc_submitted_at"),
+  kycReviewedAt: timestamp("kyc_reviewed_at"),
+  kycReviewedBy: varchar("kyc_reviewed_by"), // self-reference to users.id, omitted like leases.renewalOfLeaseId
+  kycRejectionReason: text("kyc_rejection_reason"),
+  // Who invited this account (tenant or maintenance staff), so KYC review
+  // scoping still works before any property/unit/roster association exists.
+  invitedBy: varchar("invited_by"),
 });
 
 // Properties table
@@ -120,6 +135,7 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   propertyId: varchar("property_id").references(() => properties.id).notNull(),
   requestedBy: varchar("requested_by").references(() => users.id).notNull(),
   assignedTo: varchar("assigned_to").references(() => users.id),
+  assignedAt: timestamp("assigned_at"),
   title: text("title").notNull(),
   description: text("description").notNull(),
   category: text("category").notNull(),
@@ -416,10 +432,13 @@ const positiveMoneySchema = z.string().refine(
   "amount must be greater than zero",
 );
 
-const optionalNonNegativeMoneySchema = z.string().refine(
-  (value) => Number.isFinite(Number(value)) && Number(value) >= 0,
-  "amount cannot be negative",
-).optional().nullable();
+const optionalNonNegativeMoneySchema = z.preprocess(
+  (value) => (value === "" ? undefined : value),
+  z.string().refine(
+    (value) => Number.isFinite(Number(value)) && Number(value) >= 0,
+    "amount cannot be negative",
+  ).optional().nullable(),
+);
 
 /**
  * Parse an incoming ISO JSON date string (or Date) into a Date, rejecting
@@ -536,6 +555,15 @@ export const updatePaymentSchema = z.object({
   dueDate: isoDateSchema.nullable(),
 });
 
+export const kycSubmitSchema = z.object({
+  documentUrl: z.string().trim().min(1, "a document is required"),
+});
+
+export const kycReviewSchema = z.object({
+  approve: z.boolean(),
+  reason: z.string().trim().optional(),
+});
+
 export const insertExpenseSchema = createInsertSchema(expenses)
   .omit({
     id: true,
@@ -564,9 +592,14 @@ export const insertPropertyStaffAssignmentSchema = createInsertSchema(propertySt
   createdAt: true,
 });
 
-/** Payload for POST /api/properties/:propertyId/maintenance-staff (exact email). */
+/**
+ * Payload for POST /api/properties/:propertyId/maintenance-staff. `name` is
+ * only used if a new maintenance_staff account needs to be created for the
+ * given email — ignored when linking an existing account.
+ */
 export const addPropertyStaffSchema = z.object({
   email: z.string().trim().email("a valid staff email is required"),
+  name: z.string().trim().min(1).optional(),
 });
 
 // ============================================================

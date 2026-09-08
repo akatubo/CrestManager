@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
@@ -9,6 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
+import { apiRequest, queryClient } from "@/lib/queryClient";
 import { 
   User, 
   Bell, 
@@ -25,31 +27,106 @@ import {
 export default function LandlordSettings() {
   const { user, logoutMutation } = useAuth();
   const { toast } = useToast();
-  const [emailNotifications, setEmailNotifications] = useState(true);
-  const [smsNotifications, setSmsNotifications] = useState(false);
-  const [maintenanceAlerts, setMaintenanceAlerts] = useState(true);
-  const [paymentReminders, setPaymentReminders] = useState(true);
+  const [emailNotifications, setEmailNotifications] = useState(user?.emailNotifications ?? true);
+  const [smsNotifications, setSmsNotifications] = useState(user?.smsNotifications ?? false);
+  const [maintenanceAlerts, setMaintenanceAlerts] = useState(user?.maintenanceAlerts ?? true);
+  const [paymentReminders, setPaymentReminders] = useState(user?.paymentReminders ?? true);
 
-  const handleSaveProfile = () => {
-    toast({
-      title: "Profile Updated",
-      description: "Your profile information has been saved successfully.",
-    });
-  };
+  const [name, setName] = useState(user?.name || "");
+  const [phone, setPhone] = useState(user?.phone || "");
+  useEffect(() => {
+    setName(user?.name || "");
+    setPhone(user?.phone || "");
+    setEmailNotifications(user?.emailNotifications ?? true);
+    setSmsNotifications(user?.smsNotifications ?? false);
+    setMaintenanceAlerts(user?.maintenanceAlerts ?? true);
+    setPaymentReminders(user?.paymentReminders ?? true);
+  }, [
+    user?.name,
+    user?.phone,
+    user?.emailNotifications,
+    user?.smsNotifications,
+    user?.maintenanceAlerts,
+    user?.paymentReminders,
+  ]);
 
-  const handleSaveNotifications = () => {
-    toast({
-      title: "Notification Settings Updated",
-      description: "Your notification preferences have been saved.",
-    });
-  };
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
 
-  const handleChangePassword = () => {
-    toast({
-      title: "Password Change Requested",
-      description: "Please check your email for password reset instructions.",
-    });
-  };
+  const { data: stats } = useQuery<any>({ queryKey: ["/api/dashboard/stats"] });
+
+  const saveProfileMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PATCH", "/api/user", { name, phone });
+      return res.json();
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["/api/user"], updated);
+      toast({
+        title: "Profile Updated",
+        description: "Your profile information has been saved successfully.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to update profile",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const saveNotificationsMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("PATCH", "/api/user", {
+        emailNotifications,
+        smsNotifications,
+        maintenanceAlerts,
+        paymentReminders,
+      });
+      return res.json();
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["/api/user"], updated);
+      toast({
+        title: "Notification Settings Updated",
+        description: "Your notification preferences have been saved.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to update notification settings",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+
+  const changePasswordMutation = useMutation({
+    mutationFn: async () => {
+      if (newPassword !== confirmNewPassword) {
+        throw new Error("New password and confirmation do not match");
+      }
+      await apiRequest("PATCH", "/api/user/password", { currentPassword, newPassword });
+    },
+    onSuccess: () => {
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmNewPassword("");
+      toast({
+        title: "Password Changed",
+        description: "Your password has been updated successfully.",
+      });
+    },
+    onError: (error: Error) => {
+      toast({
+        title: "Failed to change password",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
 
   return (
     <div className="app-container">
@@ -83,41 +160,42 @@ export default function LandlordSettings() {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <Label htmlFor="name">Full Name</Label>
-                <Input 
-                  id="name" 
-                  defaultValue={user?.name || ""} 
+                <Input
+                  id="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
                   placeholder="Enter your full name"
                 />
               </div>
               <div>
                 <Label htmlFor="phone">Phone Number</Label>
-                <Input 
-                  id="phone" 
-                  defaultValue={user?.phone || ""} 
+                <Input
+                  id="phone"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
                   placeholder="Enter phone number"
                 />
               </div>
             </div>
             <div>
               <Label htmlFor="email">Email Address</Label>
-              <Input 
-                id="email" 
-                type="email" 
-                defaultValue={user?.email || ""} 
-                placeholder="Enter email address"
+              <Input
+                id="email"
+                type="email"
+                defaultValue={user?.email || ""}
+                disabled
               />
+              <p className="mt-1 text-xs text-muted-foreground">
+                Contact support to change the email address on your account.
+              </p>
             </div>
-            <div>
-              <Label htmlFor="address">Mailing Address</Label>
-              <Input 
-                id="address" 
-                defaultValue="" 
-                placeholder="Enter your mailing address"
-              />
-            </div>
-            <Button onClick={handleSaveProfile} className="bg-landlord text-white hover:bg-purple-700">
+            <Button
+              onClick={() => saveProfileMutation.mutate()}
+              disabled={saveProfileMutation.isPending}
+              className="bg-landlord text-white hover:bg-purple-700"
+            >
               <Check className="w-4 h-4 mr-2" />
-              Save Profile
+              {saveProfileMutation.isPending ? "Saving..." : "Save Profile"}
             </Button>
           </CardContent>
         </Card>
@@ -187,9 +265,14 @@ export default function LandlordSettings() {
               />
             </div>
 
-            <Button onClick={handleSaveNotifications} variant="outline" className="w-full">
+            <Button
+              onClick={() => saveNotificationsMutation.mutate()}
+              disabled={saveNotificationsMutation.isPending}
+              variant="outline"
+              className="w-full"
+            >
               <Check className="w-4 h-4 mr-2" />
-              Save Notification Settings
+              {saveNotificationsMutation.isPending ? "Saving..." : "Save Notification Settings"}
             </Button>
           </CardContent>
         </Card>
@@ -203,7 +286,7 @@ export default function LandlordSettings() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="flex items-center justify-between p-3 rounded-lg border">
+            <div className="p-3 rounded-lg border space-y-3">
               <div className="flex items-center">
                 <Key className="w-5 h-5 text-gray-600 mr-3" />
                 <div>
@@ -211,8 +294,36 @@ export default function LandlordSettings() {
                   <p className="text-sm text-gray-500">Update your account password</p>
                 </div>
               </div>
-              <Button variant="outline" size="sm" onClick={handleChangePassword}>
-                Change
+              <Input
+                type="password"
+                placeholder="Current password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+              />
+              <Input
+                type="password"
+                placeholder="New password (min. 8 characters)"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+              />
+              <Input
+                type="password"
+                placeholder="Confirm new password"
+                value={confirmNewPassword}
+                onChange={(e) => setConfirmNewPassword(e.target.value)}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  changePasswordMutation.isPending ||
+                  !currentPassword ||
+                  !newPassword ||
+                  !confirmNewPassword
+                }
+                onClick={() => changePasswordMutation.mutate()}
+              >
+                {changePasswordMutation.isPending ? "Changing..." : "Change Password"}
               </Button>
             </div>
 
@@ -244,7 +355,11 @@ export default function LandlordSettings() {
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-600">Member Since</span>
-              <span className="text-gray-900">January 2024</span>
+              <span className="text-gray-900">
+                {user?.createdAt
+                  ? new Date(user.createdAt).toLocaleDateString("en-US", { month: "long", year: "numeric" })
+                  : "—"}
+              </span>
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-600">Account Status</span>
@@ -252,7 +367,9 @@ export default function LandlordSettings() {
             </div>
             <div className="flex justify-between items-center">
               <span className="text-gray-600">Properties Owned</span>
-              <span className="text-gray-900">0 properties</span>
+              <span className="text-gray-900">
+                {stats?.totalProperties ?? 0} {stats?.totalProperties === 1 ? "property" : "properties"}
+              </span>
             </div>
           </CardContent>
         </Card>
