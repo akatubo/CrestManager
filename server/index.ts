@@ -73,8 +73,9 @@ async function start() {
   });
 }
 
-// Importing this module is intentionally side-effect free so Supertest can use
-// the real route stack without opening a production listener.
-if (process.env.VITEST !== "true") {
+// Importing this module is intentionally side-effect free so Supertest (and
+// the Vercel serverless entry point in api/index.ts) can use the real route
+// stack without opening a production listener.
+if (process.env.VITEST !== "true" && process.env.VERCEL !== "1") {
   void start();
 }

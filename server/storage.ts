@@ -41,11 +41,9 @@ import { db } from "./db";
 import { eq, and, desc, count, sql, inArray, ne } from "drizzle-orm";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
-import MemoryStore from "memorystore";
 import { pool } from "./db";
 
-const _PostgresSessionStore = connectPg(session);
-const MemorySessionStore = MemoryStore(session);
+const PostgresSessionStore = connectPg(session);
 
 export interface IStorage {
   // User methods
@@ -171,8 +169,9 @@ export class DatabaseStorage implements IStorage {
   sessionStore: session.Store;
 
   constructor() {
-    this.sessionStore = new MemorySessionStore({
-      checkPeriod: 86400000,
+    this.sessionStore = new PostgresSessionStore({
+      pool,
+      createTableIfMissing: true,
     });
   }
 

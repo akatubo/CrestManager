@@ -5,6 +5,8 @@ import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./a
 import { sendInviteEmail } from "./email";
 import multer from "multer";
 import path from "path";
+import fs from "fs";
+import { put as putBlob } from "@vercel/blob";
 import {
   insertPropertySchema,
   updatePropertySchema,
@@ -28,9 +30,10 @@ import {
 import { z } from "zod";
 import { randomBytes } from "crypto";
 
-// Configure multer for file uploads
+// Configure multer for file uploads — buffered in memory so the handler can
+// route the bytes to either Vercel Blob or local disk (see POST /api/upload).
 const upload = multer({
-  dest: "uploads/",
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 5 * 1024 * 1024, // 5MB limit
   },
@@ -1654,13 +1657,34 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ------------------------------------------------------------
   // FILE UPLOAD — protected + auth-gated
+  // Stores to Vercel Blob when BLOB_READ_WRITE_TOKEN is set (Vercel
+  // deployments), otherwise falls back to local disk (Replit/local dev).
   // ------------------------------------------------------------
   app.post("/api/upload", (req, res, next) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    upload.single("file")(req, res, (err) => {
+    upload.single("file")(req, res, async (err) => {
       if (err) return res.status(400).json({ error: err.message });
       if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-      res.json({ filename: req.file.filename, path: `/uploads/${req.file.filename}` });
+
+      try {
+        const ext = path.extname(req.file.originalname);
+        const filename = `${randomBytes(16).toString("hex")}${ext}`;
+
+        if (process.env.BLOB_READ_WRITE_TOKEN) {
+          const blob = await putBlob(filename, req.file.buffer, {
+            access: "public",
+            contentType: req.file.mimetype,
+          });
+          return res.json({ filename: blob.pathname, path: blob.url });
+        }
+
+        const uploadsDir = path.resolve(import.meta.dirname, "..", "uploads");
+        await fs.promises.mkdir(uploadsDir, { recursive: true });
+        await fs.promises.writeFile(path.join(uploadsDir, filename), req.file.buffer);
+        res.json({ filename, path: `/uploads/${filename}` });
+      } catch (error) {
+        next(error);
+      }
     });
   });
 

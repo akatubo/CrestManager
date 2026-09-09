@@ -12,13 +12,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { FileUpload } from "@/components/ui/file-upload";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import { uploadPhoto } from "@/lib/upload-photo";
 
 export default function SubmitMaintenance() {
   const [, setLocation] = useLocation(); const { toast } = useToast(); const qc = useQueryClient();
   const stats = useQuery<any>({ queryKey: ["/api/dashboard/stats"] }); const [files,setFiles]=useState<File[]>([]);
   const [form,setForm]=useState({title:"",description:"",category:"",priority:"medium",location:""});
   const [error,setError]=useState("");
-  const mutation=useMutation({mutationFn:async()=>{if(!stats.data?.unit?.id) throw new Error("Your unit is not linked to this account.");if(!form.title||!form.description||!form.category||!form.location) throw new Error("Complete all required fields.");let photos:string[]=[];for(const file of files){const body=new FormData();body.append("file",file);const r=await fetch("/api/upload",{method:"POST",body,credentials:"include"});if(!r.ok)throw new Error("A photo could not be uploaded.");const result=await r.json();const uploaded=String(result.url||result.path||result.filename||"");photos.push(uploaded.startsWith("/")?uploaded:`/${uploaded.replace(/^\/+/,"")}`);}return apiRequest("POST","/api/maintenance",{...form,unitId:stats.data.unit.id,propertyId:stats.data.unit.propertyId,photos});},onSuccess:()=>{qc.invalidateQueries({queryKey:["/api/maintenance"]});toast({title:"Request submitted",description:"Your property team has been notified."});setLocation("/tenant");},onError:(e:Error)=>setError(e.message)});
+  const mutation=useMutation({mutationFn:async()=>{if(!stats.data?.unit?.id) throw new Error("Your unit is not linked to this account.");if(!form.title||!form.description||!form.category||!form.location) throw new Error("Complete all required fields.");const photos=await Promise.all(files.map(uploadPhoto));return apiRequest("POST","/api/maintenance",{...form,unitId:stats.data.unit.id,propertyId:stats.data.unit.propertyId,photos});},onSuccess:()=>{qc.invalidateQueries({queryKey:["/api/maintenance"]});toast({title:"Request submitted",description:"Your property team has been notified."});setLocation("/tenant");},onError:(e:Error)=>setError(e.message)});
   const update=(key:string,value:string)=>setForm(v=>({...v,[key]:value}));
   return <div className="app-container"><Header title="Submit a repair" subtitle="Tell us what needs attention" showBack bgColor="bg-tenant"/><main className="p-4 sm:p-6 pb-8 max-w-2xl mx-auto"><form onSubmit={e=>{e.preventDefault();setError("");mutation.mutate()}} className="space-y-4">
     {error&&<div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
