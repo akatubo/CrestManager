@@ -31,4 +31,10 @@ const poolConfig: PoolConfig = {
 };
 
 export const pool = new Pool(poolConfig);
+// Required by pg: without a listener, an error on an idle client (e.g. a
+// pooled/serverless connection dropped server-side) throws an uncaught
+// exception that crashes the whole process instead of just failing a query.
+pool.on("error", (err) => {
+  console.error("Unexpected error on idle Postgres client", err);
+});
 export const db = drizzle(pool, { schema });
