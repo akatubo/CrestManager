@@ -41,6 +41,7 @@ export const properties = pgTable("properties", {
   address: text("address").notNull(),
   region: text("region").notNull(),
   location: jsonb("location").$type<{ lat: number; lng: number }>(),
+  photoUrls: jsonb("photo_urls").$type<string[]>(),
   ownerId: varchar("owner_id").references(() => users.id).notNull(),
   managerId: varchar("manager_id").references(() => users.id),
   status: text("status", { enum: ["active", "inactive", "under_maintenance"] }).default("active").notNull(),
@@ -465,11 +466,15 @@ export const insertUserSchema = createInsertSchema(users).omit({
   lastLogin: true,
 });
 
-export const insertPropertySchema = createInsertSchema(properties).omit({
-  id: true,
-  createdAt: true,
-  updatedAt: true,
-});
+export const insertPropertySchema = createInsertSchema(properties)
+  .omit({
+    id: true,
+    createdAt: true,
+    updatedAt: true,
+  })
+  .extend({
+    photoUrls: z.array(z.string().trim().min(1)).max(10).optional().nullable(),
+  });
 
 export const updatePropertySchema = insertPropertySchema.partial();
 

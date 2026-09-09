@@ -36,6 +36,13 @@ export function PropertyCard({ property }: PropertyCardProps) {
 
   return (
     <div className="bg-white rounded-lg p-4 shadow-sm border hover:shadow-md transition-shadow cursor-pointer">
+      {property.photoUrls && property.photoUrls.length > 0 && (
+        <img
+          src={property.photoUrls[0]}
+          alt={property.name}
+          className="mb-3 h-24 w-full rounded-md object-cover"
+        />
+      )}
       <div className="flex items-start justify-between mb-3">
         <div className="flex-1">
           <h3 className="font-semibold text-gray-900">{property.name}</h3>

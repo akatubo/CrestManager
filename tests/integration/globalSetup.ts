@@ -155,6 +155,7 @@ export default async function setup() {
         "0001_lease_lifecycle_expenses_maintenance_extensions.sql",
         "0002_property_staff_assignments.sql",
         "0003_payment_period_uniqueness.sql",
+        "0004_property_photos.sql",
       ]) {
         await migrationPool.query(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
       }

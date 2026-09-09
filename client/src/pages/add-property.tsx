@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { useLocation } from "wouter";
@@ -7,10 +8,13 @@ import { z } from "zod";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { FileUpload } from "@/components/ui/file-upload";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { uploadPhoto } from "@/lib/upload-photo";
 import { useToast } from "@/hooks/use-toast";
 import { insertPropertySchema } from "@shared/schema";
 import { Building, Hotel, Home, KeyRound } from "lucide-react";
@@ -73,6 +77,7 @@ export default function AddProperty() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
   const { toast } = useToast();
+  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const form = useForm<PropertyFormData>({
     resolver: zodResolver(propertyFormSchema),
     defaultValues: {
@@ -89,16 +94,19 @@ export default function AddProperty() {
 
   const createPropertyMutation = useMutation({
     mutationFn: async (data: PropertyFormData) => {
-      const res = await apiRequest("POST", "/api/properties", data);
+      const photoUrls = await Promise.all(photoFiles.map(uploadPhoto));
+      const res = await apiRequest("POST", "/api/properties", { ...data, photoUrls });
       return res.json();
     },
     onSuccess: (newProperty) => {
       queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
       toast({
         title: "Property Created",
-        description: newProperty.ownerTemporaryPassword
-          ? `${newProperty.name} has been added. Owner account created — share this one-time temporary password securely: ${newProperty.ownerTemporaryPassword}`
-          : `${newProperty.name} has been added successfully.`,
+        description: !newProperty.ownerTemporaryPassword
+          ? `${newProperty.name} has been added successfully.`
+          : newProperty.ownerInviteEmailSent
+            ? `${newProperty.name} has been added. An invitation email was sent to the new owner account.`
+            : `${newProperty.name} has been added. Owner account created — share this one-time temporary password securely: ${newProperty.ownerTemporaryPassword}`,
       });
       setLocation("/properties");
     },
@@ -302,6 +310,14 @@ export default function AddProperty() {
                     </FormItem>
                   )}
                 />
+
+                <div>
+                  <Label>Photos (optional)</Label>
+                  <FileUpload onFileUpload={(newFiles) => setPhotoFiles((prev) => [...prev, ...newFiles])} acceptedFileTypes="image/*" maxFiles={10} maxFileSize={5 * 1024 * 1024} />
+                  <p className="text-xs text-muted-foreground mt-2">
+                    {photoFiles.length} photo{photoFiles.length === 1 ? "" : "s"} selected · max 5 MB each
+                  </p>
+                </div>
 
                 <div className="flex space-x-3 pt-4">
                   <Button

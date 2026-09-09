@@ -77,6 +77,7 @@ export default function AddTenant() {
       return response.json() as Promise<{
         user: { id: string; name: string; email: string };
         temporaryPassword: string;
+        inviteEmailSent: boolean;
       }>;
     },
     onSuccess: (result) => {
@@ -84,7 +85,9 @@ export default function AddTenant() {
       queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
       toast({
         title: "Tenant created",
-        description: `Share this one-time temporary password securely: ${result.temporaryPassword}`,
+        description: result.inviteEmailSent
+          ? "An invitation email was sent to the new tenant account."
+          : `Share this one-time temporary password securely: ${result.temporaryPassword}`,
       });
       setLocation("/tenants");
     },

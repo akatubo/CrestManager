@@ -2,6 +2,7 @@ import express, { type Express } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage";
 import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./auth";
+import { sendInviteEmail } from "./email";
 import multer from "multer";
 import path from "path";
 import {
@@ -224,6 +225,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let ownerId = req.user.id;
       let ownerTemporaryPassword: string | undefined;
+      let invitedOwner: { name: string; email: string } | undefined;
       if (req.user.role === "property_manager") {
         const ownerEmail = z.string().trim().email().safeParse(req.body.ownerEmail);
         if (!ownerEmail.success) {
@@ -250,6 +252,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           const invited = await createInvitedAccount("landlord", ownerName.data, ownerEmail.data, req.user.id);
           ownerId = invited.user.id;
           ownerTemporaryPassword = invited.temporaryPassword;
+          invitedOwner = { name: ownerName.data, email: ownerEmail.data };
         }
       }
 
@@ -274,7 +277,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const property = await storage.createProperty(parsed.data);
-      res.status(201).json({ ...property, ownerTemporaryPassword });
+
+      let ownerInviteEmailSent = false;
+      if (invitedOwner && ownerTemporaryPassword) {
+        const result = await sendInviteEmail({
+          to: invitedOwner.email,
+          name: invitedOwner.name,
+          role: "landlord",
+          temporaryPassword: ownerTemporaryPassword,
+          invitedByName: req.user.name,
+          propertyName: property.name,
+        });
+        ownerInviteEmailSent = result.sent;
+      }
+
+      res.status(201).json({ ...property, ownerTemporaryPassword, ownerInviteEmailSent });
     } catch (error) {
       next(error);
     }
@@ -1507,10 +1524,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         throw e;
       }
 
+      let propertyName: string | undefined;
+      if (selectedUnit) {
+        const property = await storage.getProperty(selectedUnit.propertyId);
+        propertyName = property?.name;
+      }
+      const { sent: inviteEmailSent } = await sendInviteEmail({
+        to: email,
+        name,
+        role: "tenant",
+        temporaryPassword: plainPassword,
+        invitedByName: req.user.name,
+        propertyName,
+      });
+
       // Return sanitized user + temp password metadata (never store plaintext)
       res.status(201).json({
         user: sanitizeUser(result.user),
         temporaryPassword: plainPassword, // caller should send to tenant securely
+        inviteEmailSent,
         unit: result.unit,
         lease: result.lease,
       });
@@ -1588,7 +1620,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         isRead: false,
       });
 
-      res.status(201).json({ assignment, staff: sanitizeUser(staffUser), temporaryPassword });
+      let inviteEmailSent = false;
+      if (temporaryPassword) {
+        const result = await sendInviteEmail({
+          to: staffUser.email,
+          name: staffUser.name,
+          role: "maintenance_staff",
+          temporaryPassword,
+          invitedByName: req.user.name,
+          propertyName: property?.name,
+        });
+        inviteEmailSent = result.sent;
+      }
+
+      res.status(201).json({ assignment, staff: sanitizeUser(staffUser), temporaryPassword, inviteEmailSent });
     } catch (error) {
       next(error);
     }

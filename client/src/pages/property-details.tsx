@@ -10,9 +10,11 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { FileUpload } from "@/components/ui/file-upload";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
-import { MapPin, Edit, Plus, Users, Home, Wrench, Hotel, KeyRound } from "lucide-react";
+import { uploadPhoto } from "@/lib/upload-photo";
+import { MapPin, Edit, Plus, Users, Home, Wrench, Hotel, KeyRound, X } from "lucide-react";
 import type { Property, Unit } from "@shared/schema";
 import type { MaintenanceRequest } from "@shared/schema";
 
@@ -23,6 +25,7 @@ export default function PropertyDetails() {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ name: "", address: "", region: "", description: "", status: "active" });
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
 
   const { data: property, isLoading: propertyLoading } = useQuery<Property>({
     queryKey: ["/api/properties", id],
@@ -47,6 +50,36 @@ export default function PropertyDetails() {
     },
     onError: (error: Error) => toast({ title: "Could not update property", description: error.message, variant: "destructive" }),
   });
+
+  const updatePhotosMutation = useMutation({
+    mutationFn: async (photoUrls: string[]) => {
+      const response = await apiRequest("PATCH", `/api/properties/${id}`, { photoUrls });
+      try { return await response.json(); } catch { return null; }
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/properties", id] });
+      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
+    },
+    onError: (error: Error) => toast({ title: "Could not update photos", description: error.message, variant: "destructive" }),
+  });
+
+  const handleAddPhotos = async (files: File[]) => {
+    if (!property) return;
+    setUploadingPhotos(true);
+    try {
+      const newUrls = await Promise.all(files.map(uploadPhoto));
+      await updatePhotosMutation.mutateAsync([...(property.photoUrls || []), ...newUrls]);
+    } catch (error: any) {
+      toast({ title: "Could not upload photo", description: error.message, variant: "destructive" });
+    } finally {
+      setUploadingPhotos(false);
+    }
+  };
+
+  const handleRemovePhoto = (url: string) => {
+    if (!property) return;
+    updatePhotosMutation.mutate((property.photoUrls || []).filter((existing) => existing !== url));
+  };
 
   if (propertyLoading || unitsLoading) {
     return (
@@ -150,9 +183,17 @@ export default function PropertyDetails() {
         {/* Property Header */}
         <Card className="mb-4">
           <CardContent className="p-4">
-            <div className="mb-4 flex h-32 items-end rounded-lg bg-[linear-gradient(135deg,var(--primary),var(--secondary))] p-4">
-              <PropertyTypeIcon className="h-9 w-9 text-white/90" aria-hidden="true" />
-            </div>
+            {property.photoUrls && property.photoUrls.length > 0 ? (
+              <img
+                src={property.photoUrls[0]}
+                alt={property.name}
+                className="mb-4 h-32 w-full rounded-lg object-cover"
+              />
+            ) : (
+              <div className="mb-4 flex h-32 items-end rounded-lg bg-[linear-gradient(135deg,var(--primary),var(--secondary))] p-4">
+                <PropertyTypeIcon className="h-9 w-9 text-white/90" aria-hidden="true" />
+              </div>
+            )}
             
             <h2 className="text-xl font-bold text-gray-900 mb-2">{property.name}</h2>
             <p className="text-gray-600 mb-3">{property.address}</p>
@@ -187,6 +228,33 @@ export default function PropertyDetails() {
                 <div><Label htmlFor="property-status">Status</Label><select id="property-status" className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={draft.status} onChange={(event) => setDraft({ ...draft, status: event.target.value })}><option value="active">Active</option><option value="inactive">Inactive</option><option value="under_maintenance">Under maintenance</option></select></div>
                 <div className="flex items-end"><Button disabled={!draft.name || !draft.address || !draft.region || saveProperty.isPending} onClick={() => saveProperty.mutate()}>{saveProperty.isPending ? "Saving…" : "Save property changes"}</Button></div>
               </div>}
+            </CardContent>
+          </Card>
+        )}
+        {(user?.role === "property_manager" || user?.role === "landlord") && (
+          <Card className="mb-4">
+            <CardContent className="p-4">
+              <h3 className="mb-3 font-semibold">Photos</h3>
+              {property.photoUrls && property.photoUrls.length > 0 && (
+                <div className="mb-3 grid grid-cols-3 gap-2">
+                  {property.photoUrls.map((url) => (
+                    <div key={url} className="group relative">
+                      <img src={url} alt="Property" className="h-20 w-full rounded-md object-cover" />
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePhoto(url)}
+                        disabled={updatePhotosMutation.isPending}
+                        className="absolute right-1 top-1 rounded-full bg-black/60 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"
+                        aria-label="Remove photo"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <FileUpload onFileUpload={handleAddPhotos} acceptedFileTypes="image/*" maxFiles={10} maxFileSize={5 * 1024 * 1024} />
+              {uploadingPhotos && <p className="mt-2 text-xs text-muted-foreground">Uploading…</p>}
             </CardContent>
           </Card>
         )}

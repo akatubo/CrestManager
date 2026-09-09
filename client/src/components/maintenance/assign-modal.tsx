@@ -78,9 +78,11 @@ export function AssignModal({ request, children }: AssignModalProps) {
       queryClient.invalidateQueries({ queryKey: staffKey });
       toast({
         title: result?.temporaryPassword ? "Staff invited" : "Staff linked",
-        description: result?.temporaryPassword
-          ? `Account created — share this one-time temporary password securely: ${result.temporaryPassword}`
-          : "The staff account is now eligible for this property.",
+        description: !result?.temporaryPassword
+          ? "The staff account is now eligible for this property."
+          : result.inviteEmailSent
+            ? "Account created — an invitation email was sent to the new staff account."
+            : `Account created — share this one-time temporary password securely: ${result.temporaryPassword}`,
       });
     },
     onError: (error: any) => {
