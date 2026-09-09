@@ -1657,8 +1657,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   // ------------------------------------------------------------
   // FILE UPLOAD — protected + auth-gated
-  // Stores to Vercel Blob when BLOB_READ_WRITE_TOKEN is set (Vercel
-  // deployments), otherwise falls back to local disk (Replit/local dev).
+  // Stores to Vercel Blob when a store is connected (Vercel deployments —
+  // either OIDC via BLOB_STORE_ID, or the static BLOB_READ_WRITE_TOKEN),
+  // otherwise falls back to local disk (Replit/local dev).
   // ------------------------------------------------------------
   app.post("/api/upload", (req, res, next) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
@@ -1670,7 +1671,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const ext = path.extname(req.file.originalname);
         const filename = `${randomBytes(16).toString("hex")}${ext}`;
 
-        if (process.env.BLOB_READ_WRITE_TOKEN) {
+        if (process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN) {
           const blob = await putBlob(filename, req.file.buffer, {
             access: "public",
             contentType: req.file.mimetype,
