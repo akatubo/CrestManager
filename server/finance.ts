@@ -7,10 +7,10 @@ import {
 } from "../shared/schema.js";
 import { fromKobo, lagosDate, percentOf, scaleKobo, toKobo } from "../shared/rent.js";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-type Party = "manager" | "landlord";
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Party = "manager" | "landlord";
 const ZERO = BigInt(0);
-const sum = (values: bigint[]) => values.reduce((total, value) => total + value, ZERO);
+export const sum = (values: bigint[]) => values.reduce((total, value) => total + value, ZERO);
 
 /** A refusal whose message is written for the person using the app. */
 export class FinanceError extends Error {
@@ -132,9 +132,16 @@ export async function decideAgreement(user: User, id: string, confirm: boolean) 
  * agreements only affect later leases. A new manager brings new terms.
  */
 async function termsForLease(tx: Tx, lease: Lease | undefined, property: { ownerId: string; managerId: string | null }) {
+  const terms = await currentTerms(tx, lease?.agreementId, property);
+  if (terms && lease && terms.id !== lease.agreementId) await tx.update(leases).set({ agreementId: terms.id }).where(eq(leases.id, lease.id));
+  return terms;
+}
+
+/** The terms already fixed for a lease or booking, or else those in force today. */
+export async function currentTerms(tx: Tx, fixedId: string | null | undefined, property: { ownerId: string; managerId: string | null }) {
   if (!property.managerId) return undefined;
-  if (lease?.agreementId) {
-    const [agreement] = await tx.select().from(managementAgreements).where(eq(managementAgreements.id, lease.agreementId));
+  if (fixedId) {
+    const [agreement] = await tx.select().from(managementAgreements).where(eq(managementAgreements.id, fixedId));
     if (agreement?.managerId === property.managerId && agreement.landlordId === property.ownerId) return agreement;
   }
   const [current] = await tx.select().from(managementAgreements)
@@ -143,7 +150,6 @@ async function termsForLease(tx: Tx, lease: Lease | undefined, property: { owner
       eq(managementAgreements.status, "confirmed"), lte(managementAgreements.startDate, lagosDate()),
     ))
     .orderBy(desc(managementAgreements.startDate), desc(managementAgreements.decidedAt)).limit(1);
-  if (current && lease) await tx.update(leases).set({ agreementId: current.id }).where(eq(leases.id, lease.id));
   return current;
 }
 
@@ -155,7 +161,7 @@ export async function fixLeaseTerms(leaseId: string) {
   });
 }
 
-async function collectorFor(tx: Tx, agreement: ManagementAgreement, propertyId: string, unitId: string): Promise<Party> {
+export async function collectorFor(tx: Tx, agreement: ManagementAgreement, propertyId: string, unitId: string): Promise<Party> {
   const rows = await tx.select().from(agreementCollectors)
     .where(and(eq(agreementCollectors.agreementId, agreement.id), eq(agreementCollectors.propertyId, propertyId), or(isNull(agreementCollectors.unitId), eq(agreementCollectors.unitId, unitId))));
   return (rows.find((row) => row.unitId) ?? rows[0])?.collector ?? agreement.defaultCollector;
@@ -165,9 +171,9 @@ async function collectorFor(tx: Tx, agreement: ManagementAgreement, propertyId: 
 // Ledger
 // ------------------------------------------------------------
 
-type NewEntry = typeof ledgerEntries.$inferInsert;
+export type NewEntry = typeof ledgerEntries.$inferInsert;
 
-async function reverseEntries(tx: Tx, entries: LedgerEntry[], reason: string, actorId: string) {
+export async function reverseEntries(tx: Tx, entries: LedgerEntry[], reason: string, actorId: string) {
   if (!entries.length) return;
   await tx.insert(ledgerEntries).values(entries.map(({ id, position, createdAt, ...entry }): NewEntry => ({
     ...entry,
@@ -180,8 +186,12 @@ async function reverseEntries(tx: Tx, entries: LedgerEntry[], reason: string, ac
   })));
 }
 
+/** Money that belongs to the landlord. A cleaning fee the manager keeps does not. */
+export const INCOME_KINDS: LedgerEntry["kind"][] = ["income", "cleaning", "deposit_kept"];
+const isIncome = (entry: Pick<LedgerEntry, "kind">) => INCOME_KINDS.includes(entry.kind);
+
 /** Entries that have not been reversed. */
-const live = () => and(
+export const live = () => and(
   isNull(ledgerEntries.reversalOf),
   sql`NOT EXISTS (SELECT 1 FROM ledger_entries r WHERE r.reversal_of = ${ledgerEntries.id})`,
 );
@@ -475,7 +485,7 @@ export async function getBalances(user: User) {
   const rows = await db.select({
     id: other,
     managerOwes: sql<string>`SUM(${ledgerEntries.managerOwes})::text`,
-    unassigned: sql<string>`COALESCE(SUM(${ledgerEntries.amount}) FILTER (WHERE ${ledgerEntries.kind} = 'income' AND ${ledgerEntries.heldBy} IS NULL), 0)::text`,
+    unassigned: sql<string>`COALESCE(SUM(${ledgerEntries.amount}) FILTER (WHERE ${ledgerEntries.kind} IN ('income', 'cleaning', 'deposit_kept') AND ${ledgerEntries.heldBy} IS NULL), 0)::text`,
   }).from(ledgerEntries).where(eq(mine, user.id)).groupBy(other);
   return people.map((person) => {
     const row = rows.find((candidate) => candidate.id === person.id);
@@ -505,7 +515,7 @@ export async function getStatement(user: User, counterpartyId: string | undefine
   const isFee = (entry: LedgerEntry) => entry.kind === "percent_fee" || entry.kind === "fixed_fee";
   const byProperty = Array.from(new Set(entries.map((entry) => entry.propertyId).filter((id): id is string => !!id))).map((propertyId) => {
     const own = (test: (entry: LedgerEntry) => boolean) => total((entry) => entry.propertyId === propertyId && test(entry));
-    const income = own((entry) => entry.kind === "income"), fees = own(isFee), costs = own((entry) => entry.kind === "expense");
+    const income = own(isIncome), fees = own(isFee), costs = own((entry) => entry.kind === "expense");
     return {
       propertyId, propertyName: entries.find((entry) => entry.propertyId === propertyId)?.propertyName ?? "",
       income, fees, expenses: costs, net: fromKobo(toKobo(income) - toKobo(fees) - toKobo(costs)),
@@ -523,10 +533,10 @@ export async function getStatement(user: User, counterpartyId: string | undefine
     }),
     closing: fromKobo(balance),
     totals: {
-      income: total((entry) => entry.kind === "income"),
-      heldByManager: total((entry) => entry.kind === "income" && entry.heldBy === "manager"),
-      heldByLandlord: total((entry) => entry.kind === "income" && entry.heldBy === "landlord"),
-      unassigned: total((entry) => entry.kind === "income" && !entry.heldBy),
+      income: total(isIncome),
+      heldByManager: total((entry) => isIncome(entry) && entry.heldBy === "manager"),
+      heldByLandlord: total((entry) => isIncome(entry) && entry.heldBy === "landlord"),
+      unassigned: total((entry) => isIncome(entry) && !entry.heldBy),
       fees: total(isFee),
       expenses: total((entry) => entry.kind === "expense"),
     },

@@ -7,6 +7,8 @@ import { databaseError } from "./db.js";
 import * as finance from "./finance.js";
 import { registerFinanceRoutes } from "./finance-routes.js";
 import { registerAppRoutes } from "./app-routes.js";
+import { registerShortletRoutes } from "./shortlet-routes.js";
+import { hasOpenBookings } from "./shortlets.js";
 import { buildSchedule, fromKobo, lagosDate, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 import multer from "multer";
 import { detectImage, storePhoto, uploadsDir, NOT_AN_IMAGE } from "./uploads.js";
@@ -557,6 +559,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (current?.currentTenantId || (await storage.getBlockingLeasesForUnit(req.params.id)).length) {
           return res.status(409).json({ error: "End the current lease before changing how this unit is let" });
         }
+      }
+      if (unitUpdates.rentalType && unitUpdates.rentalType !== "shortlet" && await hasOpenBookings(req.params.id)) {
+        return res.status(409).json({ error: "Finish or cancel this unit's shortlet bookings before changing how it is let" });
       }
 
       const unit = await storage.updateUnit(req.params.id, unitUpdates);
@@ -1510,6 +1515,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   registerFinanceRoutes(app);
   registerAppRoutes(app);
+  registerShortletRoutes(app);
 
   // ------------------------------------------------------------
   // FINANCIAL SUMMARY

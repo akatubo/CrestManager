@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { CalendarClock, FileText, Handshake, Scale, WalletCards } from "lucide-react";
+import { BedDouble, CalendarClock, FileText, Handshake, Scale, WalletCards } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Button } from "@/components/ui/button";
@@ -22,6 +22,7 @@ export const selectClass = "flex h-10 w-full rounded-md border border-input bg-b
 const LINKS = [
   { href: "/financials", label: "Payments & expenses", icon: WalletCards },
   { href: "/rent-schedule", label: "Rent due", icon: CalendarClock },
+  { href: "/shortlets", label: "Shortlets", icon: BedDouble },
   { href: "/balances", label: "Who owes whom", icon: Scale },
   { href: "/statement", label: "Statement", icon: FileText },
   { href: "/agreements", label: "Management terms", icon: Handshake },
@@ -74,11 +75,11 @@ export function QueryState({ query, empty, children }: { query: { isLoading: boo
   return <>{children}</>;
 }
 
-/** POST, then refresh everything money-related, since one action moves several totals. */
+/** Send (POST unless told otherwise), then refresh everything money-related, since one action moves several totals. */
 export function useFinanceAction(options: { success: string; onSuccess?: (result: any) => void }) {
   const { toast } = useToast();
   return useMutation({
-    mutationFn: async ({ url, body }: { url: string; body: unknown }) => (await apiRequest("POST", url, body)).json(),
+    mutationFn: async ({ url, body, method = "POST" }: { url: string; body: unknown; method?: string }) => (await apiRequest(method, url, body)).json(),
     onSuccess: (result) => {
       queryClient.invalidateQueries();
       toast({ title: options.success });

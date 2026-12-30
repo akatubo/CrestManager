@@ -33,7 +33,7 @@ export default function Reports() {
     {summary.isError && <div className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Financial summary unavailable.<Button variant="outline" size="sm" onClick={() => summary.refetch()}>Retry</Button></div>}
     {s && <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700">{s.source === "persisted" ? "Persisted records" : `Source: ${s.source}`}</Badge><span>{s.period.label}</span><span>•</span><span>{s.occupancy.occupiedUnits} / {s.occupancy.totalUnits} occupied units</span></div>}
     <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{([
-      ["Collected rent", s ? money(s.totals.collectedRent) : "—", "recorded rent receipts", TrendingUp],
+      ["Income received", s ? money(s.totals.collectedRent) : "—", "recorded rent receipts", TrendingUp],
       ["Outstanding balance", s ? money(s.totals.outstandingBalance) : "—", "current recorded balance", FileText],
       ["Operating expenses", s ? money(s.totals.operatingExpenses) : "—", "recorded operating costs", Wrench],
       ["Net operating income", s ? money(s.totals.netOperatingIncome) : "—", change === null ? "no prior comparison" : `${change >= 0 ? "+" : ""}${change.toFixed(1)}% vs prior period`, change !== null && change < 0 ? TrendingDown : TrendingUp],

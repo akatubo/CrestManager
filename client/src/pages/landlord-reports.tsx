@@ -21,7 +21,7 @@ export default function LandlordReports() {
     {summary.isError && <div className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Financial summary unavailable.<Button variant="outline" size="sm" onClick={() => summary.refetch()}>Retry</Button></div>}
     {s && <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge variant="outline" className="border-violet-200 bg-violet-50 text-violet-700">{s.source === "persisted" ? "Persisted records" : `Source: ${s.source}`}</Badge><span>{s.period.label}</span></div>}
     <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">{([
-      ["Collected rent", s ? money(s.totals.collectedRent) : "—", change === null ? "no prior comparison" : `${change >= 0 ? "+" : ""}${change.toFixed(1)}% vs prior period`, DollarSign],
+      ["Income received", s ? money(s.totals.collectedRent) : "—", change === null ? "no prior comparison" : `${change >= 0 ? "+" : ""}${change.toFixed(1)}% vs prior period`, DollarSign],
       ["NOI", s ? money(s.totals.netOperatingIncome) : "—", "after operating expenses", TrendingUp],
       ["Expenses", s ? money(s.totals.operatingExpenses) : "—", `${s ? money(s.totals.maintenanceCosts) : "—"} maintenance`, Activity],
       ["Occupancy", s ? `${s.occupancy.rate.toFixed(1)}%` : "—", s ? `${s.occupancy.occupiedUnits} / ${s.occupancy.totalUnits} units` : "no unit coverage", BarChart3],

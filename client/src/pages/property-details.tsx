@@ -335,6 +335,7 @@ export default function PropertyDetails() {
                         <option value="shortlet">Shortlet</option>
                         <option value="hotel">Hotel</option>
                       </select>
+                      {unit.rentalType === "shortlet" && <Link href={`/shortlets/units/${unit.id}`} className="mt-1 block text-sm text-blue-700 underline">Prices and calendars</Link>}
                     </div>
                   </div>
                   <div className="text-right">

@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { primaryKey, pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -276,6 +276,8 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   approvedCost: decimal("approved_cost", { precision: 14, scale: 2 }),
   costApprovedBy: varchar("cost_approved_by").references(() => users.id),
   costApprovedAt: timestamp("cost_approved_at"),
+  // Set on the cleaning job created when a shortlet guest leaves.
+  bookingId: varchar("booking_id").references((): AnyPgColumn => bookings.id),
 });
 
 // Operating / maintenance expense records
@@ -320,14 +322,15 @@ export const ledgerEntries = pgTable("ledger_entries", {
   unitId: varchar("unit_id").references(() => units.id),
   leaseId: varchar("lease_id").references(() => leases.id),
   instalmentId: varchar("instalment_id").references(() => rentInstalments.id),
+  bookingId: varchar("booking_id").references((): AnyPgColumn => bookings.id),
   agreementId: varchar("agreement_id").references(() => managementAgreements.id),
   entryDate: date("entry_date").notNull(),
-  kind: text("kind", { enum: ["income", "percent_fee", "fixed_fee", "expense", "settlement"] }).notNull(),
+  kind: text("kind", { enum: ["income", "percent_fee", "fixed_fee", "expense", "settlement", "cleaning", "manager_cleaning", "deposit_kept"] }).notNull(),
   amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
   heldBy: text("held_by", { enum: ["manager", "landlord"] }),
   managerOwes: decimal("manager_owes", { precision: 14, scale: 2 }).notNull(),
   description: text("description").notNull(),
-  sourceType: text("source_type", { enum: ["payment", "expense", "settlement"] }).notNull(),
+  sourceType: text("source_type", { enum: ["payment", "expense", "settlement", "booking"] }).notNull(),
   sourceId: varchar("source_id").notNull(),
   reversalOf: varchar("reversal_of").unique("ledger_entries_reversal_of_key").references((): AnyPgColumn => ledgerEntries.id),
   createdBy: varchar("created_by").references(() => users.id),
@@ -337,6 +340,7 @@ export const ledgerEntries = pgTable("ledger_entries", {
     .on(table.kind, table.sourceType, table.sourceId).where(sql`${table.reversalOf} IS NULL`),
   pairIdx: index("ledger_entries_pair_idx").on(table.landlordId, table.managerId, table.entryDate),
   instalmentIdx: index("ledger_entries_instalment_idx").on(table.instalmentId),
+  bookingIdx: index("ledger_entries_booking_idx").on(table.bookingId),
 }));
 
 /** Money passed between manager and landlord. Counts once the receiver confirms. */
@@ -403,6 +407,116 @@ export const notifications = pgTable("notifications", {
   relatedId: varchar("related_id"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
+
+// ------------------------------------------------------------
+// Shortlets
+// ------------------------------------------------------------
+
+const money = (name: string) => decimal(name, { precision: 14, scale: 2 });
+
+/** The unit's rentAmount is its nightly rate. Units without a row use the defaults. */
+export const shortletSettings = pgTable("shortlet_settings", {
+  unitId: varchar("unit_id").primaryKey().references(() => units.id, { onDelete: "cascade" }),
+  weeklyRate: money("weekly_rate"),
+  weekendRate: money("weekend_rate"),
+  cleaningFee: money("cleaning_fee").default("0").notNull(),
+  cleaningFeeTo: text("cleaning_fee_to", { enum: ["manager", "landlord"] }).default("manager").notNull(),
+  deposit: money("deposit").default("0").notNull(),
+  minNights: integer("min_nights").default(1).notNull(),
+  maxGuests: integer("max_guests").default(2).notNull(),
+  checkInTime: text("check_in_time").default("14:00").notNull(),
+  checkOutTime: text("check_out_time").default("12:00").notNull(),
+  cleanerId: varchar("cleaner_id").references(() => users.id),
+});
+
+/** A unit's calendar on another site. importUrl is theirs, exportToken is ours. */
+export const calendarFeeds = pgTable("calendar_feeds", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  unitId: varchar("unit_id").references(() => units.id, { onDelete: "cascade" }).notNull(),
+  source: text("source", { enum: ["airbnb", "booking_com"] }).notNull(),
+  importUrl: text("import_url"),
+  exportToken: varchar("export_token").notNull().unique("calendar_feeds_export_token_key"),
+  lastTriedAt: timestamp("last_tried_at", { withTimezone: true }),
+  lastSyncedAt: timestamp("last_synced_at", { withTimezone: true }),
+  lastError: text("last_error"),
+  conflicts: jsonb("conflicts").$type<{ uid: string; checkIn: string; checkOut: string }[]>().default([]).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  unitSource: uniqueIndex("calendar_feeds_unit_id_source_key").on(table.unitId, table.source),
+}));
+
+/** A guest's stay, or dates closed for repairs or the owner. */
+export const bookings = pgTable("bookings", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  unitId: varchar("unit_id").references(() => units.id).notNull(),
+  propertyId: varchar("property_id").references(() => properties.id).notNull(),
+  kind: text("kind", { enum: ["guest", "block"] }).default("guest").notNull(),
+  status: text("status", { enum: ["booked", "checked_in", "checked_out", "cancelled", "no_show"] }).default("booked").notNull(),
+  checkIn: date("check_in").notNull(),
+  checkOut: date("check_out").notNull(),
+  guestName: text("guest_name"),
+  guestPhone: text("guest_phone"),
+  guestEmail: text("guest_email"),
+  guests: integer("guests").default(1).notNull(),
+  source: text("source", { enum: ["direct", "airbnb", "booking_com", "other"] }).default("direct").notNull(),
+  sourceReference: text("source_reference"),
+  // What the guest pays, or for Airbnb and similar, what the site pays out.
+  accommodation: money("accommodation").default("0").notNull(),
+  cleaningFee: money("cleaning_fee").default("0").notNull(),
+  cleaningFeeTo: text("cleaning_fee_to", { enum: ["manager", "landlord"] }).default("manager").notNull(),
+  deposit: money("deposit").default("0").notNull(),
+  notes: text("notes"),
+  agreementId: varchar("agreement_id").references(() => managementAgreements.id),
+  feedId: varchar("feed_id").references(() => calendarFeeds.id, { onDelete: "set null" }),
+  externalUid: text("external_uid"),
+  cancelReason: text("cancel_reason"),
+  cancelledBySync: boolean("cancelled_by_sync").default(false).notNull(),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  unitIdx: index("bookings_unit_idx").on(table.unitId, table.checkIn),
+  propertyIdx: index("bookings_property_idx").on(table.propertyId, table.checkIn),
+  feedUid: uniqueIndex("bookings_feed_uid_uniq").on(table.feedId, table.externalUid),
+}));
+
+/** One row per night. The primary key is what makes a double booking impossible. */
+export const bookingNights = pgTable("booking_nights", {
+  unitId: varchar("unit_id").references(() => units.id).notNull(),
+  night: date("night").notNull(),
+  bookingId: varchar("booking_id").references(() => bookings.id, { onDelete: "cascade" }).notNull(),
+}, (table) => ({
+  pk: primaryKey({ name: "booking_nights_pkey", columns: [table.unitId, table.night] }),
+  bookingIdx: index("booking_nights_booking_idx").on(table.bookingId),
+}));
+
+/** Guest money. Deposits are held for the guest, so they are not income. */
+export const bookingMoney = pgTable("booking_money", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  bookingId: varchar("booking_id").references(() => bookings.id).notNull(),
+  type: text("type", { enum: ["payment", "refund", "deposit", "deposit_return", "deposit_keep"] }).notNull(),
+  status: text("status", { enum: ["completed", "pending", "rejected", "reversed"] }).default("completed").notNull(),
+  amount: money("amount").notNull(),
+  accommodation: money("accommodation").default("0").notNull(),
+  cleaning: money("cleaning").default("0").notNull(),
+  heldBy: text("held_by", { enum: ["manager", "landlord"] }),
+  method: text("method", { enum: ["card", "bank_transfer", "cash", "other"] }),
+  reference: text("reference"),
+  paidOn: date("paid_on").notNull(),
+  reason: text("reason"),
+  recordedBy: varchar("recorded_by").references(() => users.id).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  decidedBy: varchar("decided_by").references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionReason: text("decision_reason"),
+}, (table) => ({
+  bookingIdx: index("booking_money_booking_idx").on(table.bookingId),
+}));
+
+export type ShortletSettings = typeof shortletSettings.$inferSelect;
+export type CalendarFeed = typeof calendarFeeds.$inferSelect;
+export type Booking = typeof bookings.$inferSelect;
+export type BookingMoney = typeof bookingMoney.$inferSelect;
 
 /** Devices that asked for phone notifications. One row per browser. */
 export const pushSubscriptions = pgTable("push_subscriptions", {
