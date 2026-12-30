@@ -93,6 +93,9 @@ const hashToken = (token: string) => createHash("sha256").update(token).digest("
 /** Compared against when no account matches, so response time doesn't reveal which emails exist. */
 const dummyHash = hashPassword(randomBytes(16).toString("hex"));
 
+/** "Keep me signed in". Signing out or a new password still ends it at once. */
+const REMEMBER_MS = 30 * 24 * 60 * 60 * 1000;
+
 export function setupAuth(app: Express) {
   const isProduction = process.env.NODE_ENV === "production";
 
@@ -209,6 +212,7 @@ export function setupAuth(app: Express) {
         if (loginErr) {
           return res.status(500).json({ error: "Login session failed" });
         }
+        if (req.body.remember === true) req.session.cookie.maxAge = REMEMBER_MS;
 
         clearAttempts("login", loginSubject)
           .catch((error) => console.error("Could not clear login attempts:", error))

@@ -194,6 +194,8 @@ export class DatabaseStorage implements IStorage {
 
   constructor() {
     this.sessionStore = new PostgresSessionStore({
+      // Sessions end a fixed time after signing in, however often they are used.
+      disableTouch: true,
       pool,
       createTableIfMissing: true,
     });
