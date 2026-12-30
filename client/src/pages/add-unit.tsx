@@ -40,8 +40,11 @@ export default function AddUnit() {
       type: "apartment",
       status: "vacant",
       rentAmount: "",
+      rentalType: "tenancy",
     },
   });
+
+  const rentalType = form.watch("rentalType");
 
   const createUnitMutation = useMutation({
     mutationFn: async (data: FormData) => {
@@ -91,7 +94,11 @@ export default function AddUnit() {
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>Property *</FormLabel>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
+                      <Select onValueChange={(value) => {
+                        field.onChange(value);
+                        const type = properties.find((property) => property.id === value)?.propertyType;
+                        form.setValue("rentalType", type === "hotel" ? "hotel" : type === "shortlet_apartment" ? "shortlet" : "tenancy");
+                      }} defaultValue={field.value}>
                         <FormControl>
                           <SelectTrigger data-testid="select-property">
                             <SelectValue placeholder="Select a property" />
@@ -103,6 +110,28 @@ export default function AddUnit() {
                               {property.name}
                             </SelectItem>
                           ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+
+                {/* Rental Type */}
+                <FormField
+                  control={form.control}
+                  name="rentalType"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>How is this unit let? *</FormLabel>
+                      <Select onValueChange={field.onChange} value={field.value}>
+                        <FormControl>
+                          <SelectTrigger data-testid="select-rental-type"><SelectValue /></SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="tenancy">Annual / long-term tenant</SelectItem>
+                          <SelectItem value="shortlet">Shortlet</SelectItem>
+                          <SelectItem value="hotel">Hotel</SelectItem>
                         </SelectContent>
                       </Select>
                       <FormMessage />
@@ -183,7 +212,7 @@ export default function AddUnit() {
                   name="rentAmount"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Monthly Rent (₦) *</FormLabel>
+                      <FormLabel>{rentalType === "tenancy" ? "Usual monthly rent (₦) *" : "Usual nightly rate (₦) *"}</FormLabel>
                       <FormControl>
                         <Input 
                           type="number"

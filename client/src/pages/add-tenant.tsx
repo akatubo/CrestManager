@@ -15,6 +15,8 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { z } from "zod";
 import type { Property, Unit } from "@shared/schema";
+import { buildSchedule, frequencyLabel, type RentFrequency } from "@shared/rent";
+import { naira, selectClass, showDate } from "@/components/finance/shared";
 
 const formSchema = z.object({
   name: z.string().min(1, "Name is required"),
@@ -38,6 +40,9 @@ export default function AddTenant() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
   const { toast } = useToast();
+  const [frequency, setFrequency] = useState<RentFrequency>("annual");
+  const [rent, setRent] = useState("");
+  const [custom, setCustom] = useState([{ dueDate: "", amount: "" }]);
   const [selectedPropertyId, setSelectedPropertyId] = useState<string>("");
 
   const { data: properties = [] } = useQuery<Property[]>({
@@ -49,7 +54,7 @@ export default function AddTenant() {
     enabled: !!selectedPropertyId,
   });
 
-  const availableUnits = units.filter(unit => unit.status === "vacant");
+  const availableUnits = units.filter(unit => unit.status === "vacant" && unit.rentalType === "tenancy");
 
   const form = useForm<FormData>({
     resolver: zodResolver(formSchema),
@@ -73,6 +78,12 @@ export default function AddTenant() {
         unitId: data.unitId || undefined,
         leaseStart: data.leaseStart || undefined,
         leaseEnd: data.leaseEnd || undefined,
+        ...(data.unitId ? {
+          rentFrequency: frequency,
+          // For custom instalments the server adds up the total itself.
+          rentAmount: frequency === "custom" ? custom[0].amount : rent,
+          instalments: frequency === "custom" ? custom : undefined,
+        } : {}),
       });
       return response.json() as Promise<{
         user: { id: string; name: string; email: string };
@@ -99,6 +110,17 @@ export default function AddTenant() {
       });
     },
   });
+
+  const [leaseStart, leaseEnd] = [form.watch("leaseStart"), form.watch("leaseEnd")];
+  let preview: ReturnType<typeof buildSchedule> = [];
+  let previewProblem = "";
+  if (form.watch("unitId") && leaseStart && leaseEnd && (frequency === "custom" ? custom.every((row) => row.dueDate && row.amount) : rent)) {
+    try {
+      preview = buildSchedule({ frequency, start: leaseStart, end: leaseEnd, amount: rent, custom });
+    } catch (error) {
+      previewProblem = (error as Error).message;
+    }
+  }
 
   const onSubmit = (data: FormData) => {
     createTenantMutation.mutate(data);
@@ -278,6 +300,51 @@ export default function AddTenant() {
                       </FormItem>
                     )}
                   />
+                )}
+
+                {/* Rent */}
+                {form.watch("unitId") && (
+                  <div className="space-y-4 rounded-lg border p-4">
+                    <div className="grid gap-4 sm:grid-cols-2">
+                      <div>
+                        <label htmlFor="rent-frequency" className="text-sm font-medium">Rent is paid *</label>
+                        <select id="rent-frequency" className={selectClass} value={frequency} onChange={(event) => setFrequency(event.target.value as RentFrequency)}>
+                          <option value="annual">Yearly</option>
+                          <option value="biannual">Every 6 months</option>
+                          <option value="quarterly">Every 3 months</option>
+                          <option value="monthly">Monthly</option>
+                          <option value="custom">Custom instalments</option>
+                        </select>
+                      </div>
+                      {frequency !== "custom" && (
+                        <div>
+                          <label htmlFor="rent-amount" className="text-sm font-medium">Rent per {frequencyLabel[frequency]} (₦) *</label>
+                          <Input id="rent-amount" type="number" min="0.01" step="0.01" required value={rent} onChange={(event) => setRent(event.target.value)} />
+                        </div>
+                      )}
+                    </div>
+                    {frequency === "custom" && (
+                      <div className="space-y-2">
+                        {custom.map((row, index) => (
+                          <div key={index} className="flex gap-2">
+                            <Input aria-label={`Instalment ${index + 1} due date`} type="date" required value={row.dueDate} onChange={(event) => setCustom(custom.map((item, i) => (i === index ? { ...item, dueDate: event.target.value } : item)))} />
+                            <Input aria-label={`Instalment ${index + 1} amount`} type="number" min="0.01" step="0.01" placeholder="Amount (₦)" required value={row.amount} onChange={(event) => setCustom(custom.map((item, i) => (i === index ? { ...item, amount: event.target.value } : item)))} />
+                            {custom.length > 1 && <Button type="button" variant="outline" onClick={() => setCustom(custom.filter((_, i) => i !== index))}>Remove</Button>}
+                          </div>
+                        ))}
+                        <Button type="button" variant="outline" size="sm" onClick={() => setCustom([...custom, { dueDate: "", amount: "" }])}>Add instalment</Button>
+                      </div>
+                    )}
+                    {frequency !== "monthly" && !leaseEnd && <p className="text-sm text-amber-800">Add a lease end date to set up this rent schedule.</p>}
+                    {previewProblem && <p role="alert" className="text-sm text-red-800">{previewProblem}</p>}
+                    {preview.length > 0 && (
+                      <div className="text-sm">
+                        <p className="font-medium">Rent due</p>
+                        <ul className="mt-1 text-slate-600">{preview.slice(0, 6).map((row) => <li key={row.dueDate}>{showDate(row.dueDate)}: {naira(row.amount)}</li>)}</ul>
+                        {preview.length > 6 && <p className="text-slate-600">and {preview.length - 6} more</p>}
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {/* Info Notice */}

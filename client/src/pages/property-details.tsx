@@ -16,7 +16,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { uploadPhoto } from "@/lib/upload-photo";
 import { MapPin, Edit, Plus, Users, Home, Wrench, Hotel, KeyRound, X } from "lucide-react";
 import type { Property, Unit } from "@shared/schema";
-import type { MaintenanceRequest } from "@shared/schema";
+import type { FinancialSummary, MaintenanceRequest } from "@shared/schema";
 
 export default function PropertyDetails() {
   const { id } = useParams();
@@ -36,6 +36,15 @@ export default function PropertyDetails() {
   });
   const { data: requests = [] } = useQuery<MaintenanceRequest[]>({
     queryKey: ["/api/maintenance"],
+  });
+  const summary = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"] });
+  const changeRentalType = useMutation({
+    mutationFn: ({ unitId, rentalType }: { unitId: string; rentalType: string }) => apiRequest("PATCH", `/api/units/${unitId}`, { rentalType }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/properties", id, "units"] });
+      toast({ title: "Rental type updated" });
+    },
+    onError: (error: Error) => toast({ title: "Could not change rental type", description: error.message, variant: "destructive" }),
   });
   const saveProperty = useMutation({
     mutationFn: async () => {
@@ -125,9 +134,7 @@ export default function PropertyDetails() {
       request.status !== "completed",
   ).length;
   const occupancyRate = units.length > 0 ? Math.round((occupiedUnits / units.length) * 100) : 0;
-  const monthlyScheduledRent = units
-    .filter((unit) => unit.status === "occupied")
-    .reduce((total, unit) => total + Number(unit.rentAmount || 0), 0);
+  const rentDue = summary.data?.properties.find((row) => row.propertyId === property.id)?.expectedRent;
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -275,8 +282,8 @@ export default function PropertyDetails() {
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
-              <p className="text-2xl font-bold text-gray-900">₦{monthlyScheduledRent.toLocaleString()}</p>
-              <p className="text-sm text-gray-600">Scheduled Monthly Rent</p>
+              <p className="text-2xl font-bold text-gray-900">{rentDue === undefined ? "—" : `₦${rentDue.toLocaleString("en-NG")}`}</p>
+              <p className="text-sm text-gray-600">Rent due this month</p>
             </CardContent>
           </Card>
           <Card>
@@ -316,7 +323,18 @@ export default function PropertyDetails() {
                     </div>
                     <div>
                       <p className="font-medium text-gray-900">Unit {unit.unitNumber}</p>
-                      <p className="text-sm text-gray-600">₦{parseFloat(unit.rentAmount).toLocaleString()}/month</p>
+                      <p className="text-sm text-gray-600">₦{parseFloat(unit.rentAmount).toLocaleString()}/{unit.rentalType === "tenancy" ? "month" : "night"}</p>
+                      <select
+                        aria-label={`How unit ${unit.unitNumber} is let`}
+                        className="mt-1 rounded border bg-background px-2 py-1 text-xs"
+                        value={unit.rentalType}
+                        disabled={!!unit.currentTenantId || changeRentalType.isPending}
+                        onChange={(event) => changeRentalType.mutate({ unitId: unit.id, rentalType: event.target.value })}
+                      >
+                        <option value="tenancy">Long-term tenant</option>
+                        <option value="shortlet">Shortlet</option>
+                        <option value="hotel">Hotel</option>
+                      </select>
                     </div>
                   </div>
                   <div className="text-right">
