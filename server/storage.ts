@@ -10,6 +10,8 @@ import {
   expenses,
   tenancy,
   propertyStaffAssignments,
+  kycDocuments,
+  passwordResetTokens,
   type User,
   type InsertUser,
   type Property,
@@ -36,22 +38,33 @@ import {
   type FinancialPeriodLabel,
   type FinancialActivityItem,
   type PropertyStaffAssignment,
-} from "@shared/schema";
-import { db } from "./db";
-import { eq, and, desc, count, sql, inArray, ne } from "drizzle-orm";
+} from "../shared/schema.js";
+import { db } from "./db.js";
+import { eq, and, desc, count, sql, inArray, ne, isNull, gt } from "drizzle-orm";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
-import { pool } from "./db";
+import { pool } from "./db.js";
 
 const PostgresSessionStore = connectPg(session);
+
+export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export interface IStorage {
   // User methods
   getUser(id: string): Promise<User | undefined>;
   getUserByEmail(email: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
   createUser(user: InsertUser): Promise<User>;
   updateUser(id: string, updates: Partial<User>): Promise<User>;
+  /** Store the user's identity document and mark their verification pending. */
+  submitKycDocument(userId: string, data: Buffer, contentType: string): Promise<User | undefined>;
+  getKycDocument(userId: string): Promise<{ data: Buffer; contentType: string } | undefined>;
+  /** Is this stored path an identity document from before private storage? */
+  isLegacyKycPath(path: string): Promise<boolean>;
+  createPasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
+  /** Spend a valid token and set the password; undefined if invalid, used or expired. */
+  resetPasswordWithToken(tokenHash: string, passwordHash: string): Promise<User | undefined>;
+  /** Sign a user out everywhere, optionally keeping one session. */
+  destroyUserSessions(userId: string, exceptSessionId?: string): Promise<void>;
   getTenants(): Promise<any[]>;
   getTenantsByManager(managerId: string): Promise<any[]>;
   getTenantsByOwner(ownerId: string): Promise<any[]>;
@@ -139,6 +152,8 @@ export interface IStorage {
   getPayment(id: string): Promise<Payment | undefined>;
   createPayment(payment: InsertPayment): Promise<Payment>;
   updatePayment(id: string, updates: Partial<Payment>): Promise<Payment>;
+  /** Update only while still pending; undefined if someone else decided it first. */
+  updatePendingPayment(id: string, updates: Partial<Payment>): Promise<Payment | undefined>;
   /** Existing non-failed payment for the same tenant/unit/period (duplicate guard). */
   findDuplicatePayment(tenantId: string, unitId: string, period: string): Promise<Payment | undefined>;
 
@@ -185,17 +200,12 @@ export class DatabaseStorage implements IStorage {
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.email, email));
-    return user || undefined;
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.email, username));
+    const [user] = await db.select().from(users).where(sql`lower(${users.email}) = ${normalizeEmail(email)}`);
     return user || undefined;
   }
 
   async createUser(insertUser: InsertUser): Promise<User> {
-    const [user] = await db.insert(users).values(insertUser).returning();
+    const [user] = await db.insert(users).values({ ...insertUser, email: normalizeEmail(insertUser.email) }).returning();
     return user;
   }
 
@@ -206,6 +216,77 @@ export class DatabaseStorage implements IStorage {
       .where(eq(users.id, id))
       .returning();
     return user;
+  }
+
+  async submitKycDocument(userId: string, data: Buffer, contentType: string): Promise<User | undefined> {
+    return await db.transaction(async (tx) => {
+      // Conditional, so a double submit or an approval in flight can't be overwritten.
+      const [user] = await tx
+        .update(users)
+        .set({
+          kycStatus: "pending",
+          kycDocumentUrl: `/api/kyc/${userId}/document`,
+          kycSubmittedAt: new Date(),
+          kycRejectionReason: null,
+        })
+        .where(and(eq(users.id, userId), inArray(users.kycStatus, ["not_submitted", "rejected"])))
+        .returning();
+      if (!user) return undefined;
+      await tx
+        .insert(kycDocuments)
+        .values({ userId, data, contentType })
+        .onConflictDoUpdate({ target: kycDocuments.userId, set: { data, contentType, createdAt: new Date() } });
+      return user;
+    });
+  }
+
+  async getKycDocument(userId: string): Promise<{ data: Buffer; contentType: string } | undefined> {
+    const [row] = await db
+      .select({ data: kycDocuments.data, contentType: kycDocuments.contentType })
+      .from(kycDocuments)
+      .where(eq(kycDocuments.userId, userId));
+    return row || undefined;
+  }
+
+  async isLegacyKycPath(path: string): Promise<boolean> {
+    const [row] = await db.select({ id: users.id }).from(users).where(eq(users.kycDocumentUrl, path)).limit(1);
+    return !!row;
+  }
+
+  async createPasswordResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<void> {
+    await db.insert(passwordResetTokens).values({ userId, tokenHash, expiresAt });
+  }
+
+  async resetPasswordWithToken(tokenHash: string, passwordHash: string): Promise<User | undefined> {
+    return await db.transaction(async (tx) => {
+      const [token] = await tx
+        .update(passwordResetTokens)
+        .set({ usedAt: new Date() })
+        .where(
+          and(
+            eq(passwordResetTokens.tokenHash, tokenHash),
+            isNull(passwordResetTokens.usedAt),
+            gt(passwordResetTokens.expiresAt, new Date()),
+          ),
+        )
+        .returning();
+      if (!token) return undefined;
+      const [user] = await tx
+        .update(users)
+        .set({ password: passwordHash })
+        .where(eq(users.id, token.userId))
+        .returning();
+      // Any other outstanding links for this account stop working too.
+      await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, token.userId));
+      return user;
+    });
+  }
+
+  async destroyUserSessions(userId: string, exceptSessionId?: string): Promise<void> {
+    await pool.query(
+      `DELETE FROM session WHERE sess->'passport'->>'user' = $1 AND sid IS DISTINCT FROM $2`,
+      [userId, exceptSessionId ?? null],
+    );
   }
 
   private tenantSelectShape() {
@@ -656,7 +737,7 @@ export class DatabaseStorage implements IStorage {
       throw new Error("A lease requires an associated unit");
     }
     return await db.transaction(async (tx) => {
-      const [user] = await tx.insert(users).values(input.tenant).returning();
+      const [user] = await tx.insert(users).values({ ...input.tenant, email: normalizeEmail(input.tenant.email) }).returning();
 
       let assignedUnit: Unit | null = null;
       let createdLease: Lease | null = null;
@@ -1102,6 +1183,15 @@ export class DatabaseStorage implements IStorage {
       .where(eq(payments.id, id))
       .returning();
     return payment;
+  }
+
+  async updatePendingPayment(id: string, updates: Partial<Payment>): Promise<Payment | undefined> {
+    const [payment] = await db
+      .update(payments)
+      .set({ ...updates, updatedAt: new Date() })
+      .where(and(eq(payments.id, id), eq(payments.status, "pending")))
+      .returning();
+    return payment || undefined;
   }
 
   async findDuplicatePayment(tenantId: string, unitId: string, period: string): Promise<Payment | undefined> {

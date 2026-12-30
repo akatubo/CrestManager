@@ -2,10 +2,12 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { Express } from "express";
 import session from "express-session";
-import { scrypt, randomBytes, timingSafeEqual } from "crypto";
+import { createHash, scrypt, randomBytes, timingSafeEqual } from "crypto";
 import { promisify } from "util";
-import { storage } from "./storage";
-import { User as SelectUser } from "@shared/schema";
+import { storage, normalizeEmail } from "./storage.js";
+import { sendPasswordResetEmail } from "./email.js";
+import { allowAttempt, clearAttempts, withinLimit } from "./throttle.js";
+import { User as SelectUser } from "../shared/schema.js";
 import { z } from "zod";
 
 declare global {
@@ -29,17 +31,16 @@ export async function comparePasswords(supplied: string, stored: string): Promis
   return timingSafeEqual(hashedBuf, suppliedBuf);
 }
 
-/** Strip password hash before sending user data to any client */
-export function sanitizeUser(user: SelectUser): Omit<SelectUser, "password"> {
-  const { password, ...safe } = user;
+/** Strip the password hash and document location before sending user data to any client */
+export function sanitizeUser<T extends Partial<SelectUser>>(user: T): Omit<T, "password" | "kycDocumentUrl"> {
+  const { password, kycDocumentUrl, ...safe } = user;
   return safe;
 }
 
 /**
  * Create an account on someone else's behalf (invited landlord or
- * maintenance staff) with a random temporary password. There is no
- * email-sending integration, so the plaintext password is returned once for
- * the inviter to share manually.
+ * maintenance staff) with a random temporary password. The plaintext is
+ * returned once, to be emailed or shared by the inviter.
  */
 export async function createInvitedAccount(
   role: "landlord" | "maintenance_staff",
@@ -84,6 +85,14 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8, "password must be at least 8 characters"),
 });
 
+const MINUTE = 60;
+const HOUR = 60 * MINUTE;
+const RESET_TOKEN_TTL_MS = 60 * 60 * 1000;
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+/** Compared against when no account matches, so response time doesn't reveal which emails exist. */
+const dummyHash = hashPassword(randomBytes(16).toString("hex"));
+
 export function setupAuth(app: Express) {
   const isProduction = process.env.NODE_ENV === "production";
 
@@ -113,19 +122,23 @@ export function setupAuth(app: Express) {
 
   passport.use(
     new LocalStrategy({ usernameField: "email" }, async (email, password, done) => {
-      const user = await storage.getUserByEmail(email);
-      if (!user || !(await comparePasswords(password, user.password))) {
-        return done(null, false);
-      } else {
-        return done(null, user);
+      try {
+        const user = await storage.getUserByEmail(email);
+        const matches = await comparePasswords(password, user?.password ?? (await dummyHash));
+        return done(null, user && matches ? user : false);
+      } catch (error) {
+        return done(error);
       }
     }),
   );
 
   passport.serializeUser((user, done) => done(null, user.id));
   passport.deserializeUser(async (id: string, done) => {
-    const user = await storage.getUser(id);
-    done(null, user);
+    try {
+      done(null, (await storage.getUser(id)) ?? false);
+    } catch (error) {
+      done(error);
+    }
   });
 
   app.post("/api/register", async (req, res, next) => {
@@ -133,8 +146,10 @@ export function setupAuth(app: Express) {
       // FIX (1): validate only allowed identity fields; never trust a client-supplied role.
       const parsed = publicRegisterSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
+
+      if (!(await allowAttempt(res, { scope: "register-ip", subject: String(req.ip), max: 20, windowSeconds: HOUR }))) return;
 
       const existingUser = await storage.getUserByEmail(parsed.data.email);
       if (existingUser) {
@@ -165,7 +180,22 @@ export function setupAuth(app: Express) {
     }
   });
 
-  app.post("/api/login", (req, res, next) => {
+  app.post("/api/login", async (req, res, next) => {
+    const email = typeof req.body?.email === "string" ? normalizeEmail(req.body.email) : "";
+    const loginSubject = `${email}|${req.ip}`;
+    try {
+      // Per account+address, plus a high per-address cap: many Nigerian mobile
+      // users share one public IP, so a low cap would lock out strangers.
+      const allowed = await allowAttempt(
+        res,
+        { scope: "login", subject: loginSubject, max: 10, windowSeconds: 15 * MINUTE },
+        { scope: "login-ip", subject: String(req.ip), max: 200, windowSeconds: 15 * MINUTE },
+      );
+      if (!allowed) return;
+    } catch (error) {
+      return next(error);
+    }
+
     passport.authenticate("local", (err: any, user: any, info: any) => {
       if (err) {
         return res.status(500).json({ error: "Login failed" });
@@ -180,9 +210,58 @@ export function setupAuth(app: Express) {
           return res.status(500).json({ error: "Login session failed" });
         }
 
-        res.status(200).json(sanitizeUser(user));
+        clearAttempts("login", loginSubject)
+          .catch((error) => console.error("Could not clear login attempts:", error))
+          .finally(() => res.status(200).json(sanitizeUser(user)));
       });
     })(req, res, next);
+  });
+
+  app.post("/api/forgot-password", async (req, res, next) => {
+    try {
+      const parsed = z.object({ email: z.string().trim().email() }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: "Enter a valid email address" });
+      if (!(await allowAttempt(res, { scope: "forgot-ip", subject: String(req.ip), max: 20, windowSeconds: HOUR }))) return;
+
+      const email = normalizeEmail(parsed.data.email);
+      const user = await storage.getUserByEmail(email);
+      if (user && (await withinLimit({ scope: "forgot", subject: email, max: 3, windowSeconds: HOUR }))) {
+        const token = randomBytes(32).toString("hex");
+        await storage.createPasswordResetToken(user.id, hashToken(token), new Date(Date.now() + RESET_TOKEN_TTL_MS));
+        await sendPasswordResetEmail({ to: user.email, name: user.name, token });
+      }
+      // Same answer either way, so this can't be used to discover accounts.
+      res.json({ message: "If that email has an account, a reset link is on its way." });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/reset-password", async (req, res, next) => {
+    try {
+      const parsed = z
+        .object({ token: z.string().regex(/^[0-9a-f]{64}$/), password: z.string().min(8) })
+        .safeParse(req.body);
+      if (!parsed.success) {
+        const badPassword = parsed.error.issues.some((issue) => issue.path[0] === "password");
+        return res.status(400).json({
+          error: badPassword ? "Password must be at least 8 characters" : "This reset link is invalid or has expired",
+        });
+      }
+      if (!(await allowAttempt(res, { scope: "reset-ip", subject: String(req.ip), max: 30, windowSeconds: HOUR }))) return;
+
+      const user = await storage.resetPasswordWithToken(
+        hashToken(parsed.data.token),
+        await hashPassword(parsed.data.password),
+      );
+      if (!user) return res.status(400).json({ error: "This reset link is invalid or has expired" });
+
+      await storage.destroyUserSessions(user.id);
+      await clearAttempts("login", `${normalizeEmail(user.email)}|${req.ip}`);
+      res.json({ message: "Password updated. You can now sign in." });
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.post("/api/logout", (req, res, next) => {
@@ -201,7 +280,7 @@ export function setupAuth(app: Express) {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
       const parsed = updateProfileSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       const updates: Partial<SelectUser> = {};
       if (parsed.data.name !== undefined) updates.name = parsed.data.name;
@@ -222,7 +301,9 @@ export function setupAuth(app: Express) {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
       const parsed = changePasswordSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
+
+      if (!(await allowAttempt(res, { scope: "change-password", subject: req.user.id, max: 10, windowSeconds: 15 * MINUTE }))) return;
 
       const user = await storage.getUser(req.user.id);
       if (!user || !(await comparePasswords(parsed.data.currentPassword, user.password))) {
@@ -230,6 +311,9 @@ export function setupAuth(app: Express) {
       }
 
       await storage.updateUser(user.id, { password: await hashPassword(parsed.data.newPassword) });
+      await clearAttempts("change-password", user.id);
+      // Sign out everywhere else, in case the old password was known to someone.
+      await storage.destroyUserSessions(user.id, req.sessionID);
       res.sendStatus(200);
     } catch (error) {
       next(error);

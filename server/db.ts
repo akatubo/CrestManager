@@ -1,6 +1,7 @@
 import { Pool, type PoolConfig } from "pg";
+import { DrizzleQueryError } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
-import * as schema from "@shared/schema";
+import * as schema from "../shared/schema.js";
 
 const databaseUrl = process.env.EXTERNAL_DATABASE_URL || process.env.DATABASE_URL;
 
@@ -38,3 +39,15 @@ pool.on("error", (err) => {
   console.error("Unexpected error on idle Postgres client", err);
 });
 export const db = drizzle(pool, { schema });
+
+/**
+ * The PostgreSQL error behind a failure. Drizzle wraps it in an error whose
+ * message includes the query's values (which can be personal data or password
+ * hashes), so use this for checks and for logging.
+ */
+export function databaseError(error: unknown): { code?: string; constraint?: string; message: string } | undefined {
+  const cause = error instanceof DrizzleQueryError ? error.cause : error;
+  return cause instanceof Error && "code" in cause
+    ? (cause as Error & { code?: string; constraint?: string })
+    : undefined;
+}

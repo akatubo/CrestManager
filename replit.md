@@ -81,13 +81,16 @@ The application implements comprehensive role-based access:
 ### Build Process
 1. **Frontend Build**: Vite builds React app to `dist/public`
 2. **Backend Build**: ESBuild bundles server code to `dist/index.js`
-3. **Database Migration**: Drizzle handles schema changes via `db:push`
+3. **Database Migration**: `npm run db:migrate` applies `migrations/*.sql` in order, once each. Run it before deploying new code. It is safe on databases whose earlier migrations were applied by hand
 
 ### Environment Configuration
 - **Development**: Uses Vite dev server with HMR and development middleware
 - **Production**: Serves static files from Express with optimized builds
 - **Database**: Requires `DATABASE_URL` environment variable for Neon connection
 - **Sessions**: Requires `SESSION_SECRET` for secure session management
+- **Email**: `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL` are needed for invites and password resets
+- **Links in emails**: `APP_URL` (e.g. `https://app.example.com`) is needed for password reset links; on Vercel it defaults to the production domain
+- **Health check**: `GET /api/health` returns 200 when the API can reach the database
 
 ### Integration Test Database
 - Configure the release environment secret `INTEGRATION_TEST_DATABASE_URL` with
@@ -131,7 +134,7 @@ The application implements comprehensive role-based access:
 - Static file serving through Express
 - Session store backed by PostgreSQL
 - Error handling with proper HTTP status codes
-- File upload limits and validation
+- File type is checked from the file's bytes; identity documents are stored in the database and only served to their owner and reviewers
 - CORS and security headers configuration
 
 The application is designed for scalability with clear separation of concerns, type safety throughout, and a robust authentication system supporting multiple user roles with appropriate access controls.

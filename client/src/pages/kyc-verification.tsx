@@ -6,7 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { errorMessage, queryClient } from "@/lib/queryClient";
 import { AlertTriangle, Clock, ShieldCheck, Upload } from "lucide-react";
 
 export default function KycVerification() {
@@ -20,18 +20,13 @@ export default function KycVerification() {
 
       const formData = new FormData();
       formData.append("file", file);
-      const uploadRes = await fetch("/api/upload", {
+      // Goes to private storage, unlike property and repair photos.
+      const res = await fetch("/api/kyc/submit", {
         method: "POST",
         credentials: "include",
         body: formData,
       });
-      if (!uploadRes.ok) {
-        const text = await uploadRes.text();
-        throw new Error(text || "Upload failed");
-      }
-      const { path } = await uploadRes.json();
-
-      const res = await apiRequest("POST", "/api/kyc/submit", { documentUrl: path });
+      if (!res.ok) throw new Error(errorMessage(res.status, await res.text()));
       return res.json();
     },
     onSuccess: (updated) => {
@@ -101,7 +96,7 @@ export default function KycVerification() {
               <div className="mt-4 space-y-3">
                 <Input
                   type="file"
-                  accept="image/*"
+                  accept="image/jpeg,image/png,image/webp,image/gif"
                   onChange={(e) => setFile(e.target.files?.[0] ?? null)}
                 />
                 <Button

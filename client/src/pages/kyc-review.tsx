@@ -50,14 +50,14 @@ function ReviewCard({ person, roleLabel }: { person: User; roleLabel: string }) 
           <Badge variant="secondary">{roleLabel}</Badge>
         </div>
 
-        {person.kycDocumentUrl && (
+        {(
           <a
-            href={person.kycDocumentUrl}
+            href={`/api/kyc/${person.id}/document`}
             target="_blank"
             rel="noreferrer"
             className="mt-3 block overflow-hidden rounded-lg border"
           >
-            <img src={person.kycDocumentUrl} alt="Submitted document" className="max-h-64 w-full object-contain" />
+            <img src={`/api/kyc/${person.id}/document`} alt="Submitted document" className="max-h-64 w-full object-contain" />
           </a>
         )}
 

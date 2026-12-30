@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useLocation } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -163,6 +163,9 @@ export default function AuthPage() {
                     >
                       {loginMutation.isPending ? "Signing In..." : "Sign In"}
                     </Button>
+                    <p className="text-center text-sm">
+                      <Link href="/forgot-password" className="text-primary underline underline-offset-4">Forgot your password?</Link>
+                    </p>
                   </form>
                 </CardContent>
               </Card>

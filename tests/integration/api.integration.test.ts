@@ -28,6 +28,7 @@ async function seed() {
   await pool.query("TRUNCATE TABLE notifications, messages, property_staff_assignments, expenses, maintenance_requests, payments, leases, tenancy, units, properties, users CASCADE");
   const person = (id: string, role: "landlord" | "property_manager" | "tenant" | "maintenance_staff") => ({
     id, name: id, email: `${id}@integration.invalid`, role, password: passwordHash, phone: null, profilePhotoUrl: null,
+    kycStatus: "approved" as const,
   });
   await db.insert(users).values([
     person(ids.ownerA, "landlord"), person(ids.ownerB, "landlord"),

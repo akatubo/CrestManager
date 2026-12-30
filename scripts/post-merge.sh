@@ -109,7 +109,9 @@ release_install_error_log="$(
   mktemp "${TMPDIR:-/tmp}/cowris-post-merge-npm-error.XXXXXX"
 )"
 trap 'rm -f -- "$release_install_error_log"; if [[ -n "$release_recovery_cache" ]]; then rm -rf -- "$release_recovery_cache"; fi' EXIT
-if npm ci --no-audit --no-fund 2> >(tee "$release_install_error_log" >&2); then
+# Use a pipeline, not a process substitution: the shell waits for tee, so the log
+# is complete before it is searched. pipefail keeps npm's exit status.
+if { npm ci --no-audit --no-fund 2>&1 >&3 | tee "$release_install_error_log" >&2; } 3>&1; then
   :
 else
   release_install_status=$?

@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, decimal, integer, boolean, jsonb, uniqueIndex } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -29,7 +29,53 @@ export const users = pgTable("users", {
   // Who invited this account (tenant or maintenance staff), so KYC review
   // scoping still works before any property/unit/roster association exists.
   invitedBy: varchar("invited_by"),
+}, (table) => ({
+  // Emails are case-insensitive: "A@x.com" and "a@x.com" are one account.
+  emailLowerUnique: uniqueIndex("users_email_lower_uniq").on(sql`lower(${table.email})`),
+}));
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => "bytea",
 });
+
+/**
+ * Identity documents. Kept in the database, never in public file storage, and
+ * only readable through GET /api/kyc/:userId/document. One current document
+ * per user; resubmitting replaces it.
+ */
+export const kycDocuments = pgTable("kyc_documents", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  contentType: text("content_type").notNull(),
+  data: bytea("data").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+});
+
+/** Single-use password reset tokens. Only the SHA-256 of a token is stored. */
+export const passwordResetTokens = pgTable("password_reset_tokens", {
+  tokenHash: varchar("token_hash").primaryKey(),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  userIdx: index("password_reset_tokens_user_idx").on(table.userId),
+}));
+
+/** Shared attempt counters, so limits hold across serverless instances. */
+export const authThrottle = pgTable("auth_throttle", {
+  key: varchar("key").primaryKey(),
+  count: integer("count").notNull(),
+  resetAt: timestamp("reset_at", { withTimezone: true }).notNull(),
+});
+
+/** connect-pg-simple's session table, declared so db:push never drops it. */
+export const sessions = pgTable("session", {
+  sid: varchar("sid").primaryKey(),
+  sess: json("sess").notNull(),
+  expire: timestamp("expire", { precision: 6 }).notNull(),
+}, (table) => ({
+  expireIdx: index("IDX_session_expire").on(table.expire),
+}));
 
 // Properties table
 export const properties = pgTable("properties", {
@@ -446,7 +492,7 @@ const optionalNonNegativeMoneySchema = z.preprocess(
  * anything unparseable. Returns undefined for null/undefined inputs so that
  * optional/nullable fields keep working.
  */
-export const isoDateSchema = z.preprocess((value) => {
+const parseIsoDate = (value: unknown) => {
   if (value === null || value === undefined || value === "") return undefined;
   if (value instanceof Date) return isNaN(value.getTime()) ? undefined : value;
   if (typeof value === "string" || typeof value === "number") {
@@ -454,7 +500,11 @@ export const isoDateSchema = z.preprocess((value) => {
     return isNaN(parsed.getTime()) ? undefined : parsed;
   }
   return undefined;
-}, z.date().optional());
+};
+
+export const isoDateSchema = z.preprocess(parseIsoDate, z.date().optional());
+
+const requiredIsoDateSchema = (message: string) => z.preprocess(parseIsoDate, z.date({ error: message }));
 
 // ============================================================
 // Insert / Update schemas
@@ -490,7 +540,7 @@ export const insertLeaseSchema = createInsertSchema(leases)
   })
   .extend({
     // FIX (6): accept ISO date strings safely for lease boundaries.
-    startDate: isoDateSchema.refine((d) => d !== undefined, "startDate is required"),
+    startDate: requiredIsoDateSchema("startDate is required"),
     endDate: isoDateSchema.nullable(),
     signedAt: isoDateSchema.nullable(),
     noticeGivenAt: isoDateSchema.nullable(),
@@ -509,6 +559,8 @@ export const insertMaintenanceRequestSchema = createInsertSchema(maintenanceRequ
   updatedBy: true,
   startedAt: true,
   completedAt: true,
+}).extend({
+  photos: z.array(z.string().trim().min(1).max(2000)).max(5).optional().nullable(),
 });
 
 export const updateMaintenanceRequestSchema = z.object({
@@ -560,10 +612,6 @@ export const updatePaymentSchema = z.object({
   dueDate: isoDateSchema.nullable(),
 });
 
-export const kycSubmitSchema = z.object({
-  documentUrl: z.string().trim().min(1, "a document is required"),
-});
-
 export const kycReviewSchema = z.object({
   approve: z.boolean(),
   reason: z.string().trim().optional(),
@@ -576,7 +624,7 @@ export const insertExpenseSchema = createInsertSchema(expenses)
   })
   .extend({
     // FIX (6): accept ISO date strings safely.
-    expenseDate: isoDateSchema.refine((d) => d !== undefined, "expenseDate is required"),
+    expenseDate: requiredIsoDateSchema("expenseDate is required"),
     amount: positiveMoneySchema,
   });
 

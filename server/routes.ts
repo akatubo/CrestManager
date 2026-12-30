@@ -1,12 +1,11 @@
-import express, { type Express } from "express";
+import express, { type Express, type RequestHandler } from "express";
 import { createServer, type Server } from "http";
-import { storage } from "./storage";
-import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./auth";
-import { sendInviteEmail } from "./email";
+import { storage } from "./storage.js";
+import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./auth.js";
+import { sendInviteEmail } from "./email.js";
+import { databaseError } from "./db.js";
 import multer from "multer";
-import path from "path";
-import fs from "fs";
-import { put as putBlob } from "@vercel/blob";
+import { detectImage, storePhoto, uploadsDir, NOT_AN_IMAGE } from "./uploads.js";
 import {
   insertPropertySchema,
   updatePropertySchema,
@@ -20,31 +19,50 @@ import {
   updateLeaseSchema,
   insertExpenseSchema,
   updateExpenseSchema,
-  insertUserSchema,
   addPropertyStaffSchema,
-  kycSubmitSchema,
   kycReviewSchema,
   CANONICAL_PERIOD_REGEX,
   type Property,
-} from "@shared/schema";
+} from "../shared/schema.js";
 import { z } from "zod";
 import { randomBytes } from "crypto";
 
-// Configure multer for file uploads — buffered in memory so the handler can
-// route the bytes to either Vercel Blob or local disk (see POST /api/upload).
+// Uploads are buffered in memory so their real type can be checked from the
+// bytes (see uploads.ts) before anything is stored.
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: {
     fileSize: 5 * 1024 * 1024, // 5MB limit
   },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith("image/")) {
-      cb(null, true);
-    } else {
-      cb(new Error("Only image files are allowed"));
-    }
-  },
 });
+
+/** Runs before multer, so anonymous callers can't make the server buffer files. */
+const requireAuth: RequestHandler = (req, res, next) => {
+  if (!req.isAuthenticated()) return res.sendStatus(401);
+  next();
+};
+
+/** Run a multer parser, reporting its errors (too large, too many) as 400s. */
+const parseUpload = (parser: RequestHandler): RequestHandler => (req, res, next) => {
+  parser(req, res, (error?: unknown) => {
+    if (error) return res.status(400).json({ error: error instanceof Error ? error.message : "Upload failed" });
+    next();
+  });
+};
+
+/**
+ * Tenants and maintenance staff must be verified before using the API. The
+ * screens redirect too, but this is the check that counts. Account routes
+ * (sign in/out, profile, password) are registered earlier and stay reachable.
+ */
+const requireVerified: RequestHandler = (req, res, next) => {
+  if (!req.isAuthenticated()) return next();
+  const { role, kycStatus, id } = req.user;
+  if (role !== "tenant" && role !== "maintenance_staff") return next();
+  if (kycStatus === "approved") return next();
+  if (req.path === "/kyc/submit" || req.path === `/kyc/${id}/document`) return next();
+  res.status(403).json({ error: "Your identity must be verified before you can do this" });
+};
 
 // ------------------------------------------------------------
 // Scope helpers
@@ -87,6 +105,27 @@ async function accessiblePropertyIds(userId: string, role: string): Promise<Set<
   if (role === "landlord") props = await storage.getPropertiesByOwner(userId);
   else if (role === "property_manager") props = await storage.getPropertiesByManager(userId);
   return new Set(props.map((p) => p.id));
+}
+
+/** May this manager/landlord review the given tenant's or staff member's identity? */
+async function canReviewIdentity(
+  reviewer: { id: string; role: string },
+  target: { id: string; role: string },
+): Promise<boolean> {
+  if (reviewer.role !== "property_manager" && reviewer.role !== "landlord") return false;
+  if (target.role === "tenant") {
+    const scoped =
+      reviewer.role === "property_manager"
+        ? await storage.getTenantsByManager(reviewer.id)
+        : await storage.getTenantsByOwner(reviewer.id);
+    const invited = await storage.getTenantsInvitedBy(reviewer.id);
+    return [...scoped, ...invited].some((t) => t.id === target.id);
+  }
+  if (target.role === "maintenance_staff") {
+    const propertyIds = Array.from(await accessiblePropertyIds(reviewer.id, reviewer.role));
+    return storage.isStaffAssignedToAnyProperty(propertyIds, target.id);
+  }
+  return false;
 }
 
 /**
@@ -168,10 +207,34 @@ async function canMessageRecipient(
 export async function registerRoutes(app: Express): Promise<Server> {
   setupAuth(app);
 
-  // Serve uploaded files (maintenance photos, KYC documents). Uploads are
-  // authenticated on write (see POST /api/upload and /api/maintenance) but
-  // served as static files here so <img> tags can load them directly.
-  app.use("/uploads", express.static(path.resolve(import.meta.dirname, "..", "uploads")));
+  // Property and repair photos. Signed-in users only; <img> tags send the
+  // session cookie. The headers stop any older non-image file from running.
+  app.use(
+    "/uploads",
+    requireAuth,
+    async (req, res, next) => {
+      try {
+        // Identity documents uploaded before private storage existed are only
+        // available through /api/kyc/:userId/document.
+        if (await storage.isLegacyKycPath(`/uploads${req.path}`)) return res.sendStatus(404);
+        next();
+      } catch (error) {
+        next(error);
+      }
+    },
+    express.static(uploadsDir, {
+      index: false,
+      setHeaders: (res) => {
+        res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+        res.setHeader("Cache-Control", "private, max-age=3600");
+      },
+    }),
+    (_req, res) => {
+      res.sendStatus(404);
+    },
+  );
+
+  app.use("/api", requireVerified);
 
   // ------------------------------------------------------------
   // PROPERTIES
@@ -266,7 +329,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
       const owner = await storage.getUser(parsed.data.ownerId);
       if (!owner || owner.role !== "landlord") {
@@ -315,7 +378,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = updatePropertySchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
 
       // Prevent managers from changing ownerId
@@ -390,7 +453,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
 
       const unit = await storage.createUnit(parsed.data);
@@ -423,7 +486,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const parsed = insertUnitSchema.partial().omit({ propertyId: true }).safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       const unitUpdates: any = { ...parsed.data };
 
@@ -498,7 +561,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
 
       const ok = await canAccessProperty(req.user.id, req.user.role, parsed.data.propertyId);
@@ -576,7 +639,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = updateLeaseSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
 
       const updates: any = { ...parsed.data };
@@ -670,7 +733,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = insertExpenseSchema.safeParse(req.body);
 
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       // FIX (4): never trust client-supplied audit/ownership fields. Force
       // createdBy to the acting user, force isDemo=false for the live UI, and
@@ -718,7 +781,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!ok) return res.sendStatus(403);
 
       const parsed = updateExpenseSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       const expenseUpdates: any = { ...parsed.data };
       // FIX (4): these fields are immutable via PATCH — never trust the client.
@@ -785,7 +848,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // FIX (3): preserve req.body.photos for JSON submissions; only override when multipart files uploaded
-  app.post("/api/maintenance", upload.array("photos", 5), async (req, res, next) => {
+  app.post("/api/maintenance", requireAuth, parseUpload(upload.array("photos", 5)), async (req, res, next) => {
     try {
       if (!req.isAuthenticated()) return res.sendStatus(401);
       if (req.user.role === "maintenance_staff") return res.sendStatus(403);
@@ -793,8 +856,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Use uploaded file names if any files were provided via multipart,
       // otherwise preserve req.body.photos (JSON array) or default to []
       let photos: any;
+      let uploadedPhotos: Array<{ buffer: Buffer; type: NonNullable<ReturnType<typeof detectImage>> }> = [];
       if (req.files && (req.files as Express.Multer.File[]).length > 0) {
-        photos = (req.files as Express.Multer.File[]).map((f) => f.filename);
+        const files = req.files as Express.Multer.File[];
+        const types = files.map((f) => detectImage(f.buffer));
+        if (types.some((type) => !type)) return res.status(400).json({ error: NOT_AN_IMAGE });
+        uploadedPhotos = files.map((f, i) => ({ buffer: f.buffer, type: types[i]! }));
+        photos = [];
       } else if (req.body.photos !== undefined) {
         // Could be a JSON array string or already an array. Parse safely.
         if (typeof req.body.photos === "string") {
@@ -847,7 +915,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
+      }
+
+      // Stored only once the request is known to be valid and permitted.
+      if (uploadedPhotos.length > 0) {
+        const stored = await Promise.all(uploadedPhotos.map((p) => storePhoto(p.buffer, p.type)));
+        parsed.data.photos = stored.map((p) => p.path);
       }
 
       const request = await storage.createMaintenanceRequest(parsed.data);
@@ -873,7 +947,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.status(201).json(request);
     } catch (error) {
-      if (error instanceof z.ZodError) return res.status(400).json({ error: error.errors });
+      if (error instanceof z.ZodError) return res.status(400).json({ error: error.issues });
       next(error);
     }
   });
@@ -903,7 +977,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const parsed = updateMaintenanceRequestSchema.safeParse(req.body);
       if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.errors });
+        return res.status(400).json({ error: parsed.error.issues });
       }
 
       const updates: any = { ...parsed.data, updatedBy: req.user.id };
@@ -1155,6 +1229,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       };
 
       let leaseId: string | null = req.body.leaseId ?? null;
+      let leaseRent: string;
 
       if (leaseId) {
         const lease = await storage.getLease(leaseId);
@@ -1172,6 +1247,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!leaseOverlapsPeriod(lease)) {
           return res.status(400).json({ error: "Lease does not cover the payment period" });
         }
+        leaseRent = lease.rentAmount;
       } else {
         // Resolve exactly one non-draft lease matching tenant+unit+property and
         // overlapping the billing month. Reject if none or ambiguous.
@@ -1194,6 +1270,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
           });
         }
         leaseId = candidates[0].id;
+        leaseRent = candidates[0].rentAmount;
+      }
+
+      // A tenant declares that the rent was paid; they don't get to set the
+      // figure. Different amounts are recorded by the manager or owner.
+      if (role === "tenant" && Number(req.body.amount) !== Number(leaseRent)) {
+        return res.status(400).json({
+          error: "The amount must match your rent. Ask your property manager to record a different amount.",
+        });
       }
 
       // Duplicate guard: no existing non-failed record for tenant/unit/period.
@@ -1202,8 +1287,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ error: "A payment for this tenant, unit and period already exists" });
       }
 
+      // Only these fields come from the client. In particular isDemo, which hides
+      // a payment from every total, can never be set through the API.
+      const { amount, paymentMethod, reference, notes, dueDate, paidAmount } = req.body;
       const parsed = insertPaymentSchema.safeParse({
-        ...req.body,
+        amount,
+        paymentMethod,
+        reference,
+        notes,
+        dueDate,
+        ...(role === "tenant" ? {} : { paidAmount }),
+        isDemo: false,
         tenantId,
         unitId,
         leaseId,
@@ -1212,7 +1306,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         recordedBy: req.user.id,
       });
 
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       let payment = await storage.createPayment(parsed.data);
 
@@ -1226,14 +1320,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       res.status(201).json(payment);
     } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "23505" &&
-        "constraint" in error &&
-        error.constraint === "payments_tenant_unit_period_non_failed_uniq"
-      ) {
+      const cause = databaseError(error);
+      if (cause?.code === "23505" && cause.constraint === "payments_tenant_unit_period_non_failed_uniq") {
         return res.status(409).json({
           error: "A payment for this tenant, unit and period already exists",
         });
@@ -1256,7 +1344,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const parsed = updatePaymentSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       // A payment already verified (completed/failed) is fully immutable — no
       // field, not just status, may be changed after the fact.
@@ -1276,7 +1364,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
         updates.paidAmount = payment.amount;
       }
 
-      const updated = await storage.updatePayment(payment.id, updates);
+      // Re-checked in the database: two people deciding at once can't both win.
+      const updated = await storage.updatePendingPayment(payment.id, updates);
+      if (!updated) return res.status(409).json({ error: "Verified payment outcomes cannot be reopened" });
       res.json(updated);
     } catch (error) {
       next(error);
@@ -1326,7 +1416,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         senderId: req.user.id,
       });
 
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       // FIX (7): validate the recipient exists and has an allowed relationship
       // with the sender; reject unrelated / cross-portfolio recipients.
@@ -1420,10 +1510,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Never expose passwords — tenant rows come from storage but include user fields
-      res.json(tenants.map((t: any) => {
-        const { password, ...safe } = t;
-        return safe;
-      }));
+      res.json(tenants.map(sanitizeUser));
     } catch (error) {
       next(error);
     }
@@ -1437,16 +1524,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.sendStatus(403);
       }
 
-      const {
-        name, email, phone,
-        unitId,
-        leaseStart, leaseEnd, rentAmount, depositAmount,
-        temporaryPassword,
-      } = req.body;
+      const { phone, unitId, leaseStart, leaseEnd, rentAmount, depositAmount } = req.body;
 
-      if (!name || !email) {
-        return res.status(400).json({ error: "name and email are required" });
+      const identity = z
+        .object({ name: z.string().trim().min(1), email: z.string().trim().email() })
+        .safeParse(req.body);
+      if (!identity.success) {
+        return res.status(400).json({ error: "A name and a valid email are required" });
       }
+      const { name, email } = identity.data;
 
       // FIX (4): parse ISO dates safely.
       const parseDate = (v: any): Date | null => {
@@ -1480,8 +1566,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const existing = await storage.getUserByEmail(email);
       if (existing) return res.status(400).json({ error: "User with this email already exists" });
 
-      // Generate temp password if not provided
-      const plainPassword: string = temporaryPassword || randomBytes(8).toString("hex");
+      // Always generated: the inviter never chooses someone else's password.
+      const plainPassword = randomBytes(8).toString("hex");
       const hashedPwd = await hashPassword(plainPassword);
 
       // FIX (4): create tenant + unit assignment + required lease atomically.
@@ -1586,7 +1672,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!ok) return res.sendStatus(403);
 
       const parsed = addPropertyStaffSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       // Exact-email resolution — no global directory browsing.
       let staffUser = await storage.getUserByEmail(parsed.data.email);
@@ -1656,66 +1742,72 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ------------------------------------------------------------
-  // FILE UPLOAD — protected + auth-gated
-  // Stores to Vercel Blob when a store is connected (Vercel deployments —
-  // either OIDC via BLOB_STORE_ID, or the static BLOB_READ_WRITE_TOKEN),
-  // otherwise falls back to local disk (Replit/local dev).
+  // PHOTO UPLOAD — property and repair photos (not identity documents)
   // ------------------------------------------------------------
-  app.post("/api/upload", (req, res, next) => {
-    if (!req.isAuthenticated()) return res.sendStatus(401);
-    upload.single("file")(req, res, async (err) => {
-      if (err) return res.status(400).json({ error: err.message });
+  app.post("/api/upload", requireAuth, parseUpload(upload.single("file")), async (req, res, next) => {
+    try {
       if (!req.file) return res.status(400).json({ error: "No file uploaded" });
-
-      try {
-        const ext = path.extname(req.file.originalname);
-        const filename = `${randomBytes(16).toString("hex")}${ext}`;
-
-        if (process.env.BLOB_STORE_ID || process.env.BLOB_READ_WRITE_TOKEN) {
-          const blob = await putBlob(filename, req.file.buffer, {
-            access: "public",
-            contentType: req.file.mimetype,
-          });
-          return res.json({ filename: blob.pathname, path: blob.url });
-        }
-
-        const uploadsDir = path.resolve(import.meta.dirname, "..", "uploads");
-        await fs.promises.mkdir(uploadsDir, { recursive: true });
-        await fs.promises.writeFile(path.join(uploadsDir, filename), req.file.buffer);
-        res.json({ filename, path: `/uploads/${filename}` });
-      } catch (error) {
-        next(error);
-      }
-    });
+      const type = detectImage(req.file.buffer);
+      if (!type) return res.status(400).json({ error: NOT_AN_IMAGE });
+      res.json(await storePhoto(req.file.buffer, type));
+    } catch (error) {
+      next(error);
+    }
   });
 
   // ------------------------------------------------------------
   // KYC — identity verification for tenants and maintenance staff
   // ------------------------------------------------------------
 
-  app.post("/api/kyc/submit", async (req, res, next) => {
+  const alreadySubmitted = (status: string) =>
+    status === "approved" ? "Your account is already verified" : "Your verification is already pending review";
+
+  app.post("/api/kyc/submit", requireAuth, parseUpload(upload.single("file")), async (req, res, next) => {
     try {
-      if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "tenant" && req.user.role !== "maintenance_staff") {
-        return res.sendStatus(403);
+      const user = req.user!;
+      if (user.role !== "tenant" && user.role !== "maintenance_staff") return res.sendStatus(403);
+      if (user.kycStatus === "pending" || user.kycStatus === "approved") {
+        return res.status(409).json({ error: alreadySubmitted(user.kycStatus) });
       }
-      if (req.user.kycStatus === "pending") {
-        return res.status(409).json({ error: "Your verification is already pending review" });
-      }
-      if (req.user.kycStatus === "approved") {
-        return res.status(409).json({ error: "Your account is already verified" });
-      }
+      if (!req.file) return res.status(400).json({ error: "A document is required" });
+      const type = detectImage(req.file.buffer);
+      if (!type) return res.status(400).json({ error: NOT_AN_IMAGE });
 
-      const parsed = kycSubmitSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
-
-      const updated = await storage.updateUser(req.user.id, {
-        kycStatus: "pending",
-        kycDocumentUrl: parsed.data.documentUrl,
-        kycSubmittedAt: new Date(),
-        kycRejectionReason: null,
-      });
+      const updated = await storage.submitKycDocument(user.id, req.file.buffer, type.mime);
+      if (!updated) return res.status(409).json({ error: alreadySubmitted("pending") });
       res.json(sanitizeUser(updated));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // The only way to read an identity document: its owner, or someone entitled
+  // to review that person.
+  app.get("/api/kyc/:userId/document", requireAuth, async (req, res, next) => {
+    try {
+      const target = await storage.getUser(req.params.userId);
+      // 404 rather than 403, so this doesn't confirm which accounts exist.
+      if (!target) return res.sendStatus(404);
+      if (target.id !== req.user!.id && !(await canReviewIdentity(req.user!, target))) return res.sendStatus(404);
+
+      res.setHeader("Cache-Control", "private, no-store");
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+
+      const document = await storage.getKycDocument(target.id);
+      if (document) {
+        res.setHeader("Content-Disposition", "inline");
+        return res.type(document.contentType).send(document.data);
+      }
+
+      // Submitted before private storage existed.
+      const legacy = target.kycDocumentUrl ?? "";
+      if (/^\/uploads\/[0-9a-f]{32}\.(jpe?g|png|gif|webp)$/i.test(legacy)) {
+        return res.sendFile(legacy.slice("/uploads/".length), { root: uploadsDir, cacheControl: false }, (error) => {
+          if (error && !res.headersSent) res.sendStatus(404);
+        });
+      }
+      if (/^https:\/\/[a-z0-9-]+\.public\.blob\.vercel-storage\.com\//i.test(legacy)) return res.redirect(legacy);
+      res.sendStatus(404);
     } catch (error) {
       next(error);
     }
@@ -1738,10 +1830,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const pendingTenants = Array.from(tenantsById.values())
         .filter((t: any) => t.kycStatus === "pending")
-        .map((t: any) => {
-          const { password, ...safe } = t;
-          return safe;
-        });
+        .map(sanitizeUser);
 
       const propertyIds = Array.from(await accessiblePropertyIds(req.user.id, req.user.role));
       const staff = await storage.getPendingKycStaffForProperties(propertyIds);
@@ -1765,26 +1854,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.sendStatus(403);
       }
 
-      const propertyIds = Array.from(await accessiblePropertyIds(req.user.id, req.user.role));
-      let allowed = false;
-      if (target.role === "tenant") {
-        const scopedTenants =
-          req.user.role === "property_manager"
-            ? await storage.getTenantsByManager(req.user.id)
-            : await storage.getTenantsByOwner(req.user.id);
-        const invitedTenants = await storage.getTenantsInvitedBy(req.user.id);
-        allowed = [...scopedTenants, ...invitedTenants].some((t: any) => t.id === target.id);
-      } else {
-        allowed = await storage.isStaffAssignedToAnyProperty(propertyIds, target.id);
-      }
-      if (!allowed) return res.sendStatus(403);
+      if (!(await canReviewIdentity(req.user, target))) return res.sendStatus(403);
 
       if (target.kycStatus !== "pending") {
         return res.status(409).json({ error: "This account has no pending verification to review" });
       }
 
       const parsed = kycReviewSchema.safeParse(req.body);
-      if (!parsed.success) return res.status(400).json({ error: parsed.error.errors });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       const updated = await storage.updateUser(target.id, {
         kycStatus: parsed.data.approve ? "approved" : "rejected",
