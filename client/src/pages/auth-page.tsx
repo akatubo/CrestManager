@@ -87,11 +87,11 @@ export default function AuthPage() {
           <div className="flex justify-center mb-4">
             <img 
               src={CowrisLogo} 
-              alt="CowrisProManager" 
+              alt="CrestManager" 
               className="h-16 w-auto rounded-lg"
             />
           </div>
-          <h1 className="text-2xl font-bold mb-2">CowrisProManager</h1>
+          <h1 className="text-2xl font-bold mb-2">CrestManager</h1>
           <p className="text-blue-100">Advanced Property Management Platform</p>
         </div>
 

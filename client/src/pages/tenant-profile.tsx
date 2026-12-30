@@ -66,13 +66,13 @@ export default function TenantProfile() {
                 <Home className="w-5 h-5 text-gray-400" />
                 <div>
                   <p className="font-medium text-gray-900">Unit {unit.unitNumber}</p>
-                  <p className="text-sm text-gray-600">Property ID: {unit.propertyId}</p>
+                  {stats?.property?.name && <p className="text-sm text-gray-600">{stats.property.name}</p>}
                 </div>
               </div>
-              <div className="flex items-center space-x-3">
-                <MapPin className="w-5 h-5 text-gray-400" />
-                <span className="text-gray-900">Sunset Towers, Lekki Phase 1</span>
-              </div>
+              {stats?.property?.address && <div className="flex items-center space-x-3">
+                <MapPin className="w-5 h-5 shrink-0 text-gray-400" />
+                <span className="text-gray-900">{stats.property.address}</span>
+              </div>}
               <div className="flex items-center space-x-3">
                 <Calendar className="w-5 h-5 text-gray-400" />
                 <div>

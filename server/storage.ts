@@ -1,3 +1,4 @@
+import { pushToUser } from "./push.js";
 import {
   users,
   properties,
@@ -6,6 +7,7 @@ import {
   payments,
   messages,
   notifications,
+  pushSubscriptions,
   leases,
   expenses,
   tenancy,
@@ -294,6 +296,9 @@ export class DatabaseStorage implements IStorage {
       `DELETE FROM session WHERE sess->'passport'->>'user' = $1 AND sid IS DISTINCT FROM $2`,
       [userId, exceptSessionId ?? null],
     );
+    // Signed-out devices stop getting alerts. A device still signed in, or
+    // signed in again, registers itself the next time the app opens.
+    await db.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
   }
 
   private tenantSelectShape() {
@@ -1137,6 +1142,8 @@ export class DatabaseStorage implements IStorage {
       .insert(notifications)
       .values(notification)
       .returning();
+    // Waited for: a serverless function can be paused as soon as it has replied.
+    await pushToUser(newNotification.userId, newNotification);
     return newNotification;
   }
 

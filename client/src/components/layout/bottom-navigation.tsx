@@ -84,7 +84,7 @@ export function BottomNavigation({ role, active }: BottomNavigationProps) {
   }
 
   return (
-    <nav className="fixed z-30 bottom-0 left-0 right-0 md:static md:mx-6 md:mb-6 md:rounded-2xl md:border md:border-gray-200 md:shadow-sm bg-white">
+    <nav className="fixed z-30 bottom-0 left-0 right-0 md:static md:mx-6 md:mb-6 md:rounded-2xl md:border md:border-gray-200 md:shadow-sm bg-white pb-[env(safe-area-inset-bottom)] md:pb-0 print:hidden">
       <div className="flex md:justify-center md:gap-1 md:px-2">
         {navigationItems.map((item) => {
           const Icon = item.icon;

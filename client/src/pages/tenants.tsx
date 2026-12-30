@@ -206,20 +206,20 @@ export default function Tenants() {
                       
                       <div className="flex-1 min-w-0">
                         <div className="flex items-start justify-between mb-2">
-                          <div>
+                          <div className="min-w-0">
                             <h3 className="font-semibold text-gray-900 truncate">
                               {tenant.name}
                             </h3>
                             {tenant.unit && (
                               <div className="flex items-center text-sm text-gray-600 mb-1">
-                                <MapPin className="w-3 h-3 mr-1" />
+                                <MapPin className="w-3 h-3 mr-1 shrink-0" />
                                 <span className="truncate">
                                   {tenant.unit?.property?.name} - Unit {tenant.unit?.unitNumber}
                                 </span>
                               </div>
                             )}
                           </div>
-                          <Badge className={`${leaseStatus.className} text-white text-xs`}>
+                          <Badge className={`${leaseStatus.className} ml-2 shrink-0 text-white text-xs`}>
                             {leaseStatus.status}
                           </Badge>
                         </div>
@@ -229,23 +229,21 @@ export default function Tenants() {
                             <Mail className="w-3 h-3 mr-2" />
                             <span className="truncate">{tenant.email}</span>
                           </div>
-                          <div className="flex items-center text-sm text-gray-600">
+                          {tenant.phone && <div className="flex items-center text-sm text-gray-600">
                             <Phone className="w-3 h-3 mr-2" />
                             <span>{tenant.phone}</span>
-                          </div>
+                          </div>}
                         </div>
                         
-                        <div className="flex justify-between items-center mt-3 pt-3 border-t border-gray-100">
+                        <div className="flex flex-wrap justify-between items-center gap-2 mt-3 pt-3 border-t border-gray-100">
                           <span className="text-sm font-medium text-gray-900">
                             {tenant.unit?.rentAmount ? `₦${parseFloat(tenant.unit.rentAmount).toLocaleString()}/${frequencyLabel[tenant.unit.rentFrequency]}` : "No unit assigned"}
                           </span>
                           <div className="flex space-x-2">
-                            <Button variant="outline" size="sm">
-                              Contact
-                            </Button>
-                            <Button variant="outline" size="sm">
-                              View
-                            </Button>
+                            {tenant.phone && (
+                              <Button asChild variant="outline" size="sm"><a href={`tel:${tenant.phone.replace(/[^+\d]/g, "")}`}>Call</a></Button>
+                            )}
+                            <Button asChild variant="outline" size="sm"><a href={`mailto:${tenant.email}`}>Email</a></Button>
                           </div>
                         </div>
                       </div>

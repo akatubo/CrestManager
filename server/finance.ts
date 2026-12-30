@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db.js";
 import {
   agreementCollectors, expenses, feeInvoiceItems, feeInvoices, leases, ledgerEntries, maintenanceRequests,
@@ -329,6 +329,11 @@ export type ScheduleRow = {
 export async function getRentSchedule(user: User): Promise<ScheduleRow[]> {
   const scope = user.role === "tenant" ? eq(leases.tenantId, user.id)
     : user.role === "landlord" ? eq(properties.ownerId, user.id) : eq(properties.managerId, user.id);
+  return rentScheduleFor(scope);
+}
+
+/** `until` is how far ahead to list months for leases without a schedule. */
+export async function rentScheduleFor(scope: SQL, until = lagosDate()): Promise<ScheduleRow[]> {
   const rows = await db.select({ lease: leases, unitNumber: units.unitNumber, propertyName: properties.name, tenantName: users.name })
     .from(leases).innerJoin(units, eq(leases.unitId, units.id)).innerJoin(properties, eq(leases.propertyId, properties.id))
     .innerJoin(users, eq(leases.tenantId, users.id)).where(and(scope, sql`${leases.status} <> 'draft'`));
@@ -367,7 +372,7 @@ export async function getRentSchedule(user: User): Promise<ScheduleRow[]> {
     const start = lagosDate(lease.startDate);
     const entered = lagosDate(lease.createdAt).slice(0, 7);
     const ends = [lease.endDate ? lagosDate(lease.endDate) : null, lease.terminatedAt ? lagosDate(lease.terminatedAt) : null].filter((d): d is string => !!d).sort()[0];
-    const last = [today.slice(0, 7), ends?.slice(0, 7) ?? "9999-12"].sort()[0];
+    const last = [until.slice(0, 7), ends?.slice(0, 7) ?? "9999-12"].sort()[0];
     for (let month = [start.slice(0, 7), entered].sort()[1]; month <= last; ) {
       const [year, number] = month.split("-").map(Number);
       const days = new Date(Date.UTC(year, number, 0)).getUTCDate();

@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
+import { ThisDevice } from "@/components/layout/app-status";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -59,6 +60,7 @@ export default function Notifications() {
       case "maintenance_request":
         return <Wrench className="w-4 h-4 text-white" />;
       case "payment":
+      case "rent":
         return <DollarSign className="w-4 h-4 text-white" />;
       case "lease":
         return <Calendar className="w-4 h-4 text-white" />;
@@ -74,6 +76,7 @@ export default function Notifications() {
       case "maintenance_request":
         return "bg-warning";
       case "payment":
+      case "rent":
         return "bg-success";
       case "lease":
         return "bg-info";
@@ -130,6 +133,7 @@ export default function Notifications() {
       />
 
       <div className="p-4">
+        <ThisDevice />
         {notifications.length === 0 ? (
           <div className="text-center py-12">
             <div className="text-gray-400 mb-4">

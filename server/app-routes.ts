@@ -1,0 +1,57 @@
+import type { Express, RequestHandler } from "express";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { z } from "zod";
+import { isPushService, pushPublicKey, removeSubscription, saveSubscription } from "./push.js";
+import { sendRentReminders } from "./reminders.js";
+
+const endpointSchema = z.string().max(1000).refine(isPushService, "This browser's notification service isn't supported");
+const subscriptionSchema = z.object({
+  endpoint: endpointSchema,
+  keys: z.object({
+    p256dh: z.string().regex(/^[A-Za-z0-9_-]{80,100}=*$/),
+    auth: z.string().regex(/^[A-Za-z0-9_-]{20,30}=*$/),
+  }),
+});
+
+const signedIn: RequestHandler = (req, res, next) => (req.isAuthenticated() ? next() : res.sendStatus(401));
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/** Routes for the installed app: phone notifications and the daily rent reminders. */
+export function registerAppRoutes(app: Express) {
+  app.get("/api/push/key", signedIn, (_req, res) => {
+    res.json({ publicKey: pushPublicKey() });
+  });
+
+  app.post("/api/push/subscriptions", signedIn, async (req, res, next) => {
+    try {
+      const parsed = subscriptionSchema.safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
+      await saveSubscription(req.user!.id, parsed.data);
+      res.sendStatus(204);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.delete("/api/push/subscriptions", signedIn, async (req, res, next) => {
+    try {
+      const parsed = z.object({ endpoint: z.string().max(1000) }).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
+      await removeSubscription(req.user!.id, parsed.data.endpoint);
+      res.sendStatus(204);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // Called once a day by Vercel Cron, which sends CRON_SECRET as a bearer token.
+  app.get("/api/cron/rent-reminders", async (req, res, next) => {
+    try {
+      const secret = process.env.CRON_SECRET;
+      if (!secret || !timingSafeEqual(digest(req.get("authorization") ?? ""), digest(`Bearer ${secret}`))) return res.sendStatus(401);
+      res.json(await sendRentReminders());
+    } catch (error) {
+      next(error);
+    }
+  });
+}

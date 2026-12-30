@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/hooks/use-auth";
 import { ProtectedRoute } from "./lib/protected-route";
+import { AppStatus } from "@/components/layout/app-status";
 import NotFound from "@/pages/not-found";
 import AuthPage from "@/pages/auth-page";
 import Dashboard from "@/pages/dashboard";
@@ -93,6 +94,7 @@ function App() {
       <AuthProvider>
         <TooltipProvider>
           <Toaster />
+          <AppStatus />
           <Router />
         </TooltipProvider>
       </AuthProvider>
