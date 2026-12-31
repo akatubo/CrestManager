@@ -56,7 +56,7 @@ export default function ManagerDashboard() {
           ["Properties", summary?.properties.length ?? stats.data?.totalProperties ?? properties.data?.length ?? "—", "assigned portfolio", Building2, "text-blue-600 bg-blue-50"],
           ["Occupancy", summary ? pct(summary.occupancy.rate) : "—", summary ? `${summary.occupancy.occupiedUnits} occupied units` : "Awaiting persisted coverage", Users, "text-emerald-600 bg-emerald-50"],
           ["Open work orders", maintenance.isLoading ? "…" : open.length, urgent.length ? `${urgent.length} high priority` : "No urgent queue", Wrench, urgent.length ? "text-amber-600 bg-amber-50" : "text-slate-600 bg-slate-100"],
-          ["Collected rent", summary ? money(summary.totals.collectedRent) : "—", summary ? summary.period.label : "No summary loaded", CircleDollarSign, "text-blue-700 bg-blue-50"],
+          ["Income received", summary ? money(summary.totals.collectedRent) : "—", summary ? summary.period.label : "No summary loaded", CircleDollarSign, "text-blue-700 bg-blue-50"],
           ["Net operating income", summary ? money(summary.totals.netOperatingIncome) : "—", summary ? "after operating expenses" : "No summary loaded", WalletCards, "text-violet-700 bg-violet-50"],
         ] as const).map(([label, value, note, Icon, tone]) => <Card key={label} className="dashboard-card"><CardContent className="p-5"><div className={`mb-5 inline-flex rounded-xl p-2.5 ${tone}`}><Icon className="h-5 w-5" /></div><p className="text-2xl font-bold tracking-tight text-slate-950">{value}</p><p className="mt-1 text-sm font-medium text-slate-700">{label}</p><p className="mt-1 text-xs text-slate-500">{note}</p></CardContent></Card>)}
       </section>

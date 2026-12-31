@@ -7,13 +7,13 @@ import { calendarDateSchema, positiveMoneySchema, proposeAgreementSchema, record
 const reasonSchema = z.object({ reason: z.string().trim().min(3, "Give a short reason").max(500) });
 
 /** Signed-in managers and landlords only. */
-const forOwnersAndManagers: RequestHandler = (req, res, next) => {
+export const forOwnersAndManagers: RequestHandler = (req, res, next) => {
   if (!req.isAuthenticated()) return res.sendStatus(401);
   if (req.user.role !== "property_manager" && req.user.role !== "landlord") return res.sendStatus(403);
   next();
 };
 
-const handle = (work: (req: Parameters<RequestHandler>[0], user: User) => Promise<unknown>, status = 200): RequestHandler =>
+export const handle = (work: (req: Parameters<RequestHandler>[0], user: User) => Promise<unknown>, status = 200): RequestHandler =>
   async (req, res, next) => {
     try {
       res.status(status).json(await work(req, req.user as User));

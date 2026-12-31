@@ -25,7 +25,7 @@ export default function LandlordDashboard() {
     {s && <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge variant="outline" className="border-violet-200 bg-violet-50 text-violet-700">{s.source === "persisted" ? "Persisted records" : `Source: ${s.source}`}</Badge><span>{s.period.label}</span><span>•</span><span>{s.occupancy.occupiedUnits} of {s.occupancy.totalUnits} units occupied</span></div>}
     <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">{([
       ["Occupancy", s ? `${s.occupancy.rate.toFixed(1)}%` : "—", s ? `${s.occupancy.occupiedUnits} occupied units` : "No persisted unit coverage", Percent, "text-emerald-600 bg-emerald-50"],
-      ["Collected rent", s ? money(s.totals.collectedRent) : "—", "selected period", CircleDollarSign, "text-blue-600 bg-blue-50"],
+      ["Income received", s ? money(s.totals.collectedRent) : "—", "selected period", CircleDollarSign, "text-blue-600 bg-blue-50"],
       ["Outstanding", s ? money(s.totals.outstandingBalance) : "—", "recorded balance", WalletCards, "text-amber-600 bg-amber-50"],
       ["Operating expenses", s ? money(s.totals.operatingExpenses) : "—", "recorded operating costs", Wrench, "text-rose-600 bg-rose-50"],
       ["Net operating income", s ? money(s.totals.netOperatingIncome) : "—", "after operating expenses", ShieldCheck, "text-violet-700 bg-violet-50"],

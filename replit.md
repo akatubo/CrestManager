@@ -132,6 +132,12 @@ The application implements comprehensive role-based access:
   `DATABASE_URL`. Tests still use a random schema and must never be run against
   a production environment; this fallback is not a release safety boundary.
 
+### Shortlets
+- Units let as shortlets have prices and rules (`shortlet_settings`), bookings and one `booking_nights` row per night; its primary key prevents double bookings.
+- Booking money posts to the same ledger as rent. Deposits stay out of the ledger unless part is kept.
+- Airbnb and Booking.com calendars sync by iCal link: daily through `/api/cron/calendars` (needs `CRON_SECRET`), and when someone opens the shortlet calendar.
+- Needs migration `0009_shortlets.sql` (`npm run db:migrate`) before deploying.
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL

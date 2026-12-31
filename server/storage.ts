@@ -41,6 +41,7 @@ import {
   type PropertyStaffAssignment,
 } from "../shared/schema.js";
 import { db } from "./db.js";
+import { shortletMonth } from "./shortlets.js";
 import { lagosDate, type Instalment, type RentFrequency } from "../shared/rent.js";
 import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt } from "drizzle-orm";
 import session from "express-session";
@@ -1479,6 +1480,13 @@ export class DatabaseStorage implements IStorage {
       ]);
     }
 
+    // Shortlet income counts in the month it was received, as on the statement.
+    const lagosDay = (instant: Date) => isoDate(new Date(instant.getTime() + LAGOS_OFFSET_MS));
+    const [shortletNow, shortletBefore] = await Promise.all([
+      shortletMonth(propertyIds, lagosDay(currentStart), lagosDay(currentEnd)),
+      shortletMonth(propertyIds, lagosDay(prevStart), lagosDay(prevEnd)),
+    ]);
+
     // Completed maintenance work orders (for actualCost fallback).
     const scopedMaintenance = await db
       .select({
@@ -1603,6 +1611,10 @@ export class DatabaseStorage implements IStorage {
           collectedByUnit.set(p.unitId, (collectedByUnit.get(p.unitId) ?? 0) + amt);
         }
       }
+
+      const shortlet = periodStart.getTime() === currentStart.getTime() ? shortletNow : shortletBefore;
+      for (const row of shortlet.income) if (pSet.has(row.propertyId)) collectedRent += row.amount;
+      for (const unitId of shortlet.occupiedUnits) if (uSet.has(unitId)) occupiedUnitSet.add(unitId);
 
       // Outstanding is summed PER UNIT so an overpayment on one unit cannot
       // mask another unit's arrears. Consider every unit that either expected

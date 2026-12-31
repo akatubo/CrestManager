@@ -1,4 +1,4 @@
-import type { Express, RequestHandler } from "express";
+import type { Express, Request, RequestHandler } from "express";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { isPushService, pushPublicKey, removeSubscription, saveSubscription } from "./push.js";
@@ -15,6 +15,12 @@ const subscriptionSchema = z.object({
 
 const signedIn: RequestHandler = (req, res, next) => (req.isAuthenticated() ? next() : res.sendStatus(401));
 const digest = (value: string) => createHash("sha256").update(value).digest();
+
+/** Vercel Cron sends CRON_SECRET as a bearer token. */
+export const isCronCall = (req: Request) => {
+  const secret = process.env.CRON_SECRET;
+  return !!secret && timingSafeEqual(digest(req.get("authorization") ?? ""), digest(`Bearer ${secret}`));
+};
 
 /** Routes for the installed app: phone notifications and the daily rent reminders. */
 export function registerAppRoutes(app: Express) {
@@ -44,11 +50,10 @@ export function registerAppRoutes(app: Express) {
     }
   });
 
-  // Called once a day by Vercel Cron, which sends CRON_SECRET as a bearer token.
+  // Called once a day by Vercel Cron.
   app.get("/api/cron/rent-reminders", async (req, res, next) => {
     try {
-      const secret = process.env.CRON_SECRET;
-      if (!secret || !timingSafeEqual(digest(req.get("authorization") ?? ""), digest(`Bearer ${secret}`))) return res.sendStatus(401);
+      if (!isCronCall(req)) return res.sendStatus(401);
       res.json(await sendRentReminders());
     } catch (error) {
       next(error);
