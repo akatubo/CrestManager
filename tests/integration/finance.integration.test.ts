@@ -9,7 +9,7 @@ import { createApp } from "../../server/index";
 import { addMonths, buildSchedule, lagosDate, percentOf, toKobo, fromKobo } from "../../shared/rent";
 import { leases, ledgerEntries, maintenanceRequests, properties, propertyStaffAssignments, units, users, type User } from "../../shared/schema";
 
-vi.mock("@sendgrid/mail", () => ({ default: { setApiKey: vi.fn(), send: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock("../../server/mailer", () => ({ isEmailConfigured: () => true, deliverEmail: vi.fn().mockResolvedValue(undefined) }));
 
 const PASSWORD = "integration-password";
 let app: Awaited<ReturnType<typeof createApp>>["app"];

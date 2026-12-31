@@ -10,7 +10,7 @@ import { createApp } from "../../server/index";
 import * as schema from "../../shared/schema";
 
 const sendMock = vi.hoisted(() => vi.fn());
-vi.mock("@sendgrid/mail", () => ({ default: { setApiKey: vi.fn(), send: sendMock } }));
+vi.mock("../../server/mailer", () => ({ isEmailConfigured: () => true, deliverEmail: sendMock }));
 
 const { users, properties, units, leases, payments } = schema;
 const PASSWORD = "integration-password";

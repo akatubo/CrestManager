@@ -1,16 +1,4 @@
-import sgMail from "@sendgrid/mail";
-
-const apiKey = process.env.SENDGRID_API_KEY;
-const fromEmail = process.env.SENDGRID_FROM_EMAIL;
-
-if (apiKey) {
-  sgMail.setApiKey(apiKey);
-}
-
-/** True only when both SendGrid env vars are set — callers fall back to manual sharing otherwise. */
-export function isEmailConfigured(): boolean {
-  return Boolean(apiKey && fromEmail);
-}
+import { deliverEmail, isEmailConfigured } from "./mailer.js";
 
 export type InviteRole = "landlord" | "maintenance_staff" | "tenant";
 
@@ -30,7 +18,7 @@ interface SendInviteEmailInput {
 }
 
 /**
- * Send a one-time-password invite email via SendGrid. Never throws — account
+ * Send a one-time-password invite email. Never throws — account
  * creation must succeed regardless of email provider issues; callers should
  * keep returning the temporary password as a fallback when `sent` is false.
  */
@@ -54,10 +42,10 @@ export async function sendInviteEmail(input: SendInviteEmailInput): Promise<{ se
   ].join("\n");
 
   try {
-    await sgMail.send({ to: input.to, from: fromEmail!, subject, text });
+    await deliverEmail({ to: input.to, subject, text });
     return { sent: true };
   } catch (error) {
-    console.error("Failed to send invite email via SendGrid:", error);
+    console.error("Failed to send invite email (Resend):", error);
     return { sent: false };
   }
 }
@@ -75,7 +63,7 @@ export function appBaseUrl(): string | null {
 export async function sendPasswordResetEmail(input: { to: string; name: string; token: string }): Promise<{ sent: boolean }> {
   const baseUrl = appBaseUrl();
   if (!isEmailConfigured() || !baseUrl) {
-    console.error("Password reset email not sent: SENDGRID_API_KEY, SENDGRID_FROM_EMAIL and APP_URL must be set.");
+    console.error("Password reset email not sent: RESEND_API_KEY, EMAIL_FROM and APP_URL must be set.");
     return { sent: false };
   }
   // The token is in the fragment, so it never reaches server logs or referrers.
@@ -89,17 +77,12 @@ export async function sendPasswordResetEmail(input: { to: string; name: string; 
     "The link works once and expires in 1 hour. If you didn't ask for this, ignore this email; your password hasn't changed.",
   ].join("\n");
   try {
-    await sgMail.send({
-      to: input.to,
-      from: fromEmail!,
-      subject: "Reset your CrestManager password",
-      text,
-      // Click tracking would rewrite the link through a third party.
-      trackingSettings: { clickTracking: { enable: false, enableText: false } },
-    });
+    // Keep click tracking off for this domain in Resend (the default): it would
+    // rewrite the link through a third party.
+    await deliverEmail({ to: input.to, subject: "Reset your CrestManager password", text });
     return { sent: true };
   } catch (error) {
-    console.error("Failed to send password reset email via SendGrid:", error);
+    console.error("Failed to send password reset email (Resend):", error);
     return { sent: false };
   }
 }

@@ -88,7 +88,7 @@ The application implements comprehensive role-based access:
 - **Production**: Serves static files from Express with optimized builds
 - **Database**: Requires `DATABASE_URL` environment variable for Neon connection
 - **Sessions**: Requires `SESSION_SECRET` for secure session management
-- **Email**: `SENDGRID_API_KEY` and `SENDGRID_FROM_EMAIL` are needed for invites and password resets
+- **Email**: `RESEND_API_KEY` and `EMAIL_FROM` (e.g. `CrestManager <no-reply@mail.example.com>`, on a domain verified in Resend) are needed for invites and password resets. Leave click tracking off for that domain
 - **Links in emails**: `APP_URL` (e.g. `https://app.example.com`) is needed for password reset links; on Vercel it defaults to the production domain
 - **Phone notifications**: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (create both once with `npx web-push generate-vapid-keys` and keep them; changing them turns notifications off on every phone) and `VAPID_SUBJECT` (a `mailto:` or `https:` contact, defaults to `APP_URL`). Without them, notifications only appear inside the app
 - **Rent reminders**: `CRON_SECRET` (a long random value). Vercel calls `GET /api/cron/rent-reminders` daily at 9am Lagos time with it; on other hosts, call it once a day with `Authorization: Bearer <CRON_SECRET>`

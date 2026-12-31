@@ -11,7 +11,7 @@ import { reminderStage, sendRentReminders } from "../../server/reminders";
 import { addMonths, lagosDate } from "../../shared/rent";
 import { notifications, properties, pushSubscriptions, units, users, type User } from "../../shared/schema";
 
-vi.mock("@sendgrid/mail", () => ({ default: { setApiKey: vi.fn(), send: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock("../../server/mailer", () => ({ isEmailConfigured: () => true, deliverEmail: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("web-push", async (original) => ({ ...(await original<object>()), sendNotification: vi.fn() }));
 const send = vi.mocked(sendNotification);
 
