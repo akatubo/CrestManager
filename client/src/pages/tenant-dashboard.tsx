@@ -6,6 +6,9 @@ import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { frequencyLabel, type RentFrequency } from "@shared/rent";
+import { showDate } from "@/components/finance/shared";
+import type { RentRow } from "@/pages/rent-schedule";
 import { CreditCard, Wrench, MessageCircle, FileText, ArrowRight, AlertCircle } from "lucide-react";
 
 const money = (value: unknown) => value == null || value === "" ? "Unavailable" : `₦${Number(value).toLocaleString()}`;
@@ -16,8 +19,13 @@ export default function TenantDashboard() {
   const stats = useQuery<any>({ queryKey: ["/api/dashboard/stats"] });
   const payments = useQuery<any[]>({ queryKey: ["/api/payments"] });
   const requests = useQuery<any[]>({ queryKey: ["/api/maintenance"] });
+  const schedule = useQuery<RentRow[]>({ queryKey: ["/api/rent-schedule"] });
+  const nextDue = schedule.data?.find((row) => Number(row.remaining) > 0);
+  const rentStatus = !schedule.data?.length ? null
+    : nextDue && Number(nextDue.pending) > 0 ? "Payment being checked"
+    : nextDue?.status === "overdue" ? "Overdue" : "Up to date";
+  const lease = stats.data?.activeLease;
   const unit = stats.data?.unit;
-  const latest = payments.data?.[0];
   const loading = stats.isLoading || payments.isLoading || requests.isLoading;
   const failed = stats.isError || payments.isError || requests.isError;
   const refresh = () => { stats.refetch(); payments.refetch(); requests.refetch(); };
@@ -26,7 +34,7 @@ export default function TenantDashboard() {
     <main className="p-4 sm:p-6 pb-nav max-w-5xl mx-auto space-y-5">
       {failed && <Card className="border-red-200 bg-red-50"><CardContent className="p-4 flex items-center justify-between gap-3 text-sm text-red-800"><span className="flex items-center gap-2"><AlertCircle className="w-4 h-4" />Some information could not be loaded.</span><Button variant="outline" size="sm" onClick={refresh}>Try again</Button></CardContent></Card>}
       <section className="rounded-2xl bg-slate-900 text-slate-50 p-5 sm:p-7">
-        <div className="flex items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-[.18em] text-slate-400">Rent overview</p><h1 className="text-2xl font-semibold mt-2">{loading ? "Loading your account…" : money(unit?.rentAmount)}</h1><p className="text-sm text-slate-300 mt-1">Monthly rent · next due {date(stats.data?.lease?.dueDate || stats.data?.dueDate)}</p></div><Badge className={latest?.status === "completed" ? "bg-emerald-500" : "bg-amber-500"}>{latest?.status === "completed" ? "Paid" : latest?.status ? latest.status : "Status unavailable"}</Badge></div>
+        <div className="flex items-start justify-between gap-4"><div><p className="text-xs uppercase tracking-[.18em] text-slate-400">Rent overview</p><h1 className="text-2xl font-semibold mt-2">{loading ? "Loading your account…" : money(lease?.rentAmount ?? unit?.rentAmount)}</h1><p className="text-sm text-slate-300 mt-1">Rent per {frequencyLabel[(lease?.rentFrequency ?? "monthly") as RentFrequency]}{nextDue ? ` · ${nextDue.status === "overdue" ? "overdue since" : "next due"} ${showDate(nextDue.dueDate)}` : schedule.data?.length ? " · nothing due" : ""}</p></div>{rentStatus && <Badge className={`shrink-0 ${rentStatus === "Up to date" ? "bg-emerald-500" : "bg-amber-500"}`}>{rentStatus}</Badge>}</div>
         <Link href="/pay-rent" className="inline-flex mt-5"><Button className="bg-white text-slate-900 hover:bg-slate-100">Make a payment <ArrowRight className="ml-2 w-4 h-4" /></Button></Link>
       </section>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">

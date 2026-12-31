@@ -1,3 +1,4 @@
+import { frequencyLabel, type RentFrequency } from "@shared/rent";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -44,6 +45,7 @@ export default function Tenants() {
       type: tenant.type,
       status: tenant.status,
       rentAmount: tenant.rentAmount,
+      rentFrequency: (tenant.rentFrequency ?? "monthly") as RentFrequency,
       leaseStart: tenant.leaseStart ? new Date(tenant.leaseStart) : null,
       leaseEnd: tenant.leaseEnd ? new Date(tenant.leaseEnd) : null,
       property: {
@@ -235,7 +237,7 @@ export default function Tenants() {
                         
                         <div className="flex justify-between items-center mt-3 pt-3 border-t border-gray-100">
                           <span className="text-sm font-medium text-gray-900">
-                            {tenant.unit?.rentAmount ? `₦${parseFloat(tenant.unit.rentAmount).toLocaleString()}/month` : "No unit assigned"}
+                            {tenant.unit?.rentAmount ? `₦${parseFloat(tenant.unit.rentAmount).toLocaleString()}/${frequencyLabel[tenant.unit.rentFrequency]}` : "No unit assigned"}
                           </span>
                           <div className="flex space-x-2">
                             <Button variant="outline" size="sm">

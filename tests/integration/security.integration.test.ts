@@ -201,7 +201,7 @@ describe("operations", () => {
   it("reports health and hides internal error details", async () => {
     await request(app).get("/api/health").expect(200, { status: "ok" });
     const res = await (await signIn("manager")).post("/api/properties/p/units")
-      .send({ unitNumber: "9", type: "house", rentAmount: "150000000" }).expect(500);
+      .send({ unitNumber: "\u0000", type: "house", rentAmount: "1" }).expect(500); // PostgreSQL text can't hold NUL
     expect(res.body).toEqual({ message: "Internal Server Error" });
   });
 

@@ -12,6 +12,7 @@ import {
   propertyStaffAssignments,
   kycDocuments,
   passwordResetTokens,
+  rentInstalments,
   type User,
   type InsertUser,
   type Property,
@@ -21,7 +22,6 @@ import {
   type MaintenanceRequest,
   type InsertMaintenanceRequest,
   type Payment,
-  type InsertPayment,
   type Message,
   type InsertMessage,
   type Notification,
@@ -30,7 +30,6 @@ import {
   type InsertLease,
   type UpdateLease,
   type Expense,
-  type InsertExpense,
   type FinancialSummary,
   type FinancialTotals,
   type FinancialOccupancy,
@@ -40,7 +39,8 @@ import {
   type PropertyStaffAssignment,
 } from "../shared/schema.js";
 import { db } from "./db.js";
-import { eq, and, desc, count, sql, inArray, ne, isNull, gt } from "drizzle-orm";
+import { lagosDate, type Instalment, type RentFrequency } from "../shared/rent.js";
+import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt } from "drizzle-orm";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
 import { pool } from "./db.js";
@@ -91,9 +91,9 @@ export interface IStorage {
   getLeasesByTenant(tenantId: string): Promise<Lease[]>;
   getLeasesByUnit(unitId: string): Promise<Lease[]>;
   getLease(id: string): Promise<Lease | undefined>;
-  createLease(lease: InsertLease): Promise<Lease>;
+  createLease(lease: NewLease, instalments?: Instalment[]): Promise<Lease>;
   /** Atomically create a draft lease and activate it with its unit assignment. */
-  createAndActivateLease(lease: InsertLease, updates: UpdateLease, targetStatus: "active" | "notice_given"): Promise<Lease>;
+  createAndActivateLease(lease: NewLease, updates: UpdateLease, targetStatus: "active" | "notice_given", instalments?: Instalment[]): Promise<Lease>;
   updateLease(id: string, updates: UpdateLease): Promise<Lease>;
   getLeasesByOwner(ownerId: string): Promise<Lease[]>;
   getLeasesByManager(managerId: string): Promise<Lease[]>;
@@ -107,7 +107,8 @@ export interface IStorage {
   createTenantWithLease(input: {
     tenant: InsertUser;
     unitId?: string;
-    lease?: InsertLease;
+    lease?: NewLease;
+    instalments?: Instalment[];
     unitLeaseStart?: Date | null;
     unitLeaseEnd?: Date | null;
   }): Promise<{ user: User; unit: Unit | null; lease: Lease | null }>;
@@ -118,8 +119,6 @@ export interface IStorage {
   getExpensesByOwner(ownerId: string): Promise<Expense[]>;
   getExpensesByManager(managerId: string): Promise<Expense[]>;
   getExpense(id: string): Promise<Expense | undefined>;
-  createExpense(expense: InsertExpense): Promise<Expense>;
-  updateExpense(id: string, updates: Partial<Expense>): Promise<Expense>;
 
   // Maintenance methods
   getMaintenanceRequests(): Promise<MaintenanceRequest[]>;
@@ -150,10 +149,6 @@ export interface IStorage {
   getPaymentsByOwner(ownerId: string): Promise<Payment[]>;
   getPaymentsByManager(managerId: string): Promise<Payment[]>;
   getPayment(id: string): Promise<Payment | undefined>;
-  createPayment(payment: InsertPayment): Promise<Payment>;
-  updatePayment(id: string, updates: Partial<Payment>): Promise<Payment>;
-  /** Update only while still pending; undefined if someone else decided it first. */
-  updatePendingPayment(id: string, updates: Partial<Payment>): Promise<Payment | undefined>;
   /** Existing non-failed payment for the same tenant/unit/period (duplicate guard). */
   findDuplicatePayment(tenantId: string, unitId: string, period: string): Promise<Payment | undefined>;
 
@@ -178,6 +173,18 @@ export interface IStorage {
   getFinancialSummary(userId: string, role: string, period?: string): Promise<FinancialSummary>;
 
   sessionStore: session.Store;
+}
+
+type NewLease = InsertLease & { rentFrequency?: RentFrequency };
+
+async function saveInstalments(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  leaseId: string,
+  instalments: Instalment[],
+) {
+  if (instalments.length) {
+    await tx.insert(rentInstalments).values(instalments.map((row, i) => ({ ...row, leaseId, sequence: i + 1 })));
+  }
 }
 
 export class DatabaseStorage implements IStorage {
@@ -307,7 +314,17 @@ export class DatabaseStorage implements IStorage {
       floor: units.floor,
       type: units.type,
       status: units.status,
-      rentAmount: units.rentAmount,
+      // The rent on the current lease, which can differ from the unit's usual rent.
+      rentAmount: sql<string | null>`COALESCE((
+        SELECT l.rent_amount FROM ${leases} l
+         WHERE l.tenant_id = ${users.id} AND l.unit_id = ${units.id} AND l.status IN ('active', 'notice_given')
+         ORDER BY l.created_at DESC LIMIT 1
+      ), ${units.rentAmount})::text`.as("lease_rent_amount"),
+      rentFrequency: sql<RentFrequency | null>`(
+        SELECT l.rent_frequency FROM ${leases} l
+         WHERE l.tenant_id = ${users.id} AND l.unit_id = ${units.id} AND l.status IN ('active', 'notice_given')
+         ORDER BY l.created_at DESC LIMIT 1
+      )`.as("lease_rent_frequency"),
       leaseStart: units.leaseStart,
       leaseEnd: units.leaseEnd,
       propertyId: properties.id,
@@ -486,15 +503,19 @@ export class DatabaseStorage implements IStorage {
     return lease || undefined;
   }
 
-  async createLease(lease: InsertLease): Promise<Lease> {
-    const [newLease] = await db.insert(leases).values(lease).returning();
-    return newLease;
+  async createLease(lease: NewLease, instalments: Instalment[] = []): Promise<Lease> {
+    return await db.transaction(async (tx) => {
+      const [newLease] = await tx.insert(leases).values(lease).returning();
+      await saveInstalments(tx, newLease.id, instalments);
+      return newLease;
+    });
   }
 
   async createAndActivateLease(
-    leaseInput: InsertLease,
+    leaseInput: NewLease,
     updates: UpdateLease,
     targetStatus: "active" | "notice_given",
+    instalments: Instalment[] = [],
   ): Promise<Lease> {
     return await db.transaction(async (tx) => {
       const [unit] = await tx
@@ -528,6 +549,7 @@ export class DatabaseStorage implements IStorage {
       // serialize on one row instead of deadlocking while upgrading the
       // foreign-key lock acquired by the insert.
       const [created] = await tx.insert(leases).values(leaseInput).returning();
+      await saveInstalments(tx, created.id, instalments);
       const [activated] = await tx
         .update(leases)
         .set({ ...updates, status: targetStatus, updatedAt: new Date() } as any)
@@ -557,26 +579,7 @@ export class DatabaseStorage implements IStorage {
 
   async getLeasesByOwner(ownerId: string): Promise<Lease[]> {
     return await db
-      .select({
-        id: leases.id,
-        unitId: leases.unitId,
-        tenantId: leases.tenantId,
-        propertyId: leases.propertyId,
-        startDate: leases.startDate,
-        endDate: leases.endDate,
-        rentAmount: leases.rentAmount,
-        depositAmount: leases.depositAmount,
-        status: leases.status,
-        signedAt: leases.signedAt,
-        noticeGivenAt: leases.noticeGivenAt,
-        terminatedAt: leases.terminatedAt,
-        terminationReason: leases.terminationReason,
-        renewalOfLeaseId: leases.renewalOfLeaseId,
-        notes: leases.notes,
-        createdAt: leases.createdAt,
-        updatedAt: leases.updatedAt,
-        createdBy: leases.createdBy,
-      })
+      .select(getTableColumns(leases))
       .from(leases)
       .innerJoin(properties, eq(leases.propertyId, properties.id))
       .where(eq(properties.ownerId, ownerId))
@@ -585,26 +588,7 @@ export class DatabaseStorage implements IStorage {
 
   async getLeasesByManager(managerId: string): Promise<Lease[]> {
     return await db
-      .select({
-        id: leases.id,
-        unitId: leases.unitId,
-        tenantId: leases.tenantId,
-        propertyId: leases.propertyId,
-        startDate: leases.startDate,
-        endDate: leases.endDate,
-        rentAmount: leases.rentAmount,
-        depositAmount: leases.depositAmount,
-        status: leases.status,
-        signedAt: leases.signedAt,
-        noticeGivenAt: leases.noticeGivenAt,
-        terminatedAt: leases.terminatedAt,
-        terminationReason: leases.terminationReason,
-        renewalOfLeaseId: leases.renewalOfLeaseId,
-        notes: leases.notes,
-        createdAt: leases.createdAt,
-        updatedAt: leases.updatedAt,
-        createdBy: leases.createdBy,
-      })
+      .select(getTableColumns(leases))
       .from(leases)
       .innerJoin(properties, eq(leases.propertyId, properties.id))
       .where(eq(properties.managerId, managerId))
@@ -729,7 +713,8 @@ export class DatabaseStorage implements IStorage {
   async createTenantWithLease(input: {
     tenant: InsertUser;
     unitId?: string;
-    lease?: InsertLease;
+    lease?: NewLease;
+    instalments?: Instalment[];
     unitLeaseStart?: Date | null;
     unitLeaseEnd?: Date | null;
   }): Promise<{ user: User; unit: Unit | null; lease: Lease | null }> {
@@ -784,6 +769,7 @@ export class DatabaseStorage implements IStorage {
             .insert(leases)
             .values({ ...input.lease, tenantId: user.id })
             .returning();
+          await saveInstalments(tx, createdLease.id, input.instalments ?? []);
         }
       }
 
@@ -809,26 +795,7 @@ export class DatabaseStorage implements IStorage {
 
   async getExpensesByOwner(ownerId: string): Promise<Expense[]> {
     return await db
-      .select({
-        id: expenses.id,
-        propertyId: expenses.propertyId,
-        unitId: expenses.unitId,
-        category: expenses.category,
-        description: expenses.description,
-        amount: expenses.amount,
-        currency: expenses.currency,
-        expenseDate: expenses.expenseDate,
-        period: expenses.period,
-        vendor: expenses.vendor,
-        invoiceRef: expenses.invoiceRef,
-        receiptUrl: expenses.receiptUrl,
-        paidBy: expenses.paidBy,
-        approvedBy: expenses.approvedBy,
-        maintenanceRequestId: expenses.maintenanceRequestId,
-        isDemo: expenses.isDemo,
-        createdAt: expenses.createdAt,
-        createdBy: expenses.createdBy,
-      })
+      .select(getTableColumns(expenses))
       .from(expenses)
       .innerJoin(properties, eq(expenses.propertyId, properties.id))
       .where(eq(properties.ownerId, ownerId))
@@ -837,26 +804,7 @@ export class DatabaseStorage implements IStorage {
 
   async getExpensesByManager(managerId: string): Promise<Expense[]> {
     return await db
-      .select({
-        id: expenses.id,
-        propertyId: expenses.propertyId,
-        unitId: expenses.unitId,
-        category: expenses.category,
-        description: expenses.description,
-        amount: expenses.amount,
-        currency: expenses.currency,
-        expenseDate: expenses.expenseDate,
-        period: expenses.period,
-        vendor: expenses.vendor,
-        invoiceRef: expenses.invoiceRef,
-        receiptUrl: expenses.receiptUrl,
-        paidBy: expenses.paidBy,
-        approvedBy: expenses.approvedBy,
-        maintenanceRequestId: expenses.maintenanceRequestId,
-        isDemo: expenses.isDemo,
-        createdAt: expenses.createdAt,
-        createdBy: expenses.createdBy,
-      })
+      .select(getTableColumns(expenses))
       .from(expenses)
       .innerJoin(properties, eq(expenses.propertyId, properties.id))
       .where(eq(properties.managerId, managerId))
@@ -866,20 +814,6 @@ export class DatabaseStorage implements IStorage {
   async getExpense(id: string): Promise<Expense | undefined> {
     const [expense] = await db.select().from(expenses).where(eq(expenses.id, id));
     return expense || undefined;
-  }
-
-  async createExpense(expense: InsertExpense): Promise<Expense> {
-    const [newExpense] = await db.insert(expenses).values(expense).returning();
-    return newExpense;
-  }
-
-  async updateExpense(id: string, updates: Partial<Expense>): Promise<Expense> {
-    const [expense] = await db
-      .update(expenses)
-      .set(updates)
-      .where(eq(expenses.id, id))
-      .returning();
-    return expense;
   }
 
   // ------------------------------------------------------------
@@ -924,32 +858,7 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
       .where(eq(properties.managerId, managerId))
       .orderBy(desc(maintenanceRequests.createdAt))
-      .then((rows) => rows.map((r) => ({
-        id: r.maintenance_requests.id,
-        unitId: r.maintenance_requests.unitId,
-        propertyId: r.maintenance_requests.propertyId,
-        requestedBy: r.maintenance_requests.requestedBy,
-        assignedTo: r.maintenance_requests.assignedTo,
-        assignedAt: r.maintenance_requests.assignedAt,
-        title: r.maintenance_requests.title,
-        description: r.maintenance_requests.description,
-        category: r.maintenance_requests.category,
-        priority: r.maintenance_requests.priority,
-        status: r.maintenance_requests.status,
-        photos: r.maintenance_requests.photos,
-        location: r.maintenance_requests.location,
-        createdAt: r.maintenance_requests.createdAt,
-        closedAt: r.maintenance_requests.closedAt,
-        scheduledDate: r.maintenance_requests.scheduledDate,
-        scheduledEndDate: r.maintenance_requests.scheduledEndDate,
-        startedAt: r.maintenance_requests.startedAt,
-        estimatedCost: r.maintenance_requests.estimatedCost,
-        actualCost: r.maintenance_requests.actualCost,
-        completedAt: r.maintenance_requests.completedAt,
-        completionNotes: r.maintenance_requests.completionNotes,
-        updatedAt: r.maintenance_requests.updatedAt,
-        updatedBy: r.maintenance_requests.updatedBy,
-      })));
+      .then((rows) => rows.map((r) => r.maintenance_requests));
   }
 
   async getMaintenanceRequestsByOwner(ownerId: string): Promise<MaintenanceRequest[]> {
@@ -959,32 +868,7 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
       .where(eq(properties.ownerId, ownerId))
       .orderBy(desc(maintenanceRequests.createdAt))
-      .then((rows) => rows.map((r) => ({
-        id: r.maintenance_requests.id,
-        unitId: r.maintenance_requests.unitId,
-        propertyId: r.maintenance_requests.propertyId,
-        requestedBy: r.maintenance_requests.requestedBy,
-        assignedTo: r.maintenance_requests.assignedTo,
-        assignedAt: r.maintenance_requests.assignedAt,
-        title: r.maintenance_requests.title,
-        description: r.maintenance_requests.description,
-        category: r.maintenance_requests.category,
-        priority: r.maintenance_requests.priority,
-        status: r.maintenance_requests.status,
-        photos: r.maintenance_requests.photos,
-        location: r.maintenance_requests.location,
-        createdAt: r.maintenance_requests.createdAt,
-        closedAt: r.maintenance_requests.closedAt,
-        scheduledDate: r.maintenance_requests.scheduledDate,
-        scheduledEndDate: r.maintenance_requests.scheduledEndDate,
-        startedAt: r.maintenance_requests.startedAt,
-        estimatedCost: r.maintenance_requests.estimatedCost,
-        actualCost: r.maintenance_requests.actualCost,
-        completedAt: r.maintenance_requests.completedAt,
-        completionNotes: r.maintenance_requests.completionNotes,
-        updatedAt: r.maintenance_requests.updatedAt,
-        updatedBy: r.maintenance_requests.updatedBy,
-      })));
+      .then((rows) => rows.map((r) => r.maintenance_requests));
   }
 
   async getMaintenanceRequest(id: string): Promise<MaintenanceRequest | undefined> {
@@ -1168,29 +1052,6 @@ export class DatabaseStorage implements IStorage {
 
   async getPayment(id: string): Promise<Payment | undefined> {
     const [payment] = await db.select().from(payments).where(eq(payments.id, id));
-    return payment || undefined;
-  }
-
-  async createPayment(payment: InsertPayment): Promise<Payment> {
-    const [newPayment] = await db.insert(payments).values(payment).returning();
-    return newPayment;
-  }
-
-  async updatePayment(id: string, updates: Partial<Payment>): Promise<Payment> {
-    const [payment] = await db
-      .update(payments)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(eq(payments.id, id))
-      .returning();
-    return payment;
-  }
-
-  async updatePendingPayment(id: string, updates: Partial<Payment>): Promise<Payment | undefined> {
-    const [payment] = await db
-      .update(payments)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(and(eq(payments.id, id), eq(payments.status, "pending")))
-      .returning();
     return payment || undefined;
   }
 
@@ -1565,6 +1426,9 @@ export class DatabaseStorage implements IStorage {
             paidAmount: payments.paidAmount,
             period: payments.period,
             isDemo: payments.isDemo,
+            instalmentId: payments.instalmentId,
+            paymentDate: payments.paymentDate,
+            verifiedAt: payments.verifiedAt,
           })
           .from(payments)
           .where(and(inArray(payments.unitId, allUnitIds), eq(payments.status, "completed")))
@@ -1581,7 +1445,30 @@ export class DatabaseStorage implements IStorage {
         isDemo: expenses.isDemo,
       })
       .from(expenses)
-      .where(inArray(expenses.propertyId, propertyIds));
+      .where(and(inArray(expenses.propertyId, propertyIds), eq(expenses.status, "approved")));
+
+    // Leases with a rent schedule owe each instalment in the month it is due.
+    const scheduledRent = new Map<string, { id: string; month: string; dueDate: string; amount: number }[]>();
+    const scopedLeaseIds = scopedLeases.map((lease) => lease.id);
+    if (scopedLeaseIds.length) {
+      for (const row of await db.select().from(rentInstalments).where(inArray(rentInstalments.leaseId, scopedLeaseIds))) {
+        scheduledRent.set(row.leaseId, [
+          ...(scheduledRent.get(row.leaseId) ?? []),
+          { id: row.id, month: row.dueDate.slice(0, 7), dueDate: row.dueDate, amount: Number(row.amount) },
+        ]);
+      }
+    }
+
+    // Rent paid against a schedule counts in the month it was received, as on
+    // the statement. Yearly rent is often paid long after (or before) it is due.
+    const receivedByInstalment = new Map<string, { month: string; amount: number }[]>();
+    for (const p of completedPayments) {
+      if (p.isDemo || !p.instalmentId) continue;
+      receivedByInstalment.set(p.instalmentId, [
+        ...(receivedByInstalment.get(p.instalmentId) ?? []),
+        { month: lagosDate(p.verifiedAt ?? p.paymentDate).slice(0, 7), amount: Number(p.paidAmount ?? p.amount) },
+      ]);
+    }
 
     // Completed maintenance work orders (for actualCost fallback).
     const scopedMaintenance = await db
@@ -1660,8 +1547,20 @@ export class DatabaseStorage implements IStorage {
       let expectedRent = 0;
       const occupiedUnitSet = new Set<string>();
       const expectedByUnit = new Map<string, number>();
+      let scheduledArrears = 0;
       for (const lease of scopedLeases) {
         if (!uSet.has(lease.unitId)) continue;
+        const schedule = scheduledRent.get(lease.id);
+        const endedOn = lease.terminatedAt ? lagosDate(lease.terminatedAt) : null;
+        // Unpaid instalments stay outstanding in later months until they are paid.
+        for (const row of schedule ?? []) {
+          if (row.month > canonical || (endedOn && row.dueDate > endedOn)) continue;
+          if (row.month === canonical) expectedRent += row.amount;
+          const paid = (receivedByInstalment.get(row.id) ?? [])
+            .filter((payment) => payment.month <= canonical)
+            .reduce((total, payment) => total + payment.amount, 0);
+          scheduledArrears += Math.max(0, row.amount - paid);
+        }
         const frac = overlapFraction(
           lease.startDate,
           lease.endDate ?? null,
@@ -1670,10 +1569,11 @@ export class DatabaseStorage implements IStorage {
           periodEnd,
         );
         if (frac <= 0) continue;
+        occupiedUnitSet.add(lease.unitId);
+        if (schedule) continue;
         const amt = Number(lease.rentAmount) * frac;
         expectedRent += amt;
         expectedByUnit.set(lease.unitId, (expectedByUnit.get(lease.unitId) ?? 0) + amt);
-        occupiedUnitSet.add(lease.unitId);
       }
 
       // Collected rent: completed, non-demo payments matching the canonical
@@ -1684,6 +1584,10 @@ export class DatabaseStorage implements IStorage {
       for (const p of completedPayments) {
         if (p.isDemo) continue;
         if (!uSet.has(p.unitId)) continue;
+        if (p.instalmentId) {
+          if (lagosDate(p.verifiedAt ?? p.paymentDate).slice(0, 7) === canonical) collectedRent += Number(p.paidAmount ?? p.amount);
+          continue;
+        }
         if (p.period === canonical || p.period === legacyLabel) {
           const amt = Number(p.paidAmount ?? p.amount);
           collectedRent += amt;
@@ -1698,7 +1602,7 @@ export class DatabaseStorage implements IStorage {
         ...Array.from(expectedByUnit.keys()),
         ...Array.from(collectedByUnit.keys()),
       ]);
-      let outstandingBalance = 0;
+      let outstandingBalance = scheduledArrears;
       for (const uid of Array.from(unitsForOutstanding)) {
         const exp = expectedByUnit.get(uid) ?? 0;
         const col = collectedByUnit.get(uid) ?? 0;
@@ -1818,7 +1722,7 @@ export class DatabaseStorage implements IStorage {
     const recentExpenses = await db
       .select()
       .from(expenses)
-      .where(inArray(expenses.propertyId, propertyIds))
+      .where(and(inArray(expenses.propertyId, propertyIds), eq(expenses.status, "approved")))
       .orderBy(desc(expenses.expenseDate))
       .limit(10);
 

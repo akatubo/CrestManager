@@ -127,7 +127,7 @@ describe("payments and financial rules", () => {
 
   it("does not double-count linked maintenance costs", async () => {
     await db.insert(maintenanceRequests).values({ id: "work-a", propertyId: ids.propertyA, unitId: ids.unitA, requestedBy: ids.tenantA, assignedTo: ids.staffA, title: "Leak", description: "Leak", category: "plumbing", status: "completed", actualCost: "300", completedAt: new Date("2025-02-20T10:00:00+01:00") });
-    await db.insert(expenses).values({ propertyId: ids.propertyA, unitId: ids.unitA, category: "maintenance", description: "invoice", amount: "250", expenseDate: new Date("2025-02-21T10:00:00+01:00"), maintenanceRequestId: "work-a", isDemo: false, createdBy: ids.managerA });
+    await db.insert(expenses).values({ propertyId: ids.propertyA, unitId: ids.unitA, category: "maintenance", description: "invoice", amount: "250", expenseDate: new Date("2025-02-21T10:00:00+01:00"), maintenanceRequestId: "work-a", status: "approved", isDemo: false, createdBy: ids.managerA });
     const manager = await agent(`${ids.managerA}@integration.invalid`);
     expect((await manager.get("/api/financial-summary?period=2025-02").expect(200)).body.totals.maintenanceCosts).toBe(250);
   });

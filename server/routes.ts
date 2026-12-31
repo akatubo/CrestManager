@@ -4,6 +4,9 @@ import { storage } from "./storage.js";
 import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./auth.js";
 import { sendInviteEmail } from "./email.js";
 import { databaseError } from "./db.js";
+import * as finance from "./finance.js";
+import { registerFinanceRoutes } from "./finance-routes.js";
+import { buildSchedule, fromKobo, lagosDate, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 import multer from "multer";
 import { detectImage, storePhoto, uploadsDir, NOT_AN_IMAGE } from "./uploads.js";
 import {
@@ -20,9 +23,11 @@ import {
   insertExpenseSchema,
   updateExpenseSchema,
   addPropertyStaffSchema,
+  rentTermsSchema,
   kycReviewSchema,
   CANONICAL_PERIOD_REGEX,
   type Property,
+  type Unit,
 } from "../shared/schema.js";
 import { z } from "zod";
 import { randomBytes } from "crypto";
@@ -203,6 +208,44 @@ async function canMessageRecipient(
 
   return false;
 }
+
+/**
+ * The rent schedule for a new lease. Without rentFrequency the lease is billed
+ * month by month, as before.
+ */
+function rentTerms(
+  body: any,
+  lease: { startDate: Date; endDate?: Date | null; rentAmount: string },
+): { rentFrequency: RentFrequency; rentAmount: string; instalments: Instalment[] } {
+  if (body?.rentFrequency === undefined) return { rentFrequency: "monthly", rentAmount: lease.rentAmount, instalments: [] };
+  const terms = rentTermsSchema.safeParse(body);
+  if (!terms.success) throw new finance.FinanceError(400, terms.error.issues[0].message);
+  const { rentFrequency } = terms.data;
+  if (rentFrequency === "monthly" && !lease.endDate) return { rentFrequency, rentAmount: lease.rentAmount, instalments: [] };
+  try {
+    const instalments = buildSchedule({
+      frequency: rentFrequency,
+      start: lagosDate(lease.startDate),
+      end: lease.endDate ? lagosDate(lease.endDate) : null,
+      amount: lease.rentAmount,
+      custom: terms.data.instalments,
+    });
+    const rentAmount = rentFrequency === "custom"
+      ? fromKobo(instalments.reduce((total, row) => total + toKobo(row.amount), BigInt(0)))
+      : lease.rentAmount;
+    return { rentFrequency, rentAmount, instalments };
+  } catch (error) {
+    throw new finance.FinanceError(400, error instanceof Error ? error.message : "The rent schedule is not valid");
+  }
+}
+
+const RENTAL_TYPE_FOR: Record<Property["propertyType"], Unit["rentalType"]> = {
+  tenancy_house: "tenancy",
+  shortlet_apartment: "shortlet",
+  hotel: "hotel",
+};
+
+const NOT_FOR_TENANCY = "This unit is set up for shortlets or hotel stays. Change its rental type before adding a lease.";
 
 export async function registerRoutes(app: Express): Promise<Server> {
   setupAuth(app);
@@ -446,6 +489,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const parsed = insertUnitSchema.safeParse({
         ...req.body,
         propertyId: req.params.propertyId,
+        rentalType: req.body.rentalType ?? RENTAL_TYPE_FOR[(await storage.getProperty(req.params.propertyId))!.propertyType],
         status: "vacant",
         currentTenantId: null,
         leaseStart: null,
@@ -494,6 +538,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({
           error: "Unit occupancy can only be changed through lease transitions",
         });
+      }
+
+      if (unitUpdates.rentalType && unitUpdates.rentalType !== "tenancy") {
+        const current = await storage.getUnit(req.params.id);
+        if (current?.currentTenantId || (await storage.getBlockingLeasesForUnit(req.params.id)).length) {
+          return res.status(409).json({ error: "End the current lease before changing how this unit is let" });
+        }
       }
 
       const unit = await storage.updateUnit(req.params.id, unitUpdates);
@@ -570,6 +621,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!unit || unit.propertyId !== parsed.data.propertyId) {
         return res.status(400).json({ error: "Unit does not belong to the selected property" });
       }
+      if (unit.rentalType !== "tenancy") return res.status(409).json({ error: NOT_FOR_TENANCY });
       const tenant = await storage.getUser(parsed.data.tenantId);
       if (!tenant || tenant.role !== "tenant") {
         return res.status(400).json({ error: "tenantId must identify a tenant" });
@@ -579,6 +631,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (parsed.data.endDate && parsed.data.endDate.getTime() < parsed.data.startDate.getTime()) {
         return res.status(400).json({ error: "endDate must be on or after startDate" });
       }
+      const { instalments, ...rent } = rentTerms(req.body, parsed.data);
 
       // FIX (4): prevent more than one active/notice lease per unit.
       const status = parsed.data.status ?? "draft";
@@ -594,6 +647,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (status === "active" || status === "notice_given") {
         const leaseInput = {
           ...parsed.data,
+          ...rent,
           status: "draft" as const, // create as draft, then transition atomically
           signedAt: parsed.data.signedAt ?? new Date(),
           noticeGivenAt:
@@ -605,13 +659,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (status === "notice_given") {
           syncUpdates.noticeGivenAt = parsed.data.noticeGivenAt ?? new Date();
         }
-        const activated = await storage.createAndActivateLease(leaseInput, syncUpdates, status);
+        const activated = await storage.createAndActivateLease(leaseInput, syncUpdates, status, instalments);
+        await finance.fixLeaseTerms(activated.id);
         return res.status(201).json(activated);
       }
 
-      const lease = await storage.createLease(parsed.data);
+      const lease = await storage.createLease({ ...parsed.data, ...rent }, instalments);
       res.status(201).json(lease);
     } catch (error) {
+      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       if (
         error instanceof Error &&
         /Unit (already has an active or notice-period lease|is occupied by another tenant or unavailable)/i.test(
@@ -656,6 +712,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "endDate must be on or after startDate" });
       }
 
+      const day = (value: Date | null | undefined) => (value ? lagosDate(value) : null);
+      const termsChange =
+        day(effStart) !== day(lease.startDate) ||
+        day(effEnd) !== day(lease.endDate) ||
+        (updates.rentAmount !== undefined && toKobo(updates.rentAmount) !== toKobo(lease.rentAmount));
+      if (termsChange && (await finance.getInstalments([lease.id])).length) {
+        return res.status(409).json({
+          error: "This lease has a rent schedule, so its rent and dates are fixed. End it and add a new lease instead.",
+        });
+      }
+
       const newStatus = updates.status;
 
       // FIX (4): prevent multiple active/notice leases per unit on transition.
@@ -681,6 +748,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         newStatus !== lease.status
       ) {
         const activated = await storage.activateLease(req.params.id, updates, newStatus);
+        await finance.fixLeaseTerms(activated.id);
         return res.json(activated);
       }
       if ((newStatus === "terminated" || newStatus === "expired") && newStatus !== lease.status) {
@@ -691,6 +759,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const updated = await storage.updateLease(req.params.id, updates);
       res.json(updated);
     } catch (error) {
+      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       if (
         error instanceof Error &&
         /Unit (already has an active or notice-period lease|is occupied by another tenant or unavailable)/i.test(
@@ -739,10 +808,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // createdBy to the acting user, force isDemo=false for the live UI, and
       // drop any client-supplied approvedBy/paidBy.
       const expenseData: any = { ...parsed.data };
-      expenseData.createdBy = req.user.id;
-      expenseData.approvedBy = req.user.id;
-      expenseData.isDemo = false;
-      delete expenseData.paidBy;
 
       const ok = await canAccessProperty(req.user.id, req.user.role, expenseData.propertyId);
       if (!ok) return res.sendStatus(403);
@@ -762,7 +827,28 @@ export async function registerRoutes(app: Express): Promise<Server> {
         expenseData.category = "maintenance";
       }
 
-      const expense = await storage.createExpense(expenseData);
+      const property = (await storage.getProperty(expenseData.propertyId))!;
+      if (expenseData.paidFrom === "manager" && !property.managerId) {
+        return res.status(400).json({ error: "This property has no manager to have paid it" });
+      }
+      if (expenseData.category === "management_fee" && (await finance.listAgreements(req.user)).some(
+        (agreement) => agreement.inForce && agreement.landlordId === property.ownerId && agreement.managerId === property.managerId,
+      )) {
+        return res.status(400).json({ error: "Management fees are charged automatically under your agreement" });
+      }
+
+      // createExpense decides approval from the role, never from the request.
+      const expense = await finance.createExpense(expenseData, req.user);
+      if (expense.status === "pending") {
+        await storage.createNotification({
+          userId: property.ownerId,
+          type: "finance",
+          title: "Expense needs your approval",
+          message: `${expense.description}, ₦${Number(expense.amount).toLocaleString("en-NG")} for ${property.name}`,
+          relatedId: expense.id,
+          isRead: false,
+        });
+      }
       res.status(201).json(expense);
     } catch (error) {
       next(error);
@@ -813,9 +899,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           : expense.maintenanceRequestId;
       if (effectiveMrId) expenseUpdates.category = "maintenance";
 
-      const updated = await storage.updateExpense(req.params.id, expenseUpdates);
+      const updated = await finance.updatePendingExpense(req.params.id, expenseUpdates);
       res.json(updated);
     } catch (error) {
+      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       next(error);
     }
   });
@@ -911,6 +998,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         scheduledDate: null,
         scheduledEndDate: null,
         actualCost: null,
+        estimatedCost: null,
         completionNotes: null,
       });
 
@@ -1082,6 +1170,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
+      // Repairs are paid for by the landlord, so the cost is agreed before work starts.
+      const estimate = updates.estimatedCost !== undefined ? updates.estimatedCost : existing.estimatedCost;
+      const estimateChanged = updates.estimatedCost !== undefined && toKobo(estimate ?? "0") !== toKobo(existing.estimatedCost ?? "0");
+      if (estimateChanged && role === "landlord") {
+        Object.assign(updates, { approvedCost: estimate, costApprovedBy: req.user.id, costApprovedAt: new Date() });
+      }
+      if (targetStatus === "in_progress" && finance.repairNeedsApproval(existing)) {
+        return res.status(409).json({ error: "The landlord hasn't approved the cost of this repair yet" });
+      }
+
       // Server-owned timestamp transitions (only on an actual status change).
       const statusChanged = targetStatus !== undefined && targetStatus !== existing.status;
       if (statusChanged && targetStatus === "in_progress" && !existing.startedAt) {
@@ -1101,6 +1199,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Notifications
       const property = await storage.getProperty(existing.propertyId);
+      if (estimateChanged && role === "property_manager" && property && finance.repairNeedsApproval(updated)) {
+        await storage.createNotification({
+          userId: property.ownerId,
+          type: "finance",
+          title: "Repair cost needs your approval",
+          message: `${existing.title}: ₦${Number(updated.estimatedCost).toLocaleString("en-NG")} at ${property.name}`,
+          relatedId: existing.id,
+          isRead: false,
+        });
+      }
       const notifyTargets = new Set<string>();
 
       if (updates.status && updates.status !== existing.status) {
@@ -1169,7 +1277,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const role = req.user.role;
       if (role === "maintenance_staff") return res.sendStatus(403);
 
-      const unitId: string | undefined = req.body.unitId;
+      // Paying a scheduled instalment: the instalment decides everything else.
+      const instalmentId = req.body.instalmentId ? String(req.body.instalmentId) : null;
+      let instalment = instalmentId ? await finance.getInstalment(instalmentId) : undefined;
+      const instalmentLease = instalment && await storage.getLease(instalment.leaseId);
+      if (instalmentId && !instalmentLease) return res.status(400).json({ error: "Rent instalment not found" });
+
+      const unitId: string | undefined = instalmentLease?.unitId ?? req.body.unitId;
       if (!unitId) return res.status(400).json({ error: "unitId is required" });
 
       const unit = await storage.getUnit(unitId);
@@ -1179,14 +1293,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       let tenantId: string;
       let paymentStatus: string;
       if (role === "tenant") {
-        if (unit.currentTenantId !== req.user.id) return res.sendStatus(403);
+        if ((instalmentLease?.tenantId ?? unit.currentTenantId) !== req.user.id) return res.sendStatus(403);
         tenantId = req.user.id;
         paymentStatus = "pending"; // tenants can only record pending payments
       } else {
         if (!(await canAccessUnit(req.user.id, role, unitId))) return res.sendStatus(403);
-        tenantId = req.body.tenantId;
+        tenantId = instalmentLease?.tenantId ?? req.body.tenantId;
         if (!tenantId) return res.status(400).json({ error: "tenantId is required" });
-        if (unit.currentTenantId !== tenantId) {
+        // Someone who has moved out can still pay what their lease left owing.
+        if (!instalmentLease && unit.currentTenantId !== tenantId) {
           return res.status(400).json({ error: "Tenant is not assigned to this unit" });
         }
         paymentStatus = req.body.status === "completed" || req.body.status === "failed"
@@ -1195,7 +1310,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       // Canonical period is required and must be a real month.
-      const period: string = req.body.period;
+      const period: string = instalment ? instalment.dueDate.slice(0, 7) : req.body.period;
       if (typeof period !== "string" || !CANONICAL_PERIOD_REGEX.test(period)) {
         return res.status(400).json({ error: "period must be a canonical YYYY-MM value" });
       }
@@ -1228,7 +1343,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return ls < periodEndMs && le > periodStartMs;
       };
 
-      let leaseId: string | null = req.body.leaseId ?? null;
+      let leaseId: string | null = instalment?.leaseId ?? req.body.leaseId ?? null;
       let leaseRent: string;
 
       if (leaseId) {
@@ -1244,7 +1359,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (lease.status === "draft") {
           return res.status(400).json({ error: "Cannot record a payment against a draft lease" });
         }
-        if (!leaseOverlapsPeriod(lease)) {
+        if (instalment ? finance.isCancelled(instalment, lease) : !leaseOverlapsPeriod(lease)) {
           return res.status(400).json({ error: "Lease does not cover the payment period" });
         }
         leaseRent = lease.rentAmount;
@@ -1273,16 +1388,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
         leaseRent = candidates[0].rentAmount;
       }
 
-      // A tenant declares that the rent was paid; they don't get to set the
-      // figure. Different amounts are recorded by the manager or owner.
-      if (role === "tenant" && Number(req.body.amount) !== Number(leaseRent)) {
+      if (!instalment) {
+        const schedule = await finance.getInstalments([leaseId]);
+        if (schedule.length) {
+          const due = schedule.filter((row) => row.dueDate.slice(0, 7) === period);
+          if (due.length !== 1) return res.status(400).json({ error: "Choose which rent instalment this payment is for" });
+          instalment = due[0];
+        }
+      }
+
+      // Without a schedule, a tenant declares that the month's rent was paid and
+      // doesn't set the figure. Scheduled rent can be paid in parts, up to what
+      // is left on the instalment.
+      if (!instalment && role === "tenant" && Number(req.body.amount) !== Number(leaseRent)) {
         return res.status(400).json({
           error: "The amount must match your rent. Ask your property manager to record a different amount.",
         });
       }
 
       // Duplicate guard: no existing non-failed record for tenant/unit/period.
-      const duplicate = await storage.findDuplicatePayment(tenantId, unitId, period);
+      const duplicate = instalment ? undefined : await storage.findDuplicatePayment(tenantId, unitId, period);
       if (duplicate) {
         return res.status(409).json({ error: "A payment for this tenant, unit and period already exists" });
       }
@@ -1301,6 +1426,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         tenantId,
         unitId,
         leaseId,
+        instalmentId: instalment?.id ?? null,
         period,
         status: paymentStatus,
         recordedBy: req.user.id,
@@ -1308,18 +1434,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
-      let payment = await storage.createPayment(parsed.data);
-
-      // Completed manager/landlord entries set paidAmount + verifier metadata.
-      if (role !== "tenant" && payment.status === "completed") {
-        payment = await storage.updatePayment(payment.id, {
-          paidAmount: payment.paidAmount ?? payment.amount,
-          verifiedAt: new Date(),
-          verifiedBy: req.user.id,
-        });
-      }
+      const payment = await finance.createRentPayment(parsed.data, req.user.id);
       res.status(201).json(payment);
     } catch (error) {
+      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       const cause = databaseError(error);
       if (cause?.code === "23505" && cause.constraint === "payments_tenant_unit_period_non_failed_uniq") {
         return res.status(409).json({
@@ -1356,22 +1474,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (updates.status && !["completed", "failed"].includes(updates.status)) {
         return res.status(409).json({ error: "Only pending payments can be approved or rejected" });
       }
-      if (updates.status === "completed" || updates.status === "failed") {
-        updates.verifiedAt = new Date();
-        updates.verifiedBy = req.user.id;
-      }
-      if (updates.status === "completed" && updates.paidAmount == null) {
-        updates.paidAmount = payment.amount;
-      }
-
-      // Re-checked in the database: two people deciding at once can't both win.
-      const updated = await storage.updatePendingPayment(payment.id, updates);
-      if (!updated) return res.status(409).json({ error: "Verified payment outcomes cannot be reopened" });
+      const updated = await finance.updateRentPayment(payment.id, updates, req.user.id);
       res.json(updated);
     } catch (error) {
+      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       next(error);
     }
   });
+
+  registerFinanceRoutes(app);
 
   // ------------------------------------------------------------
   // FINANCIAL SUMMARY
@@ -1553,6 +1664,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!selectedUnit || selectedUnit.status !== "vacant" || selectedUnit.currentTenantId) {
           return res.status(409).json({ error: "Unit is no longer available" });
         }
+        if (selectedUnit.rentalType !== "tenancy") return res.status(409).json({ error: NOT_FOR_TENANCY });
         // FIX (4): assigning a unit requires a lease start date (lease is mandatory).
         if (!leaseStartDate) {
           return res.status(400).json({ error: "leaseStart is required when assigning a unit" });
@@ -1560,6 +1672,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (leaseEndDate && leaseEndDate.getTime() < leaseStartDate.getTime()) {
           return res.status(400).json({ error: "leaseEnd must be on or after leaseStart" });
         }
+      }
+
+      let rent: ReturnType<typeof rentTerms> | undefined;
+      if (selectedUnit && leaseStartDate) {
+        const amounts = insertLeaseSchema.pick({ rentAmount: true, depositAmount: true })
+          .safeParse({ rentAmount: rentAmount ?? selectedUnit.rentAmount, depositAmount });
+        if (!amounts.success) return res.status(400).json({ error: amounts.error.issues });
+        rent = rentTerms(req.body, { startDate: leaseStartDate, endDate: leaseEndDate, rentAmount: amounts.data.rentAmount });
       }
 
       // Check email uniqueness
@@ -1586,14 +1706,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
           unitId: unitId || undefined,
           unitLeaseStart: leaseStartDate,
           unitLeaseEnd: leaseEndDate,
-          lease: unitId && selectedUnit && leaseStartDate
+          instalments: rent?.instalments,
+          lease: unitId && selectedUnit && leaseStartDate && rent
             ? {
                 unitId,
                 tenantId: "", // set inside the transaction
                 propertyId: selectedUnit.propertyId,
                 startDate: leaseStartDate,
                 endDate: leaseEndDate,
-                rentAmount: rentAmount ?? selectedUnit.rentAmount,
+                rentAmount: rent.rentAmount,
+                rentFrequency: rent.rentFrequency,
                 depositAmount: depositAmount ?? null,
                 status: "active",
                 signedAt: new Date(),
@@ -1612,6 +1734,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         throw e;
       }
+
+      if (result.lease) await finance.fixLeaseTerms(result.lease.id);
 
       let propertyName: string | undefined;
       if (selectedUnit) {
@@ -1636,6 +1760,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         lease: result.lease,
       });
     } catch (error) {
+      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       next(error);
     }
   });

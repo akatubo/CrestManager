@@ -36,6 +36,10 @@ import AddTenant from "@/pages/add-tenant";
 import Financials from "@/pages/financials";
 import KycVerification from "@/pages/kyc-verification";
 import KycReview from "@/pages/kyc-review";
+import Agreements from "@/pages/agreements";
+import RentSchedule from "@/pages/rent-schedule";
+import Balances from "@/pages/balances";
+import StatementPage, { FeeInvoicePage } from "@/pages/statement";
 import { ForgotPassword, ResetPassword } from "@/pages/reset-password";
 
 function Router() {
@@ -70,6 +74,11 @@ function Router() {
       <ProtectedRoute path="/add-tenant" component={AddTenant} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/kyc-verification" component={KycVerification} allowedRoles={["tenant", "maintenance_staff"]} />
       <ProtectedRoute path="/kyc-review" component={KycReview} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/agreements" component={Agreements} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/rent-schedule" component={RentSchedule} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/balances" component={Balances} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/statement" component={StatementPage} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/fee-invoices/:id" component={FeeInvoicePage} allowedRoles={["property_manager", "landlord"]} />
       <Route path="/auth" component={AuthPage} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />

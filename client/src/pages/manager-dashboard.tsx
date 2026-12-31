@@ -5,6 +5,7 @@ import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { FinanceLinks } from "@/components/finance/shared";
 import { Badge } from "@/components/ui/badge";
 import { ArrowUpRight, Building2, CheckCircle2, ChevronRight, CircleDollarSign, ClipboardList, Users, Wrench, AlertTriangle, Activity, WalletCards, ShieldCheck } from "lucide-react";
 import type { Property, MaintenanceRequest } from "@shared/schema";
@@ -59,6 +60,7 @@ export default function ManagerDashboard() {
           ["Net operating income", summary ? money(summary.totals.netOperatingIncome) : "—", summary ? "after operating expenses" : "No summary loaded", WalletCards, "text-violet-700 bg-violet-50"],
         ] as const).map(([label, value, note, Icon, tone]) => <Card key={label} className="dashboard-card"><CardContent className="p-5"><div className={`mb-5 inline-flex rounded-xl p-2.5 ${tone}`}><Icon className="h-5 w-5" /></div><p className="text-2xl font-bold tracking-tight text-slate-950">{value}</p><p className="mt-1 text-sm font-medium text-slate-700">{label}</p><p className="mt-1 text-xs text-slate-500">{note}</p></CardContent></Card>)}
       </section>
+      <FinanceLinks />
       <div className="dashboard-grid">
         <Card className="dashboard-card dashboard-span-8"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="font-semibold text-slate-950">Priority work orders</h3><p className="mt-1 text-xs text-slate-500">Requests needing an operational decision.</p></div><Link href="/maintenance" className="text-sm font-semibold text-blue-700">View queue</Link></div><CardContent className="p-5">
           {maintenance.isLoading ? <div className="space-y-3">{[1, 2, 3].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}</div> : open.length === 0 ? <div className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/50 p-8 text-center"><CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" /><p className="mt-3 font-semibold">The queue is clear</p><p className="mt-1 text-sm text-slate-500">No open maintenance requests are recorded.</p></div> : <div className="space-y-3">{open.slice(0, 5).map((r) => <Link key={r.id} href="/maintenance" className="group flex items-center gap-3 rounded-xl border border-slate-100 p-3 transition hover:border-blue-200 hover:bg-blue-50/40"><div className={`rounded-lg p-2 ${r.priority === "high" ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"}`}><Wrench className="h-4 w-4" /></div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{r.title}</p><p className="mt-1 truncate text-xs text-slate-500">{r.location || "Property location"} · {r.category}</p></div><Badge className={r.priority === "high" ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}>{r.priority}</Badge><ChevronRight className="h-4 w-4 text-slate-300" /></Link>)}</div>}

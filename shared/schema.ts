@@ -1,5 +1,5 @@
 import { sql, relations } from "drizzle-orm";
-import { pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType } from "drizzle-orm/pg-core";
+import { pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -105,10 +105,52 @@ export const units = pgTable("units", {
   type: text("type", { enum: ["apartment", "room", "house"] }).notNull(),
   status: text("status", { enum: ["occupied", "vacant", "reserved"] }).default("vacant").notNull(),
   currentTenantId: varchar("current_tenant_id").references(() => users.id),
-  rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }).notNull(),
+  rentAmount: decimal("rent_amount", { precision: 14, scale: 2 }).notNull(),
   leaseStart: timestamp("lease_start"),
   leaseEnd: timestamp("lease_end"),
+  // How this unit is let. Set per unit so one building can mix all three.
+  rentalType: text("rental_type", { enum: ["tenancy", "shortlet", "hotel"] }).default("tenancy").notNull(),
 });
+
+/**
+ * Terms between a manager and a landlord. Confirmed rows are never edited; new
+ * terms are a new row, and each lease keeps the terms it started under.
+ */
+export const managementAgreements = pgTable("management_agreements", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  landlordId: varchar("landlord_id").references(() => users.id).notNull(),
+  managerId: varchar("manager_id").references(() => users.id).notNull(),
+  status: text("status", { enum: ["proposed", "confirmed", "declined"] }).default("proposed").notNull(),
+  startDate: date("start_date").notNull(),
+  defaultCollector: text("default_collector", { enum: ["manager", "landlord"] }).notNull(),
+  tenancyFeePercent: decimal("tenancy_fee_percent", { precision: 5, scale: 2 }).default("5").notNull(),
+  tenancyFeeFixed: decimal("tenancy_fee_fixed", { precision: 14, scale: 2 }).default("0").notNull(),
+  shortletFeePercent: decimal("shortlet_fee_percent", { precision: 5, scale: 2 }).default("5").notNull(),
+  shortletFeeFixed: decimal("shortlet_fee_fixed", { precision: 14, scale: 2 }).default("0").notNull(),
+  hotelFeePercent: decimal("hotel_fee_percent", { precision: 5, scale: 2 }).default("5").notNull(),
+  hotelFeeFixed: decimal("hotel_fee_fixed", { precision: 14, scale: 2 }).default("0").notNull(),
+  notes: text("notes"),
+  proposedBy: varchar("proposed_by").references(() => users.id).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  decidedBy: varchar("decided_by").references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+}, (table) => ({
+  oneProposal: uniqueIndex("management_agreements_one_proposal_uniq")
+    .on(table.landlordId, table.managerId).where(sql`${table.status} = 'proposed'`),
+  pairIdx: index("management_agreements_pair_idx").on(table.landlordId, table.managerId, table.startDate),
+}));
+
+/** Exceptions to an agreement's default collector, for a property or one unit. */
+export const agreementCollectors = pgTable("agreement_collectors", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  agreementId: varchar("agreement_id").references(() => managementAgreements.id, { onDelete: "cascade" }).notNull(),
+  propertyId: varchar("property_id").references(() => properties.id).notNull(),
+  unitId: varchar("unit_id").references(() => units.id),
+  collector: text("collector", { enum: ["manager", "landlord"] }).notNull(),
+}, (table) => ({
+  scopeUnique: uniqueIndex("agreement_collectors_scope_uniq")
+    .on(table.agreementId, table.propertyId, sql`COALESCE(${table.unitId}, '')`),
+}));
 
 // Leases table — auditable lease lifecycle
 export const leases = pgTable(
@@ -120,8 +162,8 @@ export const leases = pgTable(
     propertyId: varchar("property_id").references(() => properties.id).notNull(),
     startDate: timestamp("start_date").notNull(),
     endDate: timestamp("end_date"),
-    rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }).notNull(),
-    depositAmount: decimal("deposit_amount", { precision: 10, scale: 2 }),
+    rentAmount: decimal("rent_amount", { precision: 14, scale: 2 }).notNull(),
+    depositAmount: decimal("deposit_amount", { precision: 14, scale: 2 }),
     status: text("status", {
       enum: ["draft", "active", "notice_given", "expired", "terminated"],
     }).default("draft").notNull(),
@@ -134,6 +176,11 @@ export const leases = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at"),
     createdBy: varchar("created_by").references(() => users.id),
+    // rentAmount is due once per this period; for "custom" it is the total.
+    rentFrequency: text("rent_frequency", {
+      enum: ["monthly", "quarterly", "biannual", "annual", "custom"],
+    }).default("monthly").notNull(),
+    agreementId: varchar("agreement_id").references(() => managementAgreements.id),
   },
   (table) => ({
     unitActiveNoticeUnique: uniqueIndex("leases_unit_active_notice_uniq")
@@ -141,6 +188,18 @@ export const leases = pgTable(
       .where(sql`${table.status} IN ('active', 'notice_given')`),
   }),
 );
+
+/** Rent due dates. Leases without rows here are billed month by month. */
+export const rentInstalments = pgTable("rent_instalments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  leaseId: varchar("lease_id").references(() => leases.id, { onDelete: "cascade" }).notNull(),
+  sequence: integer("sequence").notNull(),
+  dueDate: date("due_date").notNull(),
+  periodEnd: date("period_end"),
+  amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
+}, (table) => ({
+  sequenceUnique: uniqueIndex("rent_instalments_sequence_uniq").on(table.leaseId, table.sequence),
+}));
 
 // Payments table — extended with ledger metadata
 export const payments = pgTable(
@@ -150,27 +209,32 @@ export const payments = pgTable(
     tenantId: varchar("tenant_id").references(() => users.id).notNull(),
     unitId: varchar("unit_id").references(() => units.id).notNull(),
     leaseId: varchar("lease_id").references(() => leases.id),
-    amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+    amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
     paymentDate: timestamp("payment_date").defaultNow().notNull(),
     paymentMethod: text("payment_method", { enum: ["card", "bank_transfer", "cash", "other"] }).notNull(),
     status: text("status", { enum: ["pending", "completed", "failed"] }).default("pending").notNull(),
     reference: text("reference"),
     period: text("period").notNull(), // canonical YYYY-MM for new records
     dueDate: timestamp("due_date"),
-    paidAmount: decimal("paid_amount", { precision: 10, scale: 2 }),
-    balanceBefore: decimal("balance_before", { precision: 10, scale: 2 }),
-    balanceAfter: decimal("balance_after", { precision: 10, scale: 2 }),
+    paidAmount: decimal("paid_amount", { precision: 14, scale: 2 }),
+    balanceBefore: decimal("balance_before", { precision: 14, scale: 2 }),
+    balanceAfter: decimal("balance_after", { precision: 14, scale: 2 }),
     notes: text("notes"),
     isDemo: boolean("is_demo").default(false).notNull(),
     recordedBy: varchar("recorded_by").references(() => users.id),
     verifiedAt: timestamp("verified_at"),
     verifiedBy: varchar("verified_by").references(() => users.id),
     updatedAt: timestamp("updated_at"),
+    instalmentId: varchar("instalment_id").references(() => rentInstalments.id),
+    reversedAt: timestamp("reversed_at"),
+    reversedBy: varchar("reversed_by").references(() => users.id),
+    reversalReason: text("reversal_reason"),
   },
   (table) => ({
+    instalmentIdx: index("payments_instalment_idx").on(table.instalmentId),
     tenantUnitPeriodUnique: uniqueIndex("payments_tenant_unit_period_non_failed_uniq")
       .on(table.tenantId, table.unitId, table.period)
-      .where(sql`${table.status} <> 'failed'`),
+      .where(sql`${table.status} <> 'failed' AND ${table.instalmentId} IS NULL`),
   }),
 );
 
@@ -201,13 +265,17 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   startedAt: timestamp("started_at"),
   completedAt: timestamp("completed_at"),
   // Cost
-  estimatedCost: decimal("estimated_cost", { precision: 10, scale: 2 }),
-  actualCost: decimal("actual_cost", { precision: 10, scale: 2 }),
+  estimatedCost: decimal("estimated_cost", { precision: 14, scale: 2 }),
+  actualCost: decimal("actual_cost", { precision: 14, scale: 2 }),
   // Completion
   completionNotes: text("completion_notes"),
   // Audit
   updatedAt: timestamp("updated_at"),
   updatedBy: varchar("updated_by").references(() => users.id),
+  // The landlord's approval of estimatedCost. Work can't start above it.
+  approvedCost: decimal("approved_cost", { precision: 14, scale: 2 }),
+  costApprovedBy: varchar("cost_approved_by").references(() => users.id),
+  costApprovedAt: timestamp("cost_approved_at"),
 });
 
 // Operating / maintenance expense records
@@ -220,7 +288,7 @@ export const expenses = pgTable("expenses", {
     enum: ["operating", "maintenance", "utility", "insurance", "tax", "management_fee", "other"],
   }).notNull(),
   description: text("description").notNull(),
-  amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
+  amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
   currency: text("currency").default("NGN").notNull(),
   expenseDate: timestamp("expense_date").notNull(),
   period: text("period"),
@@ -233,7 +301,75 @@ export const expenses = pgTable("expenses", {
   isDemo: boolean("is_demo").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   createdBy: varchar("created_by").references(() => users.id),
+  status: text("status", { enum: ["pending", "approved", "rejected", "voided"] }).default("pending").notNull(),
+  paidFrom: text("paid_from", { enum: ["manager", "landlord"] }), // null on older records
+  decidedAt: timestamp("decided_at"),
+  decisionReason: text("decision_reason"),
 });
+
+/**
+ * Append-only (a trigger rejects UPDATE and DELETE). managerOwes is the change
+ * in what the manager owes the landlord; negative means the landlord owes more.
+ */
+export const ledgerEntries = pgTable("ledger_entries", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  position: bigint("position", { mode: "number" }).generatedAlwaysAsIdentity(),
+  landlordId: varchar("landlord_id").references(() => users.id).notNull(),
+  managerId: varchar("manager_id").references(() => users.id),
+  propertyId: varchar("property_id").references(() => properties.id),
+  unitId: varchar("unit_id").references(() => units.id),
+  leaseId: varchar("lease_id").references(() => leases.id),
+  instalmentId: varchar("instalment_id").references(() => rentInstalments.id),
+  agreementId: varchar("agreement_id").references(() => managementAgreements.id),
+  entryDate: date("entry_date").notNull(),
+  kind: text("kind", { enum: ["income", "percent_fee", "fixed_fee", "expense", "settlement"] }).notNull(),
+  amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
+  heldBy: text("held_by", { enum: ["manager", "landlord"] }),
+  managerOwes: decimal("manager_owes", { precision: 14, scale: 2 }).notNull(),
+  description: text("description").notNull(),
+  sourceType: text("source_type", { enum: ["payment", "expense", "settlement"] }).notNull(),
+  sourceId: varchar("source_id").notNull(),
+  reversalOf: varchar("reversal_of").unique("ledger_entries_reversal_of_key").references((): AnyPgColumn => ledgerEntries.id),
+  createdBy: varchar("created_by").references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  sourceUnique: uniqueIndex("ledger_entries_source_uniq")
+    .on(table.kind, table.sourceType, table.sourceId).where(sql`${table.reversalOf} IS NULL`),
+  pairIdx: index("ledger_entries_pair_idx").on(table.landlordId, table.managerId, table.entryDate),
+  instalmentIdx: index("ledger_entries_instalment_idx").on(table.instalmentId),
+}));
+
+/** Money passed between manager and landlord. Counts once the receiver confirms. */
+export const settlements = pgTable("settlements", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  landlordId: varchar("landlord_id").references(() => users.id).notNull(),
+  managerId: varchar("manager_id").references(() => users.id).notNull(),
+  paidBy: text("paid_by", { enum: ["manager", "landlord"] }).notNull(),
+  amount: decimal("amount", { precision: 14, scale: 2 }).notNull(),
+  paidOn: date("paid_on").notNull(),
+  reference: text("reference"),
+  status: text("status", { enum: ["pending", "confirmed", "rejected"] }).default("pending").notNull(),
+  recordedBy: varchar("recorded_by").references(() => users.id).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  decidedBy: varchar("decided_by").references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+}, (table) => ({ pairIdx: index("settlements_pair_idx").on(table.landlordId, table.managerId) }));
+
+export const feeInvoices = pgTable("fee_invoices", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  number: integer("number").generatedAlwaysAsIdentity().unique("fee_invoices_number_key"),
+  landlordId: varchar("landlord_id").references(() => users.id).notNull(),
+  managerId: varchar("manager_id").references(() => users.id).notNull(),
+  total: decimal("total", { precision: 14, scale: 2 }).notNull(),
+  issuedOn: date("issued_on").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ pairIdx: index("fee_invoices_pair_idx").on(table.landlordId, table.managerId) }));
+
+/** The primary key is what stops one fee being invoiced twice. */
+export const feeInvoiceItems = pgTable("fee_invoice_items", {
+  ledgerEntryId: varchar("ledger_entry_id").primaryKey().references(() => ledgerEntries.id),
+  invoiceId: varchar("invoice_id").references(() => feeInvoices.id, { onDelete: "cascade" }).notNull(),
+}, (table) => ({ invoiceIdx: index("fee_invoice_items_invoice_idx").on(table.invoiceId) }));
 
 // Tenancy table (legacy — keep for compatibility)
 export const tenancy = pgTable("tenancy", {
@@ -474,17 +610,24 @@ export const canonicalPeriodSchema = z
   .string()
   .regex(CANONICAL_PERIOD_REGEX, "period must be a canonical YYYY-MM value (e.g. 2024-01)");
 
-const positiveMoneySchema = z.string().refine(
-  (value) => Number.isFinite(Number(value)) && Number(value) > 0,
-  "amount must be greater than zero",
+/** Naira with at most two decimals, small enough for numeric(14,2). */
+const MONEY_REGEX = /^\d{1,12}(\.\d{1,2})?$/;
+export const positiveMoneySchema = z.string().trim().refine(
+  (value) => MONEY_REGEX.test(value) && Number(value) > 0,
+  "Enter an amount above zero, with no more than two decimals",
 );
+export const nonNegativeMoneySchema = z.string().trim().regex(MONEY_REGEX, "Enter an amount of zero or more, with no more than two decimals");
+
+/** A real calendar date as YYYY-MM-DD. */
+export const calendarDateSchema = z.string().refine((value) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}, "Enter a valid date");
 
 const optionalNonNegativeMoneySchema = z.preprocess(
   (value) => (value === "" ? undefined : value),
-  z.string().refine(
-    (value) => Number.isFinite(Number(value)) && Number(value) >= 0,
-    "amount cannot be negative",
-  ).optional().nullable(),
+  nonNegativeMoneySchema.optional().nullable(),
 );
 
 /**
@@ -530,10 +673,12 @@ export const updatePropertySchema = insertPropertySchema.partial();
 
 export const insertUnitSchema = createInsertSchema(units).omit({
   id: true,
-});
+}).extend({ rentAmount: positiveMoneySchema });
 
 export const insertLeaseSchema = createInsertSchema(leases)
   .omit({
+    agreementId: true,
+    rentFrequency: true,
     id: true,
     createdAt: true,
     updatedAt: true,
@@ -549,9 +694,49 @@ export const insertLeaseSchema = createInsertSchema(leases)
     depositAmount: optionalNonNegativeMoneySchema,
   });
 
+const percentSchema = z.string().trim().refine(
+  (value) => /^\d{1,3}(\.\d{1,2})?$/.test(value) && Number(value) <= 100,
+  "Fees must be between 0% and 100%",
+).default("5");
+
+export const proposeAgreementSchema = z.object({
+  counterpartyId: z.string().min(1),
+  startDate: calendarDateSchema,
+  defaultCollector: z.enum(["manager", "landlord"]),
+  tenancyFeePercent: percentSchema,
+  tenancyFeeFixed: nonNegativeMoneySchema.default("0"),
+  shortletFeePercent: percentSchema,
+  shortletFeeFixed: nonNegativeMoneySchema.default("0"),
+  hotelFeePercent: percentSchema,
+  hotelFeeFixed: nonNegativeMoneySchema.default("0"),
+  notes: z.string().trim().max(2000).optional(),
+  collectors: z.array(z.object({
+    propertyId: z.string().min(1),
+    unitId: z.string().min(1).nullish(),
+    collector: z.enum(["manager", "landlord"]),
+  })).max(500).default([]),
+});
+
+export const recordSettlementSchema = z.object({
+  counterpartyId: z.string().min(1),
+  paidBy: z.enum(["manager", "landlord"]),
+  amount: positiveMoneySchema,
+  paidOn: calendarDateSchema,
+  reference: z.string().trim().max(200).optional(),
+});
+
+/** Rent terms sent when creating a lease. Omitting them keeps month-by-month billing. */
+export const rentTermsSchema = z.object({
+  rentFrequency: z.enum(["monthly", "quarterly", "biannual", "annual", "custom"]),
+  instalments: z.array(z.object({ dueDate: calendarDateSchema, amount: positiveMoneySchema })).max(60).optional(),
+});
+
 export const updateLeaseSchema = insertLeaseSchema.partial();
 
 export const insertMaintenanceRequestSchema = createInsertSchema(maintenanceRequests).omit({
+  approvedCost: true,
+  costApprovedBy: true,
+  costApprovedAt: true,
   id: true,
   createdAt: true,
   closedAt: true,
@@ -584,6 +769,9 @@ export const updateMaintenanceRequestSchema = z.object({
 
 export const insertPaymentSchema = createInsertSchema(payments)
   .omit({
+    reversedAt: true,
+    reversedBy: true,
+    reversalReason: true,
     id: true,
     paymentDate: true,
     verifiedAt: true,
@@ -619,6 +807,9 @@ export const kycReviewSchema = z.object({
 
 export const insertExpenseSchema = createInsertSchema(expenses)
   .omit({
+    status: true,
+    decidedAt: true,
+    decisionReason: true,
     id: true,
     createdAt: true,
   })
@@ -761,3 +952,9 @@ export interface FinancialPeriodData {
   netOperatingIncome: number;
   occupancy: number;
 }
+
+export type ManagementAgreement = typeof managementAgreements.$inferSelect;
+export type RentInstalment = typeof rentInstalments.$inferSelect;
+export type LedgerEntry = typeof ledgerEntries.$inferSelect;
+export type Settlement = typeof settlements.$inferSelect;
+export type FeeInvoice = typeof feeInvoices.$inferSelect;
