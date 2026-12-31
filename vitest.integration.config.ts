@@ -18,10 +18,6 @@ export default defineConfig({
       NODE_ENV: "test",
       // This is an ephemeral test-only signing value, never a deployment secret.
       SESSION_SECRET: "integration-test-session-only",
-      // Fake SendGrid config so isEmailConfigured() is true in tests; the
-      // "@sendgrid/mail" module itself is mocked, so no real key is needed.
-      SENDGRID_API_KEY: "integration-test-sendgrid-key",
-      SENDGRID_FROM_EMAIL: "invites@integration.invalid",
     },
   },
 });

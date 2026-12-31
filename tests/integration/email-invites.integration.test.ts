@@ -7,12 +7,7 @@ import { properties, users } from "../../shared/schema";
 
 // Hoisted with vi.mock, which runs before the rest of this file.
 const sendMock = vi.hoisted(() => vi.fn());
-vi.mock("@sendgrid/mail", () => ({
-  default: {
-    setApiKey: vi.fn(),
-    send: sendMock,
-  },
-}));
+vi.mock("../../server/mailer", () => ({ isEmailConfigured: () => true, deliverEmail: sendMock }));
 
 const ids = {
   managerA: "email-manager-a",
@@ -101,8 +96,8 @@ describe("invite emails", () => {
     expect(call.subject).toMatch(/tenant/i);
   });
 
-  it("still returns the temporary password when SendGrid fails to send", async () => {
-    sendMock.mockRejectedValueOnce(new Error("SendGrid unavailable"));
+  it("still returns the temporary password when the email fails to send", async () => {
+    sendMock.mockRejectedValueOnce(new Error("Email service unavailable"));
     const manager = await agent(`${ids.managerA}@integration.invalid`);
     const res = await manager.post("/api/tenants").send({
       name: "Fallback Tenant",

@@ -9,7 +9,7 @@ import { addDays, lagosDate } from "../../shared/rent";
 import { dayName, quote } from "../../shared/shortlet";
 import { bookingNights, bookings, calendarFeeds, ledgerEntries, maintenanceRequests, notifications, properties, propertyStaffAssignments, units, users, type User } from "../../shared/schema";
 
-vi.mock("@sendgrid/mail", () => ({ default: { setApiKey: vi.fn(), send: vi.fn().mockResolvedValue(undefined) } }));
+vi.mock("../../server/mailer", () => ({ isEmailConfigured: () => true, deliverEmail: vi.fn().mockResolvedValue(undefined) }));
 
 const PASSWORD = "integration-password";
 let app: Awaited<ReturnType<typeof createApp>>["app"];
