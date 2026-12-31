@@ -67,6 +67,8 @@
   body {
     @apply font-sans antialiased bg-background text-foreground;
     min-width: 320px;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
     font-family: "DM Sans", sans-serif;
   }
 }
@@ -148,7 +150,7 @@
   
   /* Bottom navigation padding */
   .pb-nav {
-    padding-bottom: 4rem; /* 64px */
+    padding-bottom: calc(4rem + env(safe-area-inset-bottom));
   }
   
   /* Status badge classes */
@@ -207,7 +209,7 @@
 }
 
 @media (max-width: 900px) {
-  .dashboard-grid { grid-template-columns: 1fr; }
+  .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
   .dashboard-span-8,
   .dashboard-span-4 { grid-column: auto; }
 }

@@ -41,7 +41,7 @@ export default function ManagerDashboard() {
 
   return <div className="app-container">
     <Header title={`Good morning, ${user?.name?.split(" ")[0] || "Manager"}`} subtitle="Operations cockpit" showNotifications bgColor="bg-manager"
-      action={<Link href="/properties" className="text-white"><Button variant="ghost" size="sm" className="text-white hover:bg-white/20"><Building2 className="mr-1.5 h-4 w-4" /> Add property</Button></Link>} />
+      action={<Link href="/properties" className="text-white"><Button variant="ghost" size="sm" className="text-white hover:bg-white/20"><Building2 className="h-4 w-4 sm:mr-1.5" /><span className="sr-only sm:not-sr-only">Add property</span></Button></Link>} />
     <main className="mx-auto max-w-7xl px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-2">
       <section className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-end">
         <div><div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700"><Activity className="h-3.5 w-3.5" /> Decision desk</div>

@@ -136,6 +136,7 @@ export default function AddProperty() {
       <Header 
         title="Add Property" 
         showBack={true}
+        bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"}
       />
       
       <div className="p-4">

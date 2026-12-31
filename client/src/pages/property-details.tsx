@@ -205,7 +205,7 @@ export default function PropertyDetails() {
             <h2 className="text-xl font-bold text-gray-900 mb-2">{property.name}</h2>
             <p className="text-gray-600 mb-3">{property.address}</p>
             
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {getStatusBadge(property.status)}
                 <Badge variant="outline" className="border-blue-200 text-blue-700">

@@ -76,7 +76,7 @@ export default function AddUnit() {
       <Header 
         title="Add Unit" 
         showBack={true}
-        bgColor="bg-manager"
+        bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"}
       />
       
       <div className="p-4 pb-nav">
@@ -241,7 +241,7 @@ export default function AddUnit() {
         </Card>
       </div>
 
-      <BottomNavigation role="property_manager" active="properties" />
+      <BottomNavigation role={user?.role || "property_manager"} active="properties" />
     </div>
   );
 }

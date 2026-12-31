@@ -16,6 +16,7 @@ import { z } from "zod";
 const loginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1, "Password is required"),
+  remember: z.boolean().optional(),
 });
 
 const registerSchema = insertUserSchema.extend({
@@ -62,7 +63,7 @@ export default function AuthPage() {
   }, [user, setLocation]);
 
   const onLogin = (data: LoginForm) => {
-    loginMutation.mutate({ email: data.email, password: data.password }, {
+    loginMutation.mutate(data, {
       onSuccess: () => {
         setLocation("/");
       },
@@ -87,11 +88,11 @@ export default function AuthPage() {
           <div className="flex justify-center mb-4">
             <img 
               src={CowrisLogo} 
-              alt="CowrisProManager" 
+              alt="CrestManager" 
               className="h-16 w-auto rounded-lg"
             />
           </div>
-          <h1 className="text-2xl font-bold mb-2">CowrisProManager</h1>
+          <h1 className="text-2xl font-bold mb-2">CrestManager</h1>
           <p className="text-blue-100">Advanced Property Management Platform</p>
         </div>
 
@@ -155,6 +156,14 @@ export default function AuthPage() {
                         </p>
                       )}
                     </div>
+
+                    <label className="flex items-start gap-3 text-sm">
+                      <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-primary" {...loginForm.register("remember")} />
+                      <span>
+                        Keep me signed in on this device
+                        <span className="block text-xs text-muted-foreground">For 30 days. Leave this off on a shared phone or computer.</span>
+                      </span>
+                    </label>
 
                     <Button
                       type="submit"

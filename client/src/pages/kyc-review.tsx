@@ -116,7 +116,7 @@ export default function KycReview() {
 
   return (
     <div className="app-container">
-      <Header title="Pending Verifications" subtitle={`${total} awaiting review`} showBack bgColor="bg-manager" />
+      <Header title="Pending Verifications" subtitle={`${total} awaiting review`} showBack bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"} />
 
       <div className="p-4 pb-nav space-y-3">
         {isLoading ? (

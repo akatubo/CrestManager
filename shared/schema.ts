@@ -404,6 +404,23 @@ export const notifications = pgTable("notifications", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
+/** Devices that asked for phone notifications. One row per browser. */
+export const pushSubscriptions = pgTable("push_subscriptions", {
+  endpoint: text("endpoint").primaryKey(),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  p256dh: text("p256dh").notNull(),
+  auth: text("auth").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  userIdx: index("push_subscriptions_user_idx").on(table.userId),
+}));
+
+/** Reminders already sent, so nobody is reminded twice. */
+export const rentReminders = pgTable("rent_reminders", {
+  key: text("key").primaryKey(),
+  sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 // Property ↔ maintenance-staff association (roster of staff who may be
 // assigned work orders on a property). One row per (property, staff) pair.
 export const propertyStaffAssignments = pgTable(

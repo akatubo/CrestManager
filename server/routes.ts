@@ -6,6 +6,7 @@ import { sendInviteEmail } from "./email.js";
 import { databaseError } from "./db.js";
 import * as finance from "./finance.js";
 import { registerFinanceRoutes } from "./finance-routes.js";
+import { registerAppRoutes } from "./app-routes.js";
 import { buildSchedule, fromKobo, lagosDate, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 import multer from "multer";
 import { detectImage, storePhoto, uploadsDir, NOT_AN_IMAGE } from "./uploads.js";
@@ -26,6 +27,7 @@ import {
   rentTermsSchema,
   kycReviewSchema,
   CANONICAL_PERIOD_REGEX,
+  type Payment,
   type Property,
   type Unit,
 } from "../shared/schema.js";
@@ -40,6 +42,16 @@ const upload = multer({
     fileSize: 5 * 1024 * 1024, // 5MB limit
   },
 });
+
+const notifyTenantOfPayment = (payment: Payment) => {
+  const received = payment.status === "completed";
+  const amount = `₦${Number(payment.paidAmount ?? payment.amount).toLocaleString("en-NG")}`;
+  return storage.createNotification({
+    userId: payment.tenantId, type: "payment", relatedId: payment.id, isRead: false,
+    title: received ? "Rent payment confirmed" : "Rent payment not accepted",
+    message: received ? `Your ${amount} rent payment has been confirmed` : `Your ${amount} rent payment was not accepted. Contact your property manager.`,
+  });
+};
 
 /** Runs before multer, so anonymous callers can't make the server buffer files. */
 const requireAuth: RequestHandler = (req, res, next) => {
@@ -1435,6 +1447,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
 
       const payment = await finance.createRentPayment(parsed.data, req.user.id);
+      if (role === "tenant") {
+        const property = await storage.getProperty(unit.propertyId);
+        const reviewers = new Set([property?.managerId, property?.ownerId].filter((id): id is string => !!id));
+        for (const userId of Array.from(reviewers)) {
+          await storage.createNotification({
+            userId, type: "payment", title: "Rent payment to check",
+            message: `${req.user.name} says they paid ₦${Number(payment.amount).toLocaleString("en-NG")} for unit ${unit.unitNumber}, ${property?.name}`,
+            relatedId: payment.id, isRead: false,
+          });
+        }
+      } else if (payment.status === "completed") {
+        await notifyTenantOfPayment(payment);
+      }
       res.status(201).json(payment);
     } catch (error) {
       if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
@@ -1475,6 +1500,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(409).json({ error: "Only pending payments can be approved or rejected" });
       }
       const updated = await finance.updateRentPayment(payment.id, updates, req.user.id);
+      if (updated.status !== "pending") await notifyTenantOfPayment(updated);
       res.json(updated);
     } catch (error) {
       if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
@@ -1483,6 +1509,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   registerFinanceRoutes(app);
+  registerAppRoutes(app);
 
   // ------------------------------------------------------------
   // FINANCIAL SUMMARY

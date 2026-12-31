@@ -217,3 +217,30 @@ describe("operations", () => {
     expect(expected.filter((name) => !actual.has(name))).toEqual([]);
   });
 });
+
+describe("staying signed in", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const expires = async () => (await pool.query("SELECT expire FROM session")).rows.map((row) => row.expire.getTime());
+  const near = (actual: number, days: number) => expect(Math.abs(actual - Date.now() - days * DAY)).toBeLessThan(60_000);
+
+  it("lasts a day, or 30 days only when asked, and using the app doesn't extend it", async () => {
+    for (const [remember, days] of [[undefined, 1], ["true", 1], [true, 30]] as const) {
+      await pool.query("TRUNCATE session");
+      const client = request.agent(app);
+      const res = await client.post("/api/login").send({ email: email("tenant"), password: PASSWORD, remember }).expect(200);
+      near(Date.parse(/Expires=([^;]+)/.exec(res.headers["set-cookie"][0])![1]), days);
+      const [before] = await expires();
+      near(before, days);
+      await new Promise((resolve) => setTimeout(resolve, 1100));
+      await client.get("/api/user").expect(200);
+      expect(await expires()).toEqual([before]);
+    }
+  });
+
+  it("ends as soon as the person signs out", async () => {
+    const client = request.agent(app);
+    await client.post("/api/login").send({ email: email("tenant"), password: PASSWORD, remember: true }).expect(200);
+    await client.post("/api/logout").expect(200);
+    await client.get("/api/user").expect(401);
+  });
+});

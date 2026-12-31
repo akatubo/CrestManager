@@ -34,7 +34,9 @@ export function Header({
   const unreadCount = notifications.filter(n => !n.isRead).length;
 
   const handleBack = () => {
-    window.history.back();
+    // Opened straight from a notification or the home screen: nothing to go back to.
+    if (window.history.length > 1) window.history.back();
+    else setLocation("/");
   };
 
   const handleNotifications = () => {
@@ -52,6 +54,7 @@ export function Header({
             variant="ghost"
             size="sm"
             onClick={handleBack}
+            aria-label="Back"
             className="text-white hover:bg-white/20 mr-3 p-2"
           >
             <ArrowLeft className="w-4 h-4" />
@@ -60,7 +63,7 @@ export function Header({
         <div className="flex items-center">
           <img 
             src={CowrisLogo} 
-            alt="CowrisProManager" 
+            alt="CrestManager" 
             className="h-9 w-auto mr-3 rounded-lg"
           />
           <div>
@@ -87,6 +90,7 @@ export function Header({
             variant="ghost"
             size="sm"
             onClick={handleNotifications}
+            aria-label="Notifications"
             className="text-white hover:bg-white/20 relative p-2"
           >
             <Bell className="w-5 h-5" />

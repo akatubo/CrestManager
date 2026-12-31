@@ -14,7 +14,7 @@ function AuthShell({ title, children }: { title: string; children: React.ReactNo
     <div className="min-h-screen bg-gray-50 flex">
       <div className="w-full max-w-md mx-auto bg-white min-h-screen flex flex-col">
         <div className="bg-primary text-white p-8 text-center">
-          <img src={CowrisLogo} alt="CowrisProManager" className="h-16 w-auto rounded-lg mx-auto" />
+          <img src={CowrisLogo} alt="CrestManager" className="h-16 w-auto rounded-lg mx-auto" />
         </div>
         <div className="flex-1 p-6">
           <Card>
