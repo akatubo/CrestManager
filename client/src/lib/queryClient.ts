@@ -1,9 +1,24 @@
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
 
+/** Prefer the server's own wording over raw JSON, since this is shown to people. */
+export function errorMessage(status: number, text: string): string {
+  try {
+    const { error, message } = JSON.parse(text);
+    if (typeof error === "string") return error;
+    if (Array.isArray(error)) {
+      const parts = error.map((issue) => issue?.message).filter(Boolean);
+      if (parts.length) return parts.join(". ");
+    }
+    if (typeof message === "string") return message;
+  } catch {
+    // Not JSON; fall through.
+  }
+  return `${status}: ${text}`;
+}
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    const text = (await res.text()) || res.statusText;
-    throw new Error(`${res.status}: ${text}`);
+    throw new Error(errorMessage(res.status, (await res.text()) || res.statusText));
   }
 }
 

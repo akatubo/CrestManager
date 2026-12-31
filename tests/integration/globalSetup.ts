@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { Pool, type PoolConfig } from "pg";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const schemaName = `integration_${randomBytes(12).toString("hex")}`;
@@ -151,12 +151,11 @@ export default async function setup() {
           "utf8",
         ),
       );
-      for (const file of [
-        "0001_lease_lifecycle_expenses_maintenance_extensions.sql",
-        "0002_property_staff_assignments.sql",
-        "0003_payment_period_uniqueness.sql",
-        "0004_property_photos.sql",
-      ]) {
+      const migrations = readdirSync(join(process.cwd(), "migrations"))
+        .filter((name) => /^\d{4}_.+\.sql$/.test(name))
+        .sort();
+      // Twice: every migration promises to be safe to run again.
+      for (const file of [...migrations, ...migrations]) {
         await migrationPool.query(readFileSync(join(process.cwd(), "migrations", file), "utf8"));
       }
     } finally {

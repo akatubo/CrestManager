@@ -78,7 +78,7 @@ export default function AddProperty() {
   const { user } = useAuth();
   const { toast } = useToast();
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
-  const form = useForm<PropertyFormData>({
+  const form = useForm({
     resolver: zodResolver(propertyFormSchema),
     defaultValues: {
       name: "",
@@ -196,6 +196,7 @@ export default function AddProperty() {
                               autoComplete="off"
                               placeholder="owner@example.com"
                               {...field}
+                              value={String(field.value ?? "")}
                             />
                           </FormControl>
                           <p className="text-xs text-muted-foreground">
@@ -217,6 +218,7 @@ export default function AddProperty() {
                               autoComplete="off"
                               placeholder="Only needed when inviting a new owner"
                               {...field}
+                              value={String(field.value ?? "")}
                             />
                           </FormControl>
                           <FormMessage />

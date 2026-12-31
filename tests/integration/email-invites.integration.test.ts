@@ -5,7 +5,8 @@ import { hashPassword } from "../../server/auth";
 import { createApp } from "../../server/index";
 import { properties, users } from "../../shared/schema";
 
-const sendMock = vi.fn().mockResolvedValue(undefined);
+// Hoisted with vi.mock, which runs before the rest of this file.
+const sendMock = vi.hoisted(() => vi.fn());
 vi.mock("@sendgrid/mail", () => ({
   default: {
     setApiKey: vi.fn(),

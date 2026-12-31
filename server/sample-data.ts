@@ -1,5 +1,5 @@
-import { storage } from "./storage";
-import type { InsertProperty } from "@shared/schema";
+import { storage } from "./storage.js";
+import type { InsertProperty } from "../shared/schema.js";
 
 export async function seedSampleProperties(userId: string) {
   const sampleProperties: InsertProperty[] = [

@@ -36,6 +36,7 @@ import AddTenant from "@/pages/add-tenant";
 import Financials from "@/pages/financials";
 import KycVerification from "@/pages/kyc-verification";
 import KycReview from "@/pages/kyc-review";
+import { ForgotPassword, ResetPassword } from "@/pages/reset-password";
 
 function Router() {
   return (
@@ -70,6 +71,8 @@ function Router() {
       <ProtectedRoute path="/kyc-verification" component={KycVerification} allowedRoles={["tenant", "maintenance_staff"]} />
       <ProtectedRoute path="/kyc-review" component={KycReview} allowedRoles={["property_manager", "landlord"]} />
       <Route path="/auth" component={AuthPage} />
+      <Route path="/forgot-password" component={ForgotPassword} />
+      <Route path="/reset-password" component={ResetPassword} />
       <Route component={NotFound} />
     </Switch>
   );
