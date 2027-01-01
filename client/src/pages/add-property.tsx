@@ -1,349 +1,67 @@
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { useAuth } from "@/hooks/use-auth";
-import { useLocation } from "wouter";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import { Link } from "wouter";
+import { Hotel, House, KeyRound } from "lucide-react";
+import { NewAccount } from "@/components/app/new-account";
+import { Field, Page, SaveError, Section, selectClass } from "@/components/app/ui";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
+import { PhotoPicker } from "@/components/ui/file-upload";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { FileUpload } from "@/components/ui/file-upload";
+import { useAuth } from "@/hooks/use-auth";
+import { isEmail, showFirstProblem } from "@/lib/forms";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { uploadPhoto } from "@/lib/upload-photo";
-import { useToast } from "@/hooks/use-toast";
-import { insertPropertySchema } from "@shared/schema";
-import { Building, Hotel, Home, KeyRound } from "lucide-react";
+import { cn } from "@/lib/utils";
+import type { Property } from "@shared/schema";
 
-const propertyFormSchema = insertPropertySchema.extend({
-  ownerId: z.string().optional(),
-  ownerEmail: z.preprocess(
-    (v) => (v === "" ? undefined : v),
-    z.string().trim().email("Enter the property owner's exact email").optional(),
-  ),
-  ownerName: z.preprocess(
-    (v) => (v === "" ? undefined : v),
-    z.string().trim().min(1).optional(),
-  ),
-  location: z.object({
-    lat: z.number(),
-    lng: z.number(),
-  }).optional(),
-});
-
-type PropertyFormData = z.infer<typeof propertyFormSchema>;
-
-const regions = [
-  "Lagos Island",
-  "Victoria Island", 
-  "Ikoyi",
-  "Lekki",
-  "Ajah",
-  "Ikeja",
-  "Surulere",
-  "Yaba",
-  "Gbagada",
-  "Maryland",
-  "Festac",
-  "Apapa"
-];
-
-const propertyTypes = [
-  {
-    value: "tenancy_house",
-    label: "Tenancy House",
-    description: "Long-term residential rentals and managed tenancies",
-    icon: Home,
-  },
-  {
-    value: "shortlet_apartment",
-    label: "Shortlet Apartment",
-    description: "Furnished apartments for short and flexible stays",
-    icon: KeyRound,
-  },
-  {
-    value: "hotel",
-    label: "Hotel",
-    description: "Hotel rooms, suites, and hospitality operations",
-    icon: Hotel,
-  },
-] as const;
+const KINDS = [["tenancy_house", "Long-term lets", "Tenants on a lease", House], ["shortlet_apartment", "Shortlets", "Guests by the night", KeyRound], ["hotel", "Hotel", "Rooms run by a hotel", Hotel]] as const;
+// Suggestions only. Any area or city can be typed.
+const AREAS = ["Ajah", "Apapa", "Festac", "Gbagada", "Ikeja", "Ikoyi", "Lagos Island", "Lekki", "Maryland", "Surulere", "Victoria Island", "Yaba", "Abeokuta", "Abuja", "Benin City", "Calabar", "Enugu", "Ibadan", "Jos", "Kaduna", "Kano", "Port Harcourt", "Uyo", "Warri"];
 
 export default function AddProperty() {
-  const [, setLocation] = useLocation();
-  const { user } = useAuth();
-  const { toast } = useToast();
-  const [photoFiles, setPhotoFiles] = useState<File[]>([]);
-  const form = useForm({
-    resolver: zodResolver(propertyFormSchema),
-    defaultValues: {
-      name: "",
-      propertyType: "tenancy_house",
-      address: "",
-      region: "",
-      status: "active",
-      ownerId: "",
-      ownerEmail: "",
-      ownerName: "",
+  const manager = useAuth().user?.role === "property_manager";
+  const [value, setValue] = useState({ propertyType: "tenancy_house", name: "", address: "", region: "", status: "active", ownerEmail: "", ownerName: "" }), [photos, setPhotos] = useState<File[]>([]);
+  const [tried, setTried] = useState(false), [added, setAdded] = useState<(Property & { ownerTemporaryPassword?: string; ownerInviteEmailSent: boolean }) | null>(null);
+  const set = (part: Partial<typeof value>) => setValue({ ...value, ...part });
+  const wrong = { name: !value.name.trim() && "Enter a name.", address: !value.address.trim() && "Enter the address.", region: !value.region.trim() && "Enter the area or city.", email: manager && !isEmail(value.ownerEmail) && "Enter the owner's full email address." };
+  const save = useMutation({
+    mutationFn: async () => {
+      const photoUrls = await Promise.all(photos.map(uploadPhoto));
+      const { ownerEmail, ownerName, ...property } = value;
+      return (await apiRequest("POST", "/api/properties", { ...property, name: value.name.trim(), address: value.address.trim(), region: value.region.trim(), ...(manager ? { ownerEmail: ownerEmail.trim(), ownerName: ownerName.trim() || undefined } : {}), photoUrls })).json();
     },
+    onSuccess: (result) => { queryClient.invalidateQueries(); setAdded(result); window.scrollTo(0, 0); },
   });
-
-  const createPropertyMutation = useMutation({
-    mutationFn: async (data: PropertyFormData) => {
-      const photoUrls = await Promise.all(photoFiles.map(uploadPhoto));
-      const res = await apiRequest("POST", "/api/properties", { ...data, photoUrls });
-      return res.json();
-    },
-    onSuccess: (newProperty) => {
-      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
-      toast({
-        title: "Property Created",
-        description: !newProperty.ownerTemporaryPassword
-          ? `${newProperty.name} has been added successfully.`
-          : newProperty.ownerInviteEmailSent
-            ? `${newProperty.name} has been added. An invitation email was sent to the new owner account.`
-            : `${newProperty.name} has been added. Owner account created — share this one-time temporary password securely: ${newProperty.ownerTemporaryPassword}`,
-      });
-      setLocation("/properties");
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to create property.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const onSubmit = (data: PropertyFormData) => {
-    if (user?.role === "property_manager" && !data.ownerEmail) {
-      toast({
-        title: "Enter the property owner's email",
-        description: "Use the exact email of an existing property-owner account.",
-        variant: "destructive",
-      });
-      return;
-    }
-    createPropertyMutation.mutate(data);
-  };
-
+  if (added) return (
+    <div className="app-container"><Header title="Property added" showBack /><Page className="max-w-2xl">
+      <NewAccount title={`${added.name} has been added`} name={value.ownerName.trim() || "the owner"} email={value.ownerEmail.trim()} emailed={added.ownerInviteEmailSent} password={added.ownerTemporaryPassword}
+        actions={<><Button asChild><Link href={`/add-unit?property=${added.id}`}>Add its units</Link></Button><Button asChild variant="outline"><Link href={`/properties/${added.id}`}>View property</Link></Button></>}>
+        {added.ownerTemporaryPassword && <p className="text-sm text-muted-foreground">We made a landlord account for {value.ownerName.trim()}, and they can see this property.</p>}
+      </NewAccount></Page></div>
+  );
   return (
     <div className="app-container">
-      <Header 
-        title="Add Property" 
-        showBack={true}
-        bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"}
-      />
-      
-      <div className="p-4">
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center text-gray-900">
-              <Building className="w-5 h-5 mr-2 text-manager" />
-              Property Details
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                <FormField
-                  control={form.control}
-                  name="propertyType"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Property class</FormLabel>
-                      <div className="grid gap-3 md:grid-cols-3">
-                        {propertyTypes.map((propertyType) => {
-                          const Icon = propertyType.icon;
-                          const selected = field.value === propertyType.value;
-                          return (
-                            <button
-                              key={propertyType.value}
-                              type="button"
-                              onClick={() => field.onChange(propertyType.value)}
-                              className={`rounded-xl border p-4 text-left transition ${
-                                selected
-                                  ? "border-manager bg-blue-50 ring-2 ring-blue-100"
-                                  : "border-gray-200 hover:border-blue-200 hover:bg-gray-50"
-                              }`}
-                            >
-                              <Icon className={`mb-3 h-5 w-5 ${selected ? "text-manager" : "text-gray-500"}`} />
-                              <p className="text-sm font-semibold text-gray-900">{propertyType.label}</p>
-                              <p className="mt-1 text-xs leading-5 text-gray-500">{propertyType.description}</p>
-                            </button>
-                          );
-                        })}
-                      </div>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {user?.role === "property_manager" && (
-                  <>
-                    <FormField
-                      control={form.control}
-                      name="ownerEmail"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Property owner email</FormLabel>
-                          <FormControl>
-                            <Input
-                              type="email"
-                              autoComplete="off"
-                              placeholder="owner@example.com"
-                              {...field}
-                              value={String(field.value ?? "")}
-                            />
-                          </FormControl>
-                          <p className="text-xs text-muted-foreground">
-                            If an owner account already exists for this email, the property links to it. Otherwise a new owner account is created and invited.
-                          </p>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="ownerName"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Property owner name</FormLabel>
-                          <FormControl>
-                            <Input
-                              autoComplete="off"
-                              placeholder="Only needed when inviting a new owner"
-                              {...field}
-                              value={String(field.value ?? "")}
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  </>
-                )}
-
-                <FormField
-                  control={form.control}
-                  name="name"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Property Name</FormLabel>
-                      <FormControl>
-                        <Input 
-                          placeholder="e.g., Sunrise Apartments"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="address"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Address</FormLabel>
-                      <FormControl>
-                        <Input 
-                          placeholder="e.g., 123 Victoria Island Road"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="region"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Region</FormLabel>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue placeholder="Select a region" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {regions.map((region) => (
-                            <SelectItem key={region} value={region}>
-                              {region}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="status"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Status</FormLabel>
-                      <Select 
-                        onValueChange={field.onChange} 
-                        defaultValue={field.value}
-                      >
-                        <FormControl>
-                          <SelectTrigger>
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="active">Active</SelectItem>
-                          <SelectItem value="inactive">Inactive</SelectItem>
-                          <SelectItem value="under_maintenance">Under Maintenance</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <div>
-                  <Label>Photos (optional)</Label>
-                  <FileUpload onFileUpload={(newFiles) => setPhotoFiles((prev) => [...prev, ...newFiles])} acceptedFileTypes="image/*" maxFiles={10} maxFileSize={5 * 1024 * 1024} />
-                  <p className="text-xs text-muted-foreground mt-2">
-                    {photoFiles.length} photo{photoFiles.length === 1 ? "" : "s"} selected · max 5 MB each
-                  </p>
-                </div>
-
-                <div className="flex space-x-3 pt-4">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="flex-1"
-                    onClick={() => setLocation("/properties")}
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    className="flex-1 bg-manager text-white hover:bg-green-700"
-                    disabled={createPropertyMutation.isPending}
-                  >
-                    {createPropertyMutation.isPending ? "Creating..." : "Create Property"}
-                  </Button>
-                </div>
-              </form>
-            </Form>
-          </CardContent>
-        </Card>
-      </div>
+      <Header title="Add a property" showBack />
+      <Page className="max-w-2xl"><form noValidate className="space-y-6" onSubmit={(event) => { event.preventDefault(); setTried(true); if (!Object.values(wrong).some(Boolean)) save.mutate(); else showFirstProblem(event); }}>
+        <Section title="The property"><div className="space-y-5">
+          <fieldset><legend className="mb-1.5 text-sm font-medium">How is it let?</legend><div className="grid gap-2 sm:grid-cols-3">{KINDS.map(([id, label, about, Icon]) => <label key={id} className={cn("flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border p-3 transition-colors focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2", value.propertyType === id ? "border-primary bg-brand-50" : "hover:bg-slate-50")}>
+            <input type="radio" name="kind" className="sr-only" checked={value.propertyType === id} onChange={() => set({ propertyType: id })} /><Icon className={cn("h-5 w-5 shrink-0", value.propertyType === id ? "text-primary" : "text-slate-500")} aria-hidden /><span className="text-sm"><span className="block font-semibold">{label}</span><span className="text-muted-foreground">{about}</span></span></label>)}</div></fieldset>
+          <Field label="Name" error={tried && wrong.name}>{(props) => <Input {...props} maxLength={200} placeholder="For example, Palm Court" value={value.name} onChange={(event) => set({ name: event.target.value })} />}</Field>
+          <Field label="Address" error={tried && wrong.address}>{(props) => <Input {...props} maxLength={500} value={value.address} onChange={(event) => set({ address: event.target.value })} />}</Field>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Area or city" error={tried && wrong.region}>{(props) => <><Input {...props} list="areas" maxLength={100} autoComplete="off" value={value.region} onChange={(event) => set({ region: event.target.value })} /><datalist id="areas">{AREAS.map((area) => <option key={area} value={area} />)}</datalist></>}</Field>
+            <Field label="Status">{(props) => <select {...props} className={selectClass} value={value.status} onChange={(event) => set({ status: event.target.value })}><option value="active">Active</option><option value="inactive">Not active</option><option value="under_maintenance">Under maintenance</option></select>}</Field>
+          </div>
+          <div><p className="mb-1.5 text-sm font-medium">Photos <span className="font-normal text-muted-foreground">(optional)</span></p><PhotoPicker files={photos} onChange={setPhotos} max={10} disabled={save.isPending} /></div>
+        </div></Section>
+        {manager && <Section title="Its owner" note="If they already have a landlord account, the property links to it. If not, we make one and invite them."><div className="grid gap-5 sm:grid-cols-2">
+          <Field label="Owner's email" error={tried && wrong.email}>{(props) => <Input {...props} type="email" inputMode="email" autoComplete="off" autoCapitalize="none" value={value.ownerEmail} onChange={(event) => set({ ownerEmail: event.target.value })} />}</Field>
+          <Field label="Owner's name" hint="Needed if they are new to CrestManager.">{(props) => <Input {...props} maxLength={200} autoComplete="off" value={value.ownerName} onChange={(event) => set({ ownerName: event.target.value })} />}</Field>
+        </div></Section>}
+        <SaveError error={save.error} />
+        <Button type="submit" className="w-full sm:w-auto" disabled={save.isPending}>{save.isPending ? (photos.length ? "Uploading and saving…" : "Adding…") : "Add property"}</Button>
+      </form></Page>
     </div>
   );
 }

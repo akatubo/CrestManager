@@ -1,9 +1,10 @@
 import { useState, type ChangeEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams, useSearch } from "wouter";
-import { Check, FileSpreadsheet } from "lucide-react";
-import { FinancePage, QueryState, naira, selectClass, showDate, useFinanceAction } from "@/components/finance/shared";
+import { Check, Trash2 } from "lucide-react";
+import { FinancePage, QueryState, naira, selectClass, showDate, useAsk } from "@/components/finance/shared";
 import { Problems, SaveButton, isDay, useCheckedSave, type HotelMonth } from "@/components/hotels/shared";
+import { Figures } from "@/components/app/figures";
 import { Field } from "@/components/shortlets/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,7 +18,6 @@ const MORE = [["arrivals", "Arrivals"], ["departures", "Departures"], ["stayover
 type Key = keyof ManagerFigures;
 type Typed = Partial<Record<Key, string>>;
 const asText = (figures: ManagerFigures) => Object.fromEntries([...MAIN, ...MORE].map(([key]) => [key, figures[key] === null ? "" : String(figures[key])])) as Record<Key, string>;
-const cell = "px-3 py-2 text-right whitespace-nowrap";
 
 function Transactions({ rows, known, chosen, choose, canEdit }: { rows: Transaction[]; known: Map<string, Category>; chosen: Record<string, Category>; choose: (code: string, category: Category) => void; canEdit: boolean }) {
   const fresh = canEdit ? rows.filter((row) => !known.has(row.code)) : [];
@@ -30,20 +30,13 @@ function Transactions({ rows, known, chosen, choose, canEdit }: { rows: Transact
           <option value="" disabled>Choose</option>{Object.entries(CATEGORIES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
       </div>)}
     </CardContent></Card>}
-    <Card><CardContent className="overflow-x-auto p-0"><table className="w-full text-sm">
-      <caption className="px-3 py-3 text-left font-semibold">Transactions</caption>
-      <thead className="border-y bg-slate-50"><tr><th scope="col" className="px-3 py-2 text-left">Code</th><th scope="col" className={cell}>Charged</th><th scope="col" className={cell}>Paid</th></tr></thead>
-      <tbody className="divide-y">{rows.map((row) => <tr key={row.code}><th scope="row" className="min-w-36 px-3 py-2 text-left font-normal"><span className="font-medium">{row.code}</span> {row.description}</th><td className={cell}>{naira(row.debit)}</td><td className={cell}>{naira(row.credit)}</td></tr>)}</tbody>
-    </table></CardContent></Card>
+    <Figures title="Transactions" first="Code" rows={rows} rowKey={(row) => row.code} name={(row) => <>{row.code} <span className="font-normal">{row.description}</span></>} columns={[{ label: "Charged", show: (row) => naira(row.debit) }, { label: "Paid", show: (row) => naira(row.credit) }]} />
   </>;
 }
 
 const LedgerTable = ({ ledgers }: { ledgers: Ledgers }) => (
-  <Card><CardContent className="overflow-x-auto p-0"><table className="w-full text-sm">
-    <caption className="px-3 py-3 text-left font-semibold">Ledger balances</caption>
-    <thead className="border-y bg-slate-50"><tr><th scope="col" className="px-3 py-2 text-left">Ledger</th><th scope="col" className={cell}>Opening</th><th scope="col" className={cell}>Added</th><th scope="col" className={cell}>Taken off</th><th scope="col" className={cell}>Closing</th></tr></thead>
-    <tbody className="divide-y">{(Object.keys(LEDGERS) as LedgerName[]).flatMap((name) => { const row = ledgers[name]; return row ? [<tr key={name}><th scope="row" className="min-w-32 px-3 py-2 text-left font-normal">{LEDGERS[name]}</th><td className={cell}>{naira(row.opening)}</td><td className={cell}>{naira(row.debits)}</td><td className={cell}>{naira(row.credits)}</td><td className={`${cell} font-semibold`}>{naira(row.closing)}</td></tr>] : []; })}</tbody>
-  </table></CardContent></Card>
+  <Figures title="Ledger balances" first="Ledger" rows={(Object.keys(LEDGERS) as LedgerName[]).flatMap((name) => ledgers[name] ? [{ name, ...ledgers[name]! }] : [])} rowKey={(row) => row.name} name={(row) => LEDGERS[row.name]}
+    columns={[{ label: "Opening", show: (row) => naira(row.opening) }, { label: "Added", show: (row) => naira(row.debits) }, { label: "Taken off", show: (row) => naira(row.credits) }, { label: "Closing", show: (row) => naira(row.closing), strong: true }]} />
 );
 
 export default function HotelDay() {
@@ -59,10 +52,10 @@ export default function HotelDay() {
   const [typed, setTyped] = useState<Typed>({});
   const [reports, setReports] = useState<Partial<{ [K in Report["kind"]]: Extract<Report, { kind: K }> & { file: string } }>>({});
   const [errors, setErrors] = useState<string[]>([]);
-  const [reading, setReading] = useState(false), [removing, setRemoving] = useState(false);
+  const [reading, setReading] = useState(false);
   const [chosen, setChosen] = useState<Record<string, Category>>({});
   const { save, problems, clear } = useCheckedSave("Figures saved", () => go(`/hotels/${id}`, { replace: true }));
-  const remove = useFinanceAction({ success: "Figures removed", onSuccess: () => go(`/hotels/${id}`, { replace: true }) });
+  const remove = useAsk(() => go(`/hotels/${id}`, { replace: true }));
 
   const saved: DayFigures | undefined = query.isPlaceholderData ? undefined : view?.days.find((row) => row.day === day);
   const canEdit = !!view?.hotel.canEdit;
@@ -124,12 +117,12 @@ export default function HotelDay() {
       <QueryState query={query}>
         {view && <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); submit(); }}>
           <Card><CardContent className="space-y-4 p-5">
-            <div className="sm:max-w-xs"><Field id="day" label="Which day are these figures for?" type="date" required max={today} value={day} onChange={(event) => { clear(); setRemoving(false); if (event.target.value) setPicked(event.target.value); }} /></div>
+            <div className="sm:max-w-xs"><Field id="day" label="Which day are these figures for?" type="date" required max={today} value={day} onChange={(event) => { clear(); if (event.target.value) setPicked(event.target.value); }} /></div>
             {saved && <p className="text-sm text-slate-600">{canEdit ? `Figures for ${showDate(day)} are already saved. Anything you add replaces them.` : `Saved figures for ${showDate(day)}.`}</p>}
             {!saved && !canEdit && !query.isPlaceholderData && <p className="text-sm text-slate-600">No figures for this day.</p>}
             {canEdit && <div className="space-y-3 rounded-lg border border-dashed border-slate-400 p-4">
               <Field id="files" label="Opera reports for this day" hint="Excel (.xlsx) or CSV. Choose the Manager Report, Daily Transactions Summary and Ledger Reconciliation together, or just the ones you have. The files stay on your device; only the totals are saved.">
-                <Input id="files" type="file" multiple accept=".xlsx,.csv,.txt,.tsv" aria-describedby="files-hint" disabled={reading} onChange={upload} className="h-auto cursor-pointer py-2" /></Field>
+                <Input id="files" type="file" multiple accept=".xlsx,.csv,.txt,.tsv" aria-describedby="files-hint" disabled={reading} onChange={upload} className="h-auto min-h-11 cursor-pointer py-2.5" /></Field>
               {reading && <p role="status" className="text-sm">Reading…</p>}
               <ul className="space-y-1 text-sm">{Object.values(reports).map((report) => <li key={report.kind} className="flex items-start gap-2"><Check className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" /><span className="min-w-0 break-words"><span className="font-medium">{REPORTS[report.kind]}</span> <span className="text-slate-600">{report.file}</span></span></li>)}</ul>
               {errors.length > 0 && <Problems problems={errors} title="Some files weren't used" />}
@@ -148,11 +141,9 @@ export default function HotelDay() {
           {warnings.length + problems.length > 0 && <Problems problems={[...warnings, ...problems]} />}
           {canEdit && <div className="flex flex-wrap items-center gap-3">
             {!nothing && <SaveButton pending={save.isPending || reading} problems={problems} label={`Save ${showDate(day)}`} />}
-            {saved && <Button type="button" variant="outline" aria-expanded={removing} onClick={() => setRemoving(!removing)}><FileSpreadsheet className="mr-2 h-4 w-4" />Saved on the wrong day?</Button>}
+            {saved && <Button type="button" variant="ghost" onClick={() => remove.ask({ title: `Remove the figures for ${showDate(day)}?`, body: `You can then add them to the right day.${view.hotel.hasManager ? " The landlord will be told." : ""}`, confirm: "Remove figures", danger: true, facts: [["Hotel", view.hotel.name], ["Day", showDate(day)], ["Room revenue", naira(saved.roomRevenue)]] }, { method: "DELETE", url: `/api/hotels/${id}/days/${day}`, said: "Figures removed" })}><Trash2 aria-hidden />Saved on the wrong day?</Button>}
           </div>}
-          {removing && saved && <div className="rounded-lg bg-slate-100 p-4 text-sm"><p className="mb-3">This removes all figures for {showDate(day)}. You can then add them to the right day.{view.hotel.hasManager && " The landlord will be told."}</p>
-            <Button type="button" size="sm" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate({ method: "DELETE", url: `/api/hotels/${id}/days/${day}`, body: undefined })}>Remove {showDate(day)}</Button></div>}
-        </form>}
+        </form>}{remove.dialog}
       </QueryState>
     </FinancePage>
   );

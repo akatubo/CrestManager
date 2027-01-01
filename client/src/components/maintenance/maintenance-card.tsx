@@ -1,13 +1,30 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link } from "wouter";
-import { useAccess, useAuth } from "@/hooks/use-auth";
+import { useMutation } from "@tanstack/react-query";
+import { Photos } from "@/components/app/photos";
+import { Facts, SaveError, Status } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
-import { Camera, MapPin, Calendar, UserRound, DollarSign } from "lucide-react";
-import { naira, useFinanceAction } from "@/components/finance/shared";
-import { AssignModal } from "./assign-modal";
+import { useAuth } from "@/hooks/use-auth";
+import { money, showDate, showTime } from "@/lib/format";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { PRIORITY, REPAIR_STATUS } from "@/lib/records";
 import type { MaintenanceRequest } from "@shared/schema";
-type ViewRequest = MaintenanceRequest & { scheduledDate?: string; startedAt?: string; completionNotes?: string; actualCost?: string|number; updatedAt?: string };
-export function MaintenanceCard({request}:{request:MaintenanceRequest}){const {user}=useAuth();const {can,confirms}=useAccess();const toast=useToast();const qc=useQueryClient();const r=request as ViewRequest;const update=useMutation({mutationFn:(data:Record<string,unknown>)=>apiRequest("PATCH",`/api/maintenance/${r.id}`,data),onSuccess:()=>{qc.invalidateQueries({queryKey:["/api/maintenance"]});toast.toast({title:"Request updated"});},onError:(e:Error)=>toast.toast({title:"Update failed",description:e.message,variant:"destructive"})});const approve=useFinanceAction({success:"Repair cost approved"});const needsApproval=!!r.estimatedCost&&Number(r.estimatedCost)>Number(r.approvedCost??0);const notStarted=r.status==="open"||r.status==="scheduled";const setEstimate=()=>{const value=window.prompt("Estimated repair cost in naira",r.estimatedCost?String(Number(r.estimatedCost)):"")?.replace(/[₦,\s]/g,"");if(value)update.mutate({estimatedCost:value});};const start=()=>update.mutate({status:"in_progress"});const canAssign=(user?.role==="property_manager"&&can("maintenance"))||user?.role==="landlord";return <article className="rounded-xl border bg-card p-4 shadow-sm"><div className="flex justify-between gap-3"><div><div className="flex flex-wrap gap-2 mb-2"><Badge className={`priority-${r.priority}`}>{r.priority} priority</Badge><Badge variant="outline">{r.status.replace("_"," ")}</Badge></div><h3 className="font-semibold">{r.title}</h3><p className="text-sm text-muted-foreground mt-1">{r.description}</p></div></div><div className="grid sm:grid-cols-2 gap-2 mt-4 text-xs text-muted-foreground">{r.location&&<span className="flex gap-1 items-center"><MapPin className="w-3 h-3"/>{r.location}</span>}{r.scheduledDate&&<span className="flex gap-1 items-center"><Calendar className="w-3 h-3"/>Scheduled {new Date(r.scheduledDate).toLocaleString()}</span>}{r.assignedTo&&<span className="flex gap-1 items-center"><UserRound className="w-3 h-3"/>Assigned</span>}{(r.estimatedCost||r.actualCost)&&<span className="flex gap-1 items-center"><DollarSign className="w-3 h-3"/>Est. {r.estimatedCost?naira(r.estimatedCost):"—"} · Actual {r.actualCost?naira(r.actualCost):"—"}</span>}</div>{needsApproval&&notStarted&&<p className="mt-3 rounded-lg bg-amber-50 p-2 text-xs text-amber-900">{user?.role==="landlord"?"Work can't start until you approve this cost.":r.costChecking?"This estimate is waiting to be checked, then the landlord approves it. Work can't start yet.":"Waiting for the landlord to approve this cost. Work can't start yet."}</p>}<div className="flex items-center justify-between gap-2 mt-4 pt-3 border-t"><div className="flex flex-wrap gap-2">{canAssign&&r.status==="open"&&<AssignModal request={r}><Button size="sm">Assign</Button></AssignModal>}{user?.role==="landlord"&&needsApproval&&notStarted&&<Button size="sm" disabled={approve.isPending} onClick={()=>approve.mutate({url:`/api/maintenance/${r.id}/approve-cost`,body:{amount:r.estimatedCost}})}>Approve {naira(r.estimatedCost!)}</Button>}{r.costChecking&&user?.role==="property_manager"&&confirms(r.estimatedCost??0)&&<Button asChild size="sm"><Link href="/checks">Check {naira(r.estimatedCost!)}</Link></Button>}{canAssign&&notStarted&&<Button size="sm" variant="outline" disabled={update.isPending} onClick={setEstimate}>{r.estimatedCost?"Change estimate":"Add cost estimate"}</Button>}{user?.role==="maintenance_staff"&&r.assignedTo===user.id&&r.status==="open"&&<Button size="sm" onClick={start} disabled={update.isPending||needsApproval}>Start work</Button>}{user?.role==="maintenance_staff"&&r.status==="in_progress"&&r.assignedTo===user.id&&<span className="text-xs text-muted-foreground self-center">Complete from Work Orders</span>}{Array.isArray(r.photos)&&r.photos.length>0&&<Button variant="outline" size="sm"><Camera className="w-4 h-4 mr-1"/>Photos ({r.photos.length})</Button>}</div><span className="text-xs text-muted-foreground">{r.updatedAt?`Updated ${new Date(r.updatedAt).toLocaleDateString()}`:`Reported ${new Date(r.createdAt).toLocaleDateString()}`}</span></div></article>}
+
+/** A job as the person doing it sees it. Managers and landlords use the repair page. */
+export function MaintenanceCard({ request: row }: { request: MaintenanceRequest }) {
+  const { user } = useAuth(), { toast } = useToast();
+  const start = useMutation({ mutationFn: () => apiRequest("PATCH", `/api/maintenance/${row.id}`, { status: "in_progress" }), onSuccess: () => { queryClient.invalidateQueries({ queryKey: ["/api/maintenance"] }); toast({ title: "Work started" }); } });
+  const waits = !!row.estimatedCost && Number(row.estimatedCost) > Number(row.approvedCost ?? 0), mine = row.assignedTo === user?.id, notStarted = row.status === "open" || row.status === "scheduled";
+  const photos = Array.isArray(row.photos) ? (row.photos as unknown[]).filter((url): url is string => typeof url === "string") : [];
+  return (
+    <article className="space-y-3 rounded-xl border bg-card p-4">
+      <div className="flex flex-wrap gap-2"><Status tone={PRIORITY[row.priority].tone}>{PRIORITY[row.priority].label}</Status><Status tone={REPAIR_STATUS[row.status].tone}>{REPAIR_STATUS[row.status].label}</Status></div>
+      <div><h3 className="break-words font-semibold">{row.title}</h3><p className="mt-1 break-words text-sm text-muted-foreground">{row.description}</p></div>
+      <Facts className="border-t" items={[!!row.location && ["Where", row.location], ["Reported", showDate(row.createdAt)], !!row.scheduledDate && ["Planned", showTime(row.scheduledDate)], !!row.estimatedCost && ["Estimate", money(row.estimatedCost)], !!row.actualCost && ["Cost", money(row.actualCost)]]} />
+      {photos.length > 0 && <Photos urls={photos} of={row.title} />}
+      {waits && notStarted && <p className="rounded-lg bg-amber-100 p-3 text-sm text-amber-700">Waiting for the landlord to approve this cost. Work can't start yet.</p>}
+      <SaveError error={start.error} />
+      {mine && notStarted && <Button disabled={start.isPending || waits} onClick={() => start.mutate()}>{start.isPending ? "Starting…" : "Start work"}</Button>}
+      {mine && row.status === "in_progress" && <p className="text-sm text-muted-foreground">Finish this job from Work Orders.</p>}
+    </article>
+  );
+}

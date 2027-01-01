@@ -1,177 +1,37 @@
-import { useState, useRef } from "react";
-import { Button } from "@/components/ui/button";
+import { useId, useState } from "react";
+import { AlertTriangle, ImagePlus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Camera, Upload, X } from "lucide-react";
 
-interface FileUploadProps {
-  onFileUpload: (files: File[]) => void;
-  acceptedFileTypes?: string;
-  maxFiles?: number;
-  maxFileSize?: number;
-  className?: string;
-}
+const MAX_BYTES = 5 * 1024 * 1024;
 
-export function FileUpload({
-  onFileUpload,
-  acceptedFileTypes = "image/*",
-  maxFiles = 5,
-  maxFileSize = 5 * 1024 * 1024, // 5MB
-  className,
-}: FileUploadProps) {
-  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [dragActive, setDragActive] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  const handleFiles = (files: FileList | null) => {
-    if (!files) return;
-
-    const fileArray = Array.from(files);
-    const validFiles: File[] = [];
-    const errors: string[] = [];
-
-    fileArray.forEach((file) => {
-      // Check file type
-      if (acceptedFileTypes !== "*" && !file.type.match(acceptedFileTypes)) {
-        errors.push(`${file.name}: Invalid file type`);
-        return;
-      }
-
-      // Check file size
-      if (file.size > maxFileSize) {
-        errors.push(`${file.name}: File too large (max ${Math.round(maxFileSize / 1024 / 1024)}MB)`);
-        return;
-      }
-
-      // Check max files
-      if (selectedFiles.length + validFiles.length >= maxFiles) {
-        errors.push(`Maximum ${maxFiles} files allowed`);
-        return;
-      }
-
-      validFiles.push(file);
-    });
-
-    if (errors.length > 0) {
-      alert(errors.join('\n'));
+/** Choose photos from the camera or gallery. Whoever uses it holds the list, so a removed photo is really gone. */
+export function PhotoPicker({ files, onChange, max, label = "Add photos", hint, disabled }: { files: File[]; onChange: (files: File[]) => void; max: number; label?: string; hint?: string; disabled?: boolean }) {
+  const id = useId();
+  const [problems, setProblems] = useState<string[]>([]), [over, setOver] = useState(false);
+  const full = files.length >= max;
+  const add = (chosen: FileList | null) => {
+    const good: File[] = [], bad: string[] = [];
+    for (const file of Array.from(chosen ?? [])) {
+      if (!file.type.startsWith("image/")) bad.push(`${file.name} isn't a photo.`);
+      else if (file.size > MAX_BYTES) bad.push(`${file.name} is larger than 5 MB.`);
+      else if (files.length + good.length >= max) { bad.push(`You can add up to ${max} photos.`); break; }
+      else good.push(file);
     }
-
-    if (validFiles.length > 0) {
-      const newFiles = [...selectedFiles, ...validFiles];
-      setSelectedFiles(newFiles);
-      onFileUpload(validFiles);
-    }
+    setProblems(bad);
+    if (good.length) onChange([...files, ...good]);
   };
-
-  const handleDragEnter = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(true);
-  };
-
-  const handleDragLeave = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-  };
-
-  const handleDragOver = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-  };
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setDragActive(false);
-    handleFiles(e.dataTransfer.files);
-  };
-
-  const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    handleFiles(e.target.files);
-  };
-
-  const removeFile = (index: number) => {
-    const newFiles = selectedFiles.filter((_, i) => i !== index);
-    setSelectedFiles(newFiles);
-  };
-
-  const openFileDialog = () => {
-    fileInputRef.current?.click();
-  };
-
   return (
-    <div className={cn("space-y-4", className)}>
-      {/* Upload Area */}
-      <div
-        className={cn(
-          "border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors",
-          dragActive
-            ? "border-primary bg-primary/5"
-            : "border-gray-300 hover:border-gray-400"
-        )}
-        onDragEnter={handleDragEnter}
-        onDragLeave={handleDragLeave}
-        onDragOver={handleDragOver}
-        onDrop={handleDrop}
-        onClick={openFileDialog}
-      >
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept={acceptedFileTypes}
-          multiple={maxFiles > 1}
-          onChange={handleFileInputChange}
-          className="hidden"
-        />
-        
-        <div className="flex flex-col items-center">
-          <Camera className="w-8 h-8 text-gray-400 mb-2" />
-          <p className="text-gray-600 mb-2">
-            {selectedFiles.length === 0 
-              ? "Tap to add photos" 
-              : `${selectedFiles.length} file${selectedFiles.length > 1 ? 's' : ''} selected`
-            }
-          </p>
-          <p className="text-xs text-gray-500">
-            Help us understand the issue better
-          </p>
-        </div>
-      </div>
-
-      {/* Selected Files */}
-      {selectedFiles.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="text-sm font-medium text-gray-900">Selected Files:</h4>
-          <div className="space-y-2">
-            {selectedFiles.map((file, index) => (
-              <div
-                key={index}
-                className="flex items-center justify-between p-2 bg-gray-50 rounded-lg"
-              >
-                <div className="flex items-center space-x-2">
-                  <Upload className="w-4 h-4 text-gray-400" />
-                  <span className="text-sm text-gray-700 truncate">{file.name}</span>
-                  <span className="text-xs text-gray-500">
-                    ({Math.round(file.size / 1024)}KB)
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    removeFile(index);
-                  }}
-                  className="text-gray-400 hover:text-gray-600"
-                >
-                  <X className="w-4 h-4" />
-                </Button>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+    <div className="space-y-3">
+      <label htmlFor={id} onDragOver={(event) => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(event) => { event.preventDefault(); setOver(false); if (!disabled && !full) add(event.dataTransfer.files); }}
+        className={cn("flex min-h-14 cursor-pointer items-center gap-3 rounded-lg border border-dashed border-input p-3 text-sm transition-colors hover:bg-slate-50 focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2", over && "bg-brand-50", (disabled || full) && "cursor-not-allowed opacity-50")}>
+        <input id={id} type="file" accept="image/*" multiple={max > 1} disabled={disabled || full} aria-describedby={`${id}-hint`} className="sr-only" onChange={(event) => { add(event.target.files); event.target.value = ""; }} />
+        <ImagePlus className="h-5 w-5 shrink-0 text-primary" aria-hidden />
+        <span><span className="font-semibold text-primary">{label}</span><span id={`${id}-hint`} className="block text-muted-foreground">{hint ?? `Up to ${max}, 5 MB each`}</span></span>
+      </label>
+      {problems.length > 0 && <div role="alert" className="flex items-start gap-1.5 text-sm text-destructive"><AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden /><div>{problems.map((problem) => <p key={problem} className="break-words">{problem}</p>)}</div></div>}
+      {files.length > 0 && <ul className="divide-y rounded-lg border text-sm" aria-label="Chosen photos">{files.map((file, index) => <li key={`${file.name} ${index}`} className="flex items-center gap-3 pl-3">
+        <span className="min-w-0 flex-1 truncate">{file.name}</span><span className="shrink-0 tabular-nums text-muted-foreground">{file.size < 1024 * 1024 ? `${Math.max(1, Math.round(file.size / 1024))} KB` : `${(file.size / 1024 / 1024).toFixed(1)} MB`}</span>
+        <button type="button" disabled={disabled} aria-label={`Remove ${file.name}`} onClick={() => { setProblems([]); onChange(files.filter((_, other) => other !== index)); }} className="grid h-11 w-11 shrink-0 place-items-center text-slate-600 hover:text-foreground"><X className="h-4 w-4" aria-hidden /></button></li>)}</ul>}
     </div>
   );
 }

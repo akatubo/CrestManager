@@ -2,28 +2,30 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { BarChart3, ChevronLeft, ChevronRight, Plus, RefreshCw } from "lucide-react";
-import { FinancePage, QueryState, naira, selectClass, showDate, useFinanceAction } from "@/components/finance/shared";
+import { FinancePage, QueryState, naira, selectClass, showDate, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { TONE, guestOf, type CalendarData, type CalendarUnit } from "@/components/shortlets/shared";
+import { Status, type Question } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { useAccess, useAuth } from "@/hooks/use-auth";
+import { showMonth } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Booking } from "@shared/schema";
 import { addDays, addMonths, lagosDate } from "@shared/rent";
 import { SOURCES, eachNight } from "@shared/shortlet";
 
-const monthName = (month: string) => new Date(`${month}T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+/** Wide enough to tap. */
+const CELL = 44;
 const weekday = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "narrow", timeZone: "UTC" });
 
 function Month({ data, units, days, today }: { data: CalendarData; units: CalendarUnit[]; days: string[]; today: string }) {
   const canBook = useAccess().can("shortlets");
   const scroller = useRef<HTMLDivElement>(null);
   const todayIndex = days.indexOf(today);
-  useEffect(() => { if (scroller.current) scroller.current.scrollLeft = Math.max(0, todayIndex - 1) * 40; }, [todayIndex, days[0]]);
+  useEffect(() => { if (scroller.current) scroller.current.scrollLeft = Math.max(0, todayIndex - 1) * CELL; }, [todayIndex, days[0]]);
   const taken = useMemo(() => new Map(data.nights.map((row) => [`${row.unitId} ${row.night}`, row.bookingId])), [data.nights]);
   const bookings = useMemo(() => new Map(data.bookings.map((row) => [row.id, row])), [data.bookings]);
-  const columns = { gridTemplateColumns: `5.5rem repeat(${days.length}, 2.5rem)` };
+  const columns = { gridTemplateColumns: `5.5rem repeat(${days.length}, ${CELL}px)` };
   const pinned = "sticky left-0 z-10 border-r bg-white";
   return (
     <div ref={scroller} className="overflow-x-auto" tabIndex={0} role="group" aria-label="Calendar">
@@ -70,22 +72,22 @@ function Month({ data, units, days, today }: { data: CalendarData; units: Calend
 }
 
 function Approval({ row, unit, landlord }: { row: CalendarData["approvals"][number]; unit?: CalendarUnit; landlord: boolean }) {
-  const [rejecting, setRejecting] = useState(false);
-  const [reason, setReason] = useState("");
-  const decide = useFinanceAction({ success: "Saved" });
-  const answer = (approve: boolean) => decide.mutate({ url: `/api/shortlets/money/${row.id}/decision`, body: { approve, reason } });
+  const { ask, dialog } = useAsk();
+  const what = row.type === "refund" ? `Refund ${naira(row.amount)}` : `Keep ${naira(row.amount)} of the deposit`;
+  const facts = [["Guest", guestOf(row.booking)], ["Unit", unit ? `${unit.propertyName}, unit ${unit.unitNumber}` : "—"], ["Amount", naira(row.amount)], ["Reason given", row.reason ?? "—"]] as Question["facts"];
+  const answer = (approve: boolean) => ask(approve ? { title: `${what}?`, body: row.type === "refund" ? "It counts as money returned to the guest." : "It becomes income and doesn't go back to the guest.", confirm: "Approve", facts } : { title: "Reject this request?", confirm: "Reject", danger: true, facts, reason: { label: "Why are you rejecting it?", hint: "Your manager will see this.", optional: true } },
+    { url: `/api/shortlets/money/${row.id}/decision`, body: (reason?: string) => ({ approve, reason: reason ?? "" }), said: approve ? "Approved" : "Rejected" });
   return (
     <li className="space-y-3 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-0"><p className="font-medium">{row.type === "refund" ? `Refund ${naira(row.amount)}` : `Keep ${naira(row.amount)} of the deposit`}</p>
+        <div className="min-w-0"><p className="font-medium">{what}</p>
           <p className="text-slate-600">{row.reason}</p>
-          <Link href={`/shortlets/bookings/${row.bookingId}`} className="text-blue-700 underline">{guestOf(row.booking)}, unit {unit?.unitNumber}</Link></div>
+          <Link href={`/shortlets/bookings/${row.bookingId}`} className="inline-flex min-h-11 items-center text-primary underline underline-offset-4 lg:min-h-0">{guestOf(row.booking)}, unit {unit?.unitNumber}</Link></div>
         {landlord ? (
-          <div className="flex gap-2"><Button size="sm" disabled={decide.isPending} onClick={() => answer(true)}>Approve</Button><Button size="sm" variant="outline" aria-expanded={rejecting} onClick={() => setRejecting(!rejecting)}>Reject</Button></div>
-        ) : <span className="text-amber-800">Waiting for the landlord</span>}
+          <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => answer(true)}>Approve</Button><Button size="sm" variant="ghost" onClick={() => answer(false)}>Reject</Button></div>
+        ) : <Status tone="due">Waiting for the landlord</Status>}
       </div>
-      {rejecting && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); answer(false); }}>
-        <Input aria-label="Reason" placeholder="Reason (optional)" className="flex-1 basis-40" value={reason} onChange={(event) => setReason(event.target.value)} /><Button size="sm" type="submit" disabled={decide.isPending}>Confirm rejection</Button></form>}
+      {dialog}
     </li>
   );
 }
@@ -126,20 +128,20 @@ export default function Shortlets() {
         <Link href={`/shortlets/bookings/${row.id}`} className="min-w-0 hover:underline"><span className="font-medium">{guestOf(row)}</span>
           <span className="block text-slate-600">{unit?.propertyName}, unit {unit?.unitNumber} · {action === "check_in" ? `from ${unit?.settings.checkInTime}` : `by ${unit?.settings.checkOutTime}`}</span>
           {(action === "check_in" ? row.checkIn : row.checkOut) < today && <span className="block text-amber-800">Was due {showDate(action === "check_in" ? row.checkIn : row.checkOut)}</span>}</Link>
-        {canBook && <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${row.id}/status`, body: { action } })}>{label}</Button>}
+        {canBook && <Button size="sm" variant="outline" disabled={act.isPending} aria-label={`${label} ${guestOf(row)}`} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${row.id}/status`, body: { action } })}>{label}</Button>}
       </li>
     );
   };
 
   return (
-    <FinancePage title="Shortlets" subtitle="Bookings, guests and cleaning" current="/shortlets">
+    <FinancePage title="Shortlets" subtitle="Bookings, guests and cleaning" current="/shortlets"
+      action={canBook && !!units.length && <Button asChild><Link href={`/shortlets/new?unit=${units[0].id}`}><Plus aria-hidden />New booking</Link></Button>}>
       <QueryState query={calendar} empty={!!data && !data.units.length && "No shortlet units yet. Open a property and set how a unit is let to Shortlet."}>
         {data && (
           <div className="space-y-5">
-            <div className="flex flex-wrap gap-2">
-              {canBook && <Link href={`/shortlets/new?unit=${units[0]?.id ?? ""}`}><Button><Plus className="mr-2 h-4 w-4" />New booking</Button></Link>}
-              {sees("shortlets") && <Link href="/shortlets/reports"><Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" />Reports</Button></Link>}
-              {data.feeds.some((feed) => feed.connected) && <Button variant="outline" disabled={sync.isPending} onClick={() => sync.mutate(true)}><RefreshCw className={`mr-2 h-4 w-4 ${sync.isPending ? "animate-spin" : ""}`} />{sync.isPending ? "Updating…" : "Update from sites"}</Button>}
+            <div className="flex flex-wrap gap-2 empty:hidden">
+              {sees("shortlets") && <Button asChild variant="outline"><Link href="/shortlets/reports"><BarChart3 aria-hidden />Reports</Link></Button>}
+              {data.feeds.some((feed) => feed.connected) && <Button variant="outline" disabled={sync.isPending} onClick={() => sync.mutate(true)}><RefreshCw aria-hidden className={`${sync.isPending ? "animate-spin" : ""}`} />{sync.isPending ? "Updating…" : "Update from sites"}</Button>}
             </div>
 
             {problems.length > 0 && <Card className="border-red-300"><CardContent className="space-y-2 p-4 text-sm" role="alert">
@@ -167,7 +169,7 @@ export default function Shortlets() {
               <div className="flex flex-wrap items-center justify-between gap-3 border-b p-3">
                 <div className="flex items-center gap-1">
                   <Button variant="outline" size="icon" aria-label="Previous month" onClick={() => setMonth(addMonths(month, -1))}><ChevronLeft className="h-4 w-4" /></Button>
-                  <h2 className="min-w-36 text-center font-semibold" aria-live="polite">{monthName(month)}</h2>
+                  <h2 className="min-w-36 text-center font-semibold" aria-live="polite">{showMonth(month)}</h2>
                   <Button variant="outline" size="icon" aria-label="Next month" onClick={() => setMonth(nextMonth)}><ChevronRight className="h-4 w-4" /></Button>
                 </div>
                 {properties.length > 1 && <select aria-label="Property" className={`${selectClass} sm:w-64`} value={chosen} onChange={(event) => setProperty(event.target.value)}>{properties.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>}

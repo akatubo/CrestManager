@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
-import { QueryState, useFinanceAction } from "@/components/finance/shared";
+import { QueryState, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { Field } from "@/components/shortlets/shared";
 import { TeamPage, Ticks, countOf, type Portfolio, type Team } from "@/components/team/shared";
 import { Button } from "@/components/ui/button";
@@ -9,9 +9,8 @@ import { Card, CardContent } from "@/components/ui/card";
 
 function Form({ portfolio, team, done }: { portfolio?: Portfolio; team: Team; done: () => void }) {
   const [name, setName] = useState(portfolio?.name ?? ""), [propertyIds, setProperties] = useState(portfolio?.propertyIds ?? []);
-  const [removing, setRemoving] = useState(false);
   const save = useFinanceAction({ success: "Portfolio saved", onSuccess: done });
-  const remove = useFinanceAction({ success: "Portfolio deleted", onSuccess: done });
+  const remove = useAsk(done);
   const url = `/api/team/portfolios${portfolio ? `/${portfolio.id}` : ""}`;
   const holders = team.members.filter((member) => portfolio && member.portfolioIds.includes(portfolio.id));
   return (
@@ -20,10 +19,7 @@ function Form({ portfolio, team, done }: { portfolio?: Portfolio; team: Team; do
       <Ticks legend="Properties in it" items={team.properties} chosen={propertyIds} change={setProperties} empty="You have no properties yet." />
       {holders.length > 0 && <p className="text-sm text-slate-600">Changes apply straight away to {holders.map((member) => member.name).join(", ")}.</p>}
       <div className="flex flex-wrap gap-2"><Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : "Save portfolio"}</Button><Button type="button" variant="outline" onClick={done}>Cancel</Button>
-        {portfolio && !removing && <Button type="button" variant="ghost" className="text-red-800" onClick={() => setRemoving(true)}>Delete</Button>}</div>
-      {removing && <div className="space-y-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950">
-        <p>The properties themselves stay.{holders.length > 0 && ` ${holders.map((member) => member.name).join(", ")} will lose any property they only have through this portfolio.`}</p>
-        <div className="flex gap-2"><Button type="button" size="sm" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate({ method: "DELETE", url, body: {} })}>Delete portfolio</Button><Button type="button" size="sm" variant="outline" onClick={() => setRemoving(false)}>Keep it</Button></div></div>}
+        {portfolio && <Button type="button" variant="ghost" className="text-destructive" onClick={() => remove.ask({ title: `Delete ${portfolio.name}?`, body: `The properties themselves stay.${holders.length ? ` ${holders.map((member) => member.name).join(", ")} will lose any property they only have through this portfolio.` : ""}`, confirm: "Delete portfolio", danger: true, facts: [["Portfolio", portfolio.name], ["Properties in it", String(portfolio.propertyIds.length)]] }, { method: "DELETE", url, said: "Portfolio deleted" })}>Delete</Button>}</div>{remove.dialog}
     </form>
   );
 }
@@ -33,9 +29,9 @@ export default function TeamPortfolios() {
   const [open, setOpen] = useState<string | null>(null);
   const team = query.data, close = () => setOpen(null);
   return (
-    <TeamPage title="Portfolios" subtitle="Sets of properties you can assign together" current="/team/portfolios">
+    <TeamPage title="Portfolios" subtitle="Sets of properties you can assign together" current="/team/portfolios" action={team && open !== "new" && <Button onClick={() => setOpen("new")}><Plus aria-hidden />New portfolio</Button>}>
       <QueryState query={query}>{team && <div className="space-y-5">
-        {open === "new" ? <Card><CardContent className="p-5"><Form team={team} done={close} /></CardContent></Card> : <Button onClick={() => setOpen("new")}><Plus className="mr-2 h-4 w-4" />New portfolio</Button>}
+        {open === "new" && <Card><CardContent className="p-5"><Form team={team} done={close} /></CardContent></Card>}
         {team.portfolios.map((portfolio) => {
           const people = team.members.filter((member) => member.portfolioIds.includes(portfolio.id));
           return <Card key={portfolio.id}><CardContent className="p-5">{open === portfolio.id ? <Form portfolio={portfolio} team={team} done={close} /> : <div className="flex items-start justify-between gap-3">

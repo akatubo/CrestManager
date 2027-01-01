@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
-import { FinancePage, naira } from "@/components/finance/shared";
+import { Confirm, type Question } from "@/components/app/ui";
+import { FinancePage, naira, showDate } from "@/components/finance/shared";
 import { Problems, SaveButton, useCheckedSave } from "@/components/hotels/shared";
 import { Field, moneyInput } from "@/components/shortlets/shared";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ export default function HotelPayoutPage() {
   const [, go] = useLocation();
   const today = lagosDate(), thisMonth = `${today.slice(0, 7)}-01`;
   const [value, setValue] = useState({ periodFrom: addMonths(thisMonth, -1), periodTo: addDays(thisMonth, -1), paidOn: today, revenue: "", deductions: "", deductionsNote: "", reference: "" });
+  const [asking, setAsking] = useState<Question | null>(null);
   const { save, problems, clear } = useCheckedSave("Payout recorded", () => go(`/hotels/${id}`, { replace: true }));
   const dates = !!value.periodFrom && !!value.periodTo && value.periodFrom <= value.periodTo;
   const reported = useQuery<{ revenue: string; missing: number }>({ queryKey: [`/api/hotels/${id}/reported?from=${value.periodFrom}&to=${value.periodTo}`], enabled: dates, staleTime: 0 });
@@ -23,7 +25,7 @@ export default function HotelPayoutPage() {
     <FinancePage title="Record payout" subtitle="Money received from the hotel" current="/hotels">
       <Card><CardContent className="p-5"><form className="space-y-4" onSubmit={(event) => {
         event.preventDefault();
-        save.mutate({ method: "POST", url: `/api/hotels/${id}/payouts`, body: { ...value, deductions: value.deductions || "0", confirmed: problems.length > 0 } });
+        setAsking({ title: "Save this payout?", body: "The management fee is worked out from it, and the balance between manager and landlord changes.", confirm: `Save ${naira(Math.max(0, amount))}`, facts: [["Days covered", `${showDate(value.periodFrom)} to ${showDate(value.periodTo)}`], ["Revenue", naira(value.revenue || "0")], deducting && ["Deducted", naira(value.deductions)], ["Paid out", naira(Math.max(0, amount))], ["Date paid", showDate(value.paidOn)]] });
       }}>
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="First day it covers" type="date" required max={today} {...bind("periodFrom")} />
@@ -43,6 +45,8 @@ export default function HotelPayoutPage() {
         {problems.length > 0 && <Problems problems={problems} />}
         <SaveButton pending={save.isPending} problems={problems} label="Save payout" />
       </form></CardContent></Card>
+      <Confirm question={asking} pending={save.isPending} error={null} onClose={() => setAsking(null)}
+        run={() => save.mutate({ method: "POST", url: `/api/hotels/${id}/payouts`, body: { ...value, deductions: value.deductions || "0", confirmed: problems.length > 0 } }, { onSettled: () => setAsking(null) })} />
     </FinancePage>
   );
 }

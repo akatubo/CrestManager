@@ -18,7 +18,7 @@ export type HotelReport = {
   ledgers: { day: string; balances: Ledgers } | null;
 };
 
-export const monthName = (month: string) => new Date(`${month.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
+export { showMonth as monthName } from "@/lib/format";
 export const isDay = (value: string | null): value is string => /^\d{4}-\d{2}-\d{2}$/.test(value ?? "");
 
 /** Saves, unless the server finds something to check. Then the person can look again or save anyway. */
@@ -49,8 +49,4 @@ export const SaveButton = ({ pending, problems, label }: { pending: boolean; pro
   <Button type="submit" disabled={pending}>{pending ? "Saving…" : problems.length ? "It's correct, save anyway" : label}</Button>
 );
 
-export const Stats = ({ items }: { items: readonly (readonly [string, string])[] }) => (
-  <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-3 lg:grid-cols-[repeat(4,minmax(0,1fr))]">
-    {items.map(([label, value]) => <div key={label} className="rounded-xl border bg-white p-4"><dt className="text-sm text-slate-600">{label}</dt><dd className="mt-1 break-words text-lg font-bold">{value}</dd></div>)}
-  </dl>
-);
+export { Headline as Stats } from "@/components/app/figures";

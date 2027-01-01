@@ -1,55 +1,92 @@
-import { useMemo, useState } from "react";
-import { Link } from "wouter";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Header } from "@/components/layout/header";
-import { BottomNavigation } from "@/components/layout/bottom-navigation";
+import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useSearch } from "wouter";
+import { Check, Plus, ReceiptText, SearchX, X } from "lucide-react";
+import { Choices, Confirm, Empty, Loaded, PropertyFilter, SearchBox, Section, Status, type Question, type Tone } from "@/components/app/ui";
+import { FinancePage, useFinanceAction } from "@/components/finance/shared";
+import { AddExpense } from "@/components/payments/add-expense";
+import { PaymentRecords, usePaymentNames } from "@/components/payments/payment-records";
+import { RecordPayment } from "@/components/payments/record-payment";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useToast } from "@/hooks/use-toast";
 import { useAccess, useAuth } from "@/hooks/use-auth";
-import { apiRequest } from "@/lib/queryClient";
-import { FinanceLinks, useFinanceAction } from "@/components/finance/shared";
-import { Check, CircleAlert, ReceiptText, WalletCards, X } from "lucide-react";
+import { money, showDate, words } from "@/lib/format";
+import { useProperties, type PaymentRow } from "@/lib/records";
+import type { Expense } from "@shared/schema";
 
-type Property = { id: string; name: string; managerId: string | null };
-type Tenant = { id: string; name: string; unitId?: string; unitNumber?: string; rentAmount?: string | number; leaseId?: string };
-type Payment = { id: string; tenantId: string; amount: string | number; paymentMethod: string; status: "pending" | "completed" | "failed"; reference?: string; period: string; isDemo?: boolean; paidAmount?: string | null; reversedAt?: string | null; reversalReason?: string | null };
-type Expense = { id: string; category: string; description: string; amount: string | number; vendor?: string; isDemo?: boolean; status: "checking" | "pending" | "approved" | "rejected" | "voided"; enteredBy: string | null; paidFrom: "manager" | "landlord" | null; propertyId: string; decisionReason?: string };
-const money = (v: string | number) => `₦${Number(v).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
-const month = () => new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Africa/Lagos",
-  year: "numeric",
-  month: "2-digit",
-}).format(new Date());
-const monthLabel = (v: string) => /^\d{4}-\d{2}$/.test(v) ? new Date(`${v}-01T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : v;
-const human = (v: string) => v.replaceAll("_", " ");
+const PAGE = 50;
+const More = ({ shown, of, more }: { shown: number; of: number; more: () => void }) => of > shown ? <div className="border-t p-3 text-center"><Button variant="ghost" onClick={more}>Show {Math.min(PAGE, of - shown)} more</Button></div> : null;
+
+function Payments() {
+  const payments = useQuery<PaymentRow[]>({ queryKey: ["/api/payments"] }), properties = useProperties();
+  const { nameOf, placeOf, propertyOf } = usePaymentNames();
+  const [show, setShow] = useState<"all" | "completed" | "pending" | "failed">("all"), [search, setSearch] = useState(""), [property, setProperty] = useState(""), [limit, setLimit] = useState(PAGE);
+  const text = search.trim().toLowerCase();
+  const rows = (payments.data ?? []).filter((row) => (!property || propertyOf(row) === property) && (!text || `${nameOf(row)} ${placeOf(row)} ${row.reference ?? ""}`.toLowerCase().includes(text)));
+  // A reversed payment is listed with the ones that didn't count.
+  const fits = (row: PaymentRow, id: typeof show) => id === "all" || (id === "failed" ? row.status === "failed" || !!row.reversedAt : row.status === id && !row.reversedAt);
+  const list = rows.filter((row) => fits(row, show)).sort((a, b) => String(b.paymentDate).localeCompare(String(a.paymentDate)));
+  return <>
+    <div className="mb-4 space-y-3"><div className="flex flex-wrap gap-3"><SearchBox label="Search tenant, unit or reference" value={search} onChange={setSearch} /><PropertyFilter properties={properties.data ?? []} value={property} onChange={setProperty} /></div>
+      <Choices label="Show" value={show} onChange={setShow} options={([["all", "All"], ["completed", "Paid"], ["pending", "To check"], ["failed", "Not received or reversed"]] as const).map(([id, label]) => [id, label, payments.data ? rows.filter((row) => fits(row, id)).length : undefined] as const)} /></div>
+    <Section flush><Loaded queries={[payments]} what="payment records" rows={5}>
+      {list.length ? <><PaymentRecords rows={list.slice(0, limit)} /><More shown={limit} of={list.length} more={() => setLimit(limit + PAGE)} /></>
+        : text || property ? <Empty icon={SearchX} title="No payments match" action={<Button variant="outline" onClick={() => { setSearch(""); setProperty(""); }}>Clear search and filter</Button>} />
+        : <Empty icon={ReceiptText} title={show === "pending" ? "Nothing waiting to be checked" : "No payments here yet"}>{show === "all" && "Payments you record, and ones tenants report, show here."}</Empty>}
+    </Loaded></Section>
+  </>;
+}
+
+const STATE: Record<Expense["status"], { label: string; tone: Tone }> = { checking: { label: "To check", tone: "due" }, pending: { label: "Needs approval", tone: "due" }, approved: { label: "Approved", tone: "good" }, rejected: { label: "Rejected", tone: "bad" }, voided: { label: "Cancelled", tone: "quiet" } };
+
+function Expenses() {
+  const { user } = useAuth(), access = useAccess();
+  const expenses = useQuery<Expense[]>({ queryKey: ["/api/expenses"] }), properties = useProperties();
+  const [property, setProperty] = useState(""), [show, setShow] = useState<"all" | "waiting" | "approved">("all"), [limit, setLimit] = useState(PAGE);
+  const [asking, setAsking] = useState<{ row: Expense; act: "approve" | "reject" | "cancel" } | null>(null);
+  const save = useFinanceAction({ success: "Saved", quiet: true, onSuccess: () => setAsking(null) });
+  const me = user?.role === "landlord" ? "landlord" : "manager";
+  const nameOf = (id: string) => properties.data?.find((row) => row.id === id)?.name ?? "";
+  const waiting = (row: Expense) => row.status === "pending" || row.status === "checking";
+  const rows = (expenses.data ?? []).filter((row) => !property || row.propertyId === property), fits = (row: Expense, id: typeof show) => id === "all" || (id === "waiting" ? waiting(row) : row.status === "approved");
+  const list = rows.filter((row) => fits(row, show));
+  const facts = (row: Expense): Question["facts"] => [["Expense", row.description], ["Property", nameOf(row.propertyId)], ["Amount", money(row.amount)], !!row.paidFrom && ["Paid by", words(row.paidFrom)]];
+  const question: Question | null = !asking ? null : {
+    approve: { title: `Approve ${money(asking.row.amount)}?`, body: "It then counts in your reports and balances.", confirm: `Approve ${money(asking.row.amount)}`, facts: facts(asking.row) },
+    reject: { title: "Reject this expense?", confirm: "Reject", danger: true, facts: facts(asking.row), reason: { label: "Why are you rejecting it?", hint: "Your manager will see this." } },
+    cancel: { title: "Cancel this expense?", body: "It stays on record but no longer counts. This can't be undone.", confirm: "Cancel expense", danger: true, facts: facts(asking.row), reason: { label: "Why is it being cancelled?" } },
+  }[asking.act];
+  return <>
+    <div className="mb-4 flex flex-wrap items-center gap-3"><PropertyFilter properties={properties.data ?? []} value={property} onChange={setProperty} />
+      <Choices label="Show" value={show} onChange={setShow} options={([["all", "All"], ["waiting", "Waiting"], ["approved", "Approved"]] as const).map(([id, label]) => [id, label, expenses.data ? rows.filter((row) => fits(row, id)).length : undefined] as const)} /></div>
+    <Section flush><Loaded queries={[expenses]} what="expenses" rows={5}>{list.length ? <><ul className="divide-y">{list.slice(0, limit).map((row) => {
+      const state = STATE[row.status], off = row.status === "rejected" || row.status === "voided";
+      return <li key={row.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+        <div className="min-w-0 flex-1 basis-52"><p className="break-words font-semibold">{row.description}</p><p className="break-words text-sm text-muted-foreground">{nameOf(row.propertyId)} · {showDate(row.expenseDate)} · {words(row.category)}{row.vendor && ` · ${row.vendor}`}{row.paidFrom && ` · paid by ${row.paidFrom}`}</p>{off && row.decisionReason && <p className="break-words text-sm text-red-700">{row.decisionReason}</p>}</div>
+        <div className="flex w-full items-center gap-3 sm:w-auto">{row.isDemo && <span className="text-xs text-muted-foreground">Sample</span>}<Status tone={state.tone}>{state.label}</Status><span className={`ml-auto min-w-24 text-right font-semibold tabular-nums ${off ? "line-through" : ""}`}>{money(row.amount)}</span></div>
+        {!row.isDemo && <div className="flex w-full flex-wrap gap-2 empty:hidden lg:w-auto lg:justify-end">
+          {row.status === "pending" && me === "landlord" && <><Button size="sm" variant="outline" aria-label={`Approve ${row.description}`} onClick={() => setAsking({ row, act: "approve" })}><Check aria-hidden />Approve</Button><Button size="sm" variant="ghost" aria-label={`Reject ${row.description}`} onClick={() => setAsking({ row, act: "reject" })}><X aria-hidden />Reject</Button></>}
+          {row.status === "checking" && access.confirms(row.amount) && <Button asChild size="sm" variant="outline"><Link href="/checks">Check</Link></Button>}
+          {!off && (row.paidFrom ?? "landlord") === me && (access.confirms(row.amount) || (row.status === "checking" && row.enteredBy === user?.id)) && <Button size="sm" variant="ghost" aria-label={`Cancel ${row.description}`} onClick={() => setAsking({ row, act: "cancel" })}>Cancel expense</Button>}
+        </div>}
+      </li>;
+    })}</ul><More shown={limit} of={list.length} more={() => setLimit(limit + PAGE)} /></> : <Empty icon={ReceiptText} title={show === "waiting" ? "Nothing is waiting" : "No expenses here yet"}>{show === "all" && (me === "landlord" ? "Record what you spend on your properties." : "Ask the landlord to approve what a property needs.")}</Empty>}</Loaded></Section>
+    <Confirm question={question} pending={save.isPending} error={save.error} onClose={() => { setAsking(null); save.reset(); }}
+      run={(reason) => asking && save.mutate(asking.act === "cancel" ? { url: `/api/expenses/${asking.row.id}/void`, body: { reason } } : { url: `/api/expenses/${asking.row.id}/decision`, body: asking.act === "approve" ? { approve: true } : { approve: false, reason } })} />
+  </>;
+}
 
 export default function Financials() {
-  const { user } = useAuth(); const { toast } = useToast(); const client = useQueryClient();
-  const access = useAccess(); const handlesMoney = access.can("record_money", "confirm_money"); const canRecord = access.can("record_money");
-  const showPayments = handlesMoney || access.sees("rent"); const showExpenses = handlesMoney || access.sees("income");
-  const properties = useQuery<Property[]>({ queryKey: ["/api/properties"] }); const tenants = useQuery<Tenant[]>({ queryKey: ["/api/tenants"] });
-  const payments = useQuery<Payment[]>({ queryKey: ["/api/payments"], enabled: showPayments }); const expenses = useQuery<Expense[]>({ queryKey: ["/api/expenses"], enabled: showExpenses });
-  const [panel, setPanel] = useState<"ledger" | "payment" | "expense">("ledger");
-  const [record, setRecord] = useState({ tenantId: "", amount: "", period: month(), paymentMethod: "bank_transfer", reference: "" });
-  const [cost, setCost] = useState({ propertyId: "", amount: "", category: "operating", description: "", vendor: "", paidFrom: "" });
-  const me = user?.role === "landlord" ? "landlord" : "manager";
-  const act = useFinanceAction({ success: "Saved" });
-  const withReason = (url: string, question: string, extra: Record<string, unknown> = {}) => { const reason = window.prompt(question)?.trim(); if (reason) act.mutate({ url, body: { ...extra, reason } }); };
-  const waiting = (expenses.data ?? []).filter((x) => x.status === "pending").length;
-  const tenantMap = useMemo(() => new Map((tenants.data ?? []).map((x) => [x.id, x])), [tenants.data]);
-  const pending = (payments.data ?? []).filter((x) => x.status === "pending").length;
-  const refresh = () => { client.invalidateQueries({ queryKey: ["/api/payments"] }); client.invalidateQueries({ queryKey: ["/api/expenses"] }); client.invalidateQueries({ queryKey: ["/api/dashboard/stats"] }); client.invalidateQueries({ queryKey: ["/api/financial-summary"] }); };
-  const change = useMutation({ mutationFn: async ({ id, status }: { id: string; status: "completed" | "failed" }) => { const r = await apiRequest("PATCH", `/api/payments/${id}`, { status }); try { return await r.json(); } catch { return null; } }, onSuccess: (_, v) => { refresh(); toast({ title: v.status === "completed" ? "Payment approved" : "Payment rejected", description: "The persisted ledger was refreshed." }); }, onError: (e: Error) => toast({ title: "Update failed", description: e.message, variant: "destructive" }) });
-  const addPayment = useMutation({ mutationFn: async () => { const tenant = tenantMap.get(record.tenantId); if (!tenant?.unitId) throw new Error("Choose a tenant with a linked unit."); const r = await apiRequest("POST", "/api/payments", { ...record, unitId: tenant.unitId, tenantId: tenant.id, leaseId: tenant.leaseId || undefined, status: "completed" }); try { return await r.json(); } catch { return null; } }, onSuccess: (saved) => { refresh(); setPanel("ledger"); setRecord({ tenantId: "", amount: "", period: month(), paymentMethod: "bank_transfer", reference: "" }); toast(saved?.status === "pending" ? { title: "Saved", description: "It counts once it has been checked." } : { title: "Payment recorded", description: "A completed ledger record was saved." }); }, onError: (e: Error) => toast({ title: "Could not record payment", description: e.message, variant: "destructive" }) });
-  const addExpense = useMutation({ mutationFn: async () => { const r = await apiRequest("POST", "/api/expenses", { ...cost, paidFrom: cost.paidFrom || me, currency: "NGN", expenseDate: new Date().toISOString() }); try { return await r.json(); } catch { return null; } }, onSuccess: (saved) => { refresh(); setPanel("ledger"); setCost({ propertyId: "", amount: "", category: "operating", description: "", vendor: "", paidFrom: "" }); toast(saved?.status === "checking" ? { title: "Saved", description: "Your company checks it, then the landlord approves it." } : me === "landlord" ? { title: "Expense recorded" } : { title: "Sent for approval", description: "It counts once the landlord approves it." }); }, onError: (e: Error) => toast({ title: "Could not record expense", description: e.message, variant: "destructive" }) });
-  const failed = payments.isError || expenses.isError || tenants.isError || properties.isError; const loading = payments.isLoading || expenses.isLoading || tenants.isLoading || properties.isLoading;
-  return <div className="app-container"><Header title="Financial control desk" subtitle="Persisted records only" showBack bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"} /><main className="mx-auto max-w-6xl px-4 py-6 pb-24 md:px-8">
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 border-b pb-5"><div><p className="finance-kicker text-xs text-[var(--primary)]">CowrisPro / finance operations</p><h1 className="finance-display mt-2 text-3xl font-bold">A ledger you can answer for.</h1><p className="mt-2 text-sm text-muted-foreground">Only persisted payment and expense records appear here.</p></div>{canRecord && <div className="flex gap-2"><Button variant="outline" onClick={() => setPanel(panel === "payment" ? "ledger" : "payment")}>Record payment</Button><Button onClick={() => setPanel(panel === "expense" ? "ledger" : "expense")}>Record expense</Button></div>}</div>
-    <FinanceLinks current="/financials" />
-    {loading ? <div className="space-y-3">{[1, 2, 3].map((n) => <div key={n} className="h-16 animate-pulse rounded-xl bg-muted" />)}</div> : failed ? <Card><CardContent className="flex items-center justify-between p-5"><div className="flex gap-3"><CircleAlert className="text-destructive" /><p>Financial records could not load. No values are estimated.</p></div><Button variant="outline" onClick={() => { payments.refetch(); expenses.refetch(); tenants.refetch(); properties.refetch(); }}>Retry</Button></CardContent></Card> : panel === "payment" ? <Card><CardContent className="space-y-4 p-5"><h2 className="font-semibold">Record verified payment</h2><div className="grid gap-4 md:grid-cols-2"><div><Label>Assigned tenant</Label><Select value={record.tenantId} onValueChange={(tenantId) => { const t = tenantMap.get(tenantId); setRecord({ ...record, tenantId, amount: t?.rentAmount ? String(t.rentAmount) : record.amount }); }}><SelectTrigger><SelectValue placeholder="Select tenant" /></SelectTrigger><SelectContent>{(tenants.data ?? []).filter((t) => t.unitId).map((t) => <SelectItem key={t.id} value={t.id}>{t.name} · Unit {t.unitNumber ?? "linked"}</SelectItem>)}</SelectContent></Select></div><div><Label>Amount</Label><Input type="number" min="0" value={record.amount} onChange={(e) => setRecord({ ...record, amount: e.target.value })} /></div><div><Label>Rent period</Label><Input type="month" value={record.period} onChange={(e) => setRecord({ ...record, period: e.target.value })} /></div><div><Label>Method</Label><Select value={record.paymentMethod} onValueChange={(paymentMethod) => setRecord({ ...record, paymentMethod })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent><SelectItem value="bank_transfer">Bank transfer</SelectItem><SelectItem value="cash">Cash</SelectItem><SelectItem value="other">Other</SelectItem></SelectContent></Select></div><div className="md:col-span-2"><Label>Reference</Label><Input value={record.reference} onChange={(e) => setRecord({ ...record, reference: e.target.value })} /></div></div><Button disabled={!record.tenantId || !record.amount || addPayment.isPending} onClick={() => addPayment.mutate()}>{addPayment.isPending ? "Recording…" : "Record verified payment"}</Button></CardContent></Card> : panel === "expense" ? <Card><CardContent className="space-y-4 p-5"><h2 className="font-semibold">{me === "landlord" ? "Record expense" : "Ask the landlord to approve an expense"}</h2>{me === "manager" && <p className="text-sm text-muted-foreground">Get approval before you spend. It isn't counted until the landlord approves it.</p>}<div className="grid gap-4 md:grid-cols-2"><div><Label>Property</Label><Select value={cost.propertyId} onValueChange={(propertyId) => setCost({ ...cost, propertyId })}><SelectTrigger><SelectValue placeholder="Select property" /></SelectTrigger><SelectContent>{(properties.data ?? []).map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent></Select></div><div><Label>Category</Label><Select value={cost.category} onValueChange={(category) => setCost({ ...cost, category })}><SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{["operating", "maintenance", "utility", "insurance", "tax", "management_fee", "other"].map((v) => <SelectItem key={v} value={v}>{human(v)}</SelectItem>)}</SelectContent></Select></div><div><Label>Amount</Label><Input type="number" min="0" value={cost.amount} onChange={(e) => setCost({ ...cost, amount: e.target.value })} /></div><div><Label htmlFor="paid-from">Paid by</Label><select id="paid-from" className="flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm" value={cost.paidFrom || me} onChange={(e) => setCost({ ...cost, paidFrom: e.target.value })}><option value="landlord">Landlord</option>{(me === "manager" || properties.data?.find((p) => p.id === cost.propertyId)?.managerId) && <option value="manager">Manager</option>}</select></div><div><Label>Vendor</Label><Input value={cost.vendor} onChange={(e) => setCost({ ...cost, vendor: e.target.value })} /></div><div className="md:col-span-2"><Label>Description</Label><Input value={cost.description} onChange={(e) => setCost({ ...cost, description: e.target.value })} /></div></div><Button disabled={!cost.propertyId || !cost.amount || !cost.description || addExpense.isPending} onClick={() => addExpense.mutate()}>{addExpense.isPending ? "Saving…" : me === "landlord" ? "Record expense" : "Send for approval"}</Button></CardContent></Card> : <div className="grid gap-5 lg:grid-cols-5">{showPayments && <section className={showExpenses ? "lg:col-span-3" : "lg:col-span-5"}><Card><CardContent className="p-0"><div className="flex items-center justify-between border-b p-5"><div><h2 className="font-semibold">Payment ledger</h2><p className="text-sm text-muted-foreground">{pending} pending verification{pending === 1 ? "" : "s"} · all persisted records</p></div><WalletCards className="text-[var(--primary)]" /></div>{(payments.data ?? []).length ? (payments.data ?? []).map((p) => { const t = tenantMap.get(p.tenantId); return <div className="ledger-row flex flex-col gap-3 border-b p-4 last:border-0 sm:flex-row sm:items-center" key={p.id}><div className="min-w-0 flex-1"><p className="font-medium">{t?.name ?? "Assigned tenant"} <span className="font-normal text-muted-foreground">· {monthLabel(p.period)}</span></p><p className="text-xs text-muted-foreground">{human(p.paymentMethod)}{p.reference ? ` · ${p.reference}` : ""}</p>{p.reversedAt && <p className="text-xs text-red-800">Reversed: {p.reversalReason}</p>}</div><span className={`rounded-full px-2 py-1 text-xs font-semibold ${p.status === "completed" ? "bg-emerald-100 text-emerald-800" : p.status === "failed" ? "bg-red-100 text-red-800" : "bg-amber-100 text-amber-800"}`}>{p.reversedAt ? "reversed" : p.status}</span>{p.isDemo && <span className="rounded-full border px-2 py-1 text-xs">Demo</span>}<strong>{money(p.paidAmount ?? p.amount)}</strong>{p.status === "completed" && !p.isDemo && access.confirms(p.paidAmount ?? p.amount) && <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => withReason(`/api/payments/${p.id}/reverse`, "Why is this payment being reversed? The tenant and the other party will see this.")}>Reverse</Button>}{p.status === "pending" && access.confirms(p.amount) && <div className="flex gap-2"><Button size="sm" onClick={() => change.mutate({ id: p.id, status: "completed" })}><Check className="mr-1 h-3 w-3" />Approve</Button><Button size="sm" variant="outline" onClick={() => change.mutate({ id: p.id, status: "failed" })}><X className="mr-1 h-3 w-3" />Reject</Button></div>}</div>; }) : <div className="p-10 text-center"><p className="font-medium">No payments recorded.</p><p className="mt-1 text-sm text-muted-foreground">Verified and submitted payment records will appear here.</p></div>}</CardContent></Card></section>}{showExpenses && <section className={showPayments ? "lg:col-span-2" : "lg:col-span-5"}><Card><CardContent className="p-0"><div className="flex items-center justify-between border-b p-5"><div><h2 className="font-semibold">Expense register</h2><p className="text-sm text-muted-foreground">{waiting ? `${waiting} waiting for ${me === "landlord" ? "your" : "the landlord's"} approval` : "Approved costs count in reports"}</p></div><ReceiptText className="text-[var(--primary)]" /></div>{(expenses.data ?? []).length ? (expenses.data ?? []).map((x) => <div className="ledger-row flex flex-wrap items-center justify-between gap-2 border-b p-4 last:border-0" key={x.id}><div><p className="font-medium">{x.description}</p><p className="text-xs text-muted-foreground">{human(x.category)}{x.vendor ? ` · ${x.vendor}` : ""}{x.paidFrom ? ` · paid by ${x.paidFrom}` : ""}</p>{x.status !== "approved" && <p className={`text-xs ${x.status === "pending" || x.status === "checking" ? "text-amber-800" : "text-red-800"}`}>{x.status === "checking" ? "Waiting to be checked" : x.status === "pending" ? "Waiting for approval" : x.status === "rejected" ? "Rejected" : "Cancelled"}{x.decisionReason ? `: ${x.decisionReason}` : ""}</p>}</div><div className="flex items-center gap-2">{x.isDemo && <span className="rounded-full border px-2 py-1 text-xs">Demo</span>}<strong className={x.status === "rejected" || x.status === "voided" ? "line-through" : ""}>{money(x.amount)}</strong></div>{!x.isDemo && <div className="flex w-full flex-wrap justify-end gap-2">{x.status === "pending" && me === "landlord" && <><Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/expenses/${x.id}/decision`, body: { approve: true } })}>Approve</Button><Button size="sm" variant="outline" disabled={act.isPending} onClick={() => withReason(`/api/expenses/${x.id}/decision`, "Why are you rejecting this expense?", { approve: false })}>Reject</Button></>}{x.status === "checking" && access.confirms(x.amount) && <Button asChild size="sm"><Link href="/checks">Check it</Link></Button>}{(x.status === "pending" || x.status === "approved" || x.status === "checking") && (x.paidFrom ?? "landlord") === me && (access.confirms(x.amount) || (x.status === "checking" && x.enteredBy === user?.id)) && <Button size="sm" variant="ghost" disabled={act.isPending} onClick={() => withReason(`/api/expenses/${x.id}/void`, "Why is this expense being cancelled?")}>Cancel expense</Button>}</div>}</div>) : <div className="p-10 text-center"><p className="font-medium">No expenses recorded.</p><p className="mt-1 text-sm text-muted-foreground">Add the first operational cost when ready.</p></div>}</CardContent></Card></section>}</div>}
-  </main><BottomNavigation role={user?.role || "property_manager"} active="reports" /></div>;
+  const access = useAccess(), handles = access.can("record_money", "confirm_money"), records = access.can("record_money"), me = useAuth().user?.role;
+  const seesPayments = handles || access.sees("rent"), seesExpenses = handles || access.sees("income");
+  const expenses = seesExpenses && (!seesPayments || new URLSearchParams(useSearch()).get("show") === "expenses");
+  const [adding, setAdding] = useState<"payment" | "expense" | null>(null);
+  return (
+    <FinancePage title="Payments" current="/financials" action={records && (expenses
+      ? <Button onClick={() => setAdding("expense")}><Plus aria-hidden />{me === "landlord" ? "Record expense" : "Ask to spend"}</Button>
+      : <Button onClick={() => setAdding("payment")}><Plus aria-hidden /><span className="sm:hidden">Record</span><span className="hidden sm:inline">Record payment</span></Button>)}>
+      {expenses ? <Expenses /> : seesPayments && <Payments />}
+      <RecordPayment target={adding === "payment" ? "choose" : null} onClose={() => setAdding(null)} />
+      <AddExpense open={adding === "expense"} onClose={() => setAdding(null)} />
+    </FinancePage>
+  );
 }

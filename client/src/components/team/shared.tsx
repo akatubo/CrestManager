@@ -1,8 +1,6 @@
 import type { ReactNode } from "react";
-import { Link } from "wouter";
-import { Activity, Building2, FolderOpen, Gauge, Users } from "lucide-react";
+import { Page, PageTabs } from "@/components/app/ui";
 import { Header } from "@/components/layout/header";
-import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { useAccess } from "@/hooks/use-auth";
 import type { Permissions, Reports, TeamRole } from "@shared/team";
 
@@ -22,31 +20,14 @@ export type Team = {
 export const reachOf = (member: Member) => Array.from(new Set([...member.propertyIds, ...member.viaPortfolio]));
 export const countOf = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
-const TABS = [
-  { href: "/team", label: "People", icon: Users },
-  { href: "/team/portfolios", label: "Portfolios", icon: FolderOpen },
-  { href: "/team/properties", label: "Who looks after what", icon: Building2 },
-  { href: "/team/workload", label: "Workload", icon: Gauge },
-  { href: "/team/activity", label: "Activity", icon: Activity },
-];
+const TABS = [["/team", "People"], ["/team/portfolios", "Portfolios"], ["/team/properties", "Properties"], ["/team/workload", "Workload"], ["/team/activity", "Activity"]] as const;
 
-export function TeamPage({ title, subtitle, current, children }: { title: string; subtitle: string; current?: string; children: ReactNode }) {
+export function TeamPage({ title, subtitle, current, action, children }: { title: string; subtitle?: string; current?: string; action?: ReactNode; children: ReactNode }) {
   const { team } = useAccess();
   return (
     <div className="app-container">
-      <Header title={title} subtitle={subtitle} showBack bgColor="bg-manager" />
-      <main className="mx-auto max-w-5xl px-4 py-6 pb-24 md:px-8">
-        {!team && <nav aria-label="Team" className="mb-6 flex flex-wrap gap-2">
-          {TABS.map(({ href, label, icon: Icon }) => (
-            <Link key={href} href={href} aria-current={href === current ? "page" : undefined}
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-2 text-sm font-medium ${href === current ? "border-slate-900 bg-slate-900 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
-              <Icon className="h-4 w-4" />{label}
-            </Link>
-          ))}
-        </nav>}
-        {children}
-      </main>
-      <BottomNavigation role="property_manager" active="" />
+      <Header title={title} subtitle={subtitle} showBack action={action} />
+      <Page className="max-w-5xl">{!team && <PageTabs label="Team" tabs={TABS.map(([href, label]) => ({ href, label, here: href === current }))} />}<div>{children}</div></Page>
     </div>
   );
 }
@@ -58,10 +39,10 @@ export function Ticks({ legend, items, chosen, change, empty, note }: {
   return (
     <fieldset><legend className="mb-2 text-sm font-medium">{legend}</legend>
       {items.length ? <div className="grid max-h-72 gap-x-4 overflow-y-auto rounded-lg border p-2 sm:grid-cols-2">
-        {items.map(({ id, name }) => <label key={id} className="flex cursor-pointer items-start gap-3 rounded p-2 text-sm hover:bg-slate-50">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={chosen.includes(id)} onChange={(event) => change(event.target.checked ? [...chosen, id] : chosen.filter((other) => other !== id))} />
-          <span className="min-w-0 break-words">{name}{note?.(id) && <span className="block text-xs text-slate-600">{note(id)}</span>}</span></label>)}
-      </div> : <p className="text-sm text-slate-600">{empty}</p>}
+        {items.map(({ id, name }) => <label key={id} className="flex min-h-11 cursor-pointer items-start gap-3 rounded p-2 text-sm hover:bg-slate-50">
+          <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-primary" checked={chosen.includes(id)} onChange={(event) => change(event.target.checked ? [...chosen, id] : chosen.filter((other) => other !== id))} />
+          <span className="min-w-0 break-words">{name}{note?.(id) && <span className="block text-xs text-muted-foreground">{note(id)}</span>}</span></label>)}
+      </div> : <p className="text-sm text-muted-foreground">{empty}</p>}
     </fieldset>
   );
 }

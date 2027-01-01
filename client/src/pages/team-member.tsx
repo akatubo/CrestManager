@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "wouter";
-import { QueryState, selectClass, useFinanceAction } from "@/components/finance/shared";
+import { QueryState, selectClass, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { Field, moneyInput } from "@/components/shortlets/shared";
 import { TeamPage, Ticks, countOf, reachOf, type Member, type Team } from "@/components/team/shared";
-import { Badge } from "@/components/ui/badge";
+import { Status } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { PERMISSIONS, PERMISSION_KEYS, REPORTS, REPORT_KEYS, REPORT_LEVELS, ROLE_DEFAULTS, TEAM_ROLES, type ReportLevel, type TeamRole } from "@shared/team";
@@ -35,8 +35,8 @@ function Permissions({ member }: { member: Member }) {
           {Object.entries(TEAM_ROLES).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></Field></div>
       <fieldset><legend className="font-semibold">What they can do</legend>
         <p className="mb-2 text-sm text-slate-600">Everyone can see the units and tenants on their properties.</p>
-        <div className="grid gap-x-4 sm:grid-cols-2">{PERMISSION_KEYS.map((key) => <label key={key} className="flex cursor-pointer items-start gap-3 rounded p-2 text-sm hover:bg-slate-50">
-          <input type="checkbox" className="mt-0.5 h-4 w-4 shrink-0" checked={value.permissions[key]} onChange={(event) => setValue({ ...value, permissions: { ...value.permissions, [key]: event.target.checked } })} />{PERMISSIONS[key]}</label>)}</div>
+        <div className="grid gap-x-4 sm:grid-cols-2">{PERMISSION_KEYS.map((key) => <label key={key} className="flex min-h-11 cursor-pointer items-start gap-3 rounded p-2 text-sm hover:bg-slate-50">
+          <input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-primary" checked={value.permissions[key]} onChange={(event) => setValue({ ...value, permissions: { ...value.permissions, [key]: event.target.checked } })} />{PERMISSIONS[key]}</label>)}</div>
         {value.permissions.confirm_money && <div className="mt-3 max-w-sm"><Field id="limit" label="Limit for one payment (₦)" {...moneyInput} value={value.confirmLimit} onChange={(event) => setValue({ ...value, confirmLimit: event.target.value })} hint="Above this, it comes to you. Their own entries above it wait for you too." /></div>}
       </fieldset>
       <fieldset><legend className="mb-2 font-semibold">Reports</legend>
@@ -53,17 +53,14 @@ function Permissions({ member }: { member: Member }) {
 }
 
 function Access({ member }: { member: Member }) {
-  const [asking, setAsking] = useState(false);
-  const save = useFinanceAction({ success: "Saved", onSuccess: () => setAsking(false) });
-  const set = (status: Member["status"]) => save.mutate({ method: "PATCH", url: `/api/team/members/${member.id}`, body: { status } });
-  const paused = member.status === "suspended";
+  const save = useFinanceAction({ success: "Saved" }), { ask, dialog } = useAsk();
+  const set = (status: Member["status"]) => ({ method: "PATCH", url: `/api/team/members/${member.id}`, body: { status } });
+  const paused = member.status === "suspended", reach = reachOf(member).length;
   return (
     <Card><CardContent className="space-y-3 p-5 text-sm">
       <h2 className="text-base font-semibold">Access</h2>
-      {paused ? <><p>{member.name} can't sign in. Their history and properties are kept.</p><Button size="sm" disabled={save.isPending} onClick={() => set("active")}>Let them back in</Button></>
-        : asking ? <div className="space-y-3 rounded-lg border border-amber-400 bg-amber-50 p-3 text-amber-950"><p>{member.name} will be signed out everywhere now and can't sign in until you let them back in. Alerts for {reachOf(member).length ? "their properties" : "properties"} come to you.</p>
-          <div className="flex gap-2"><Button size="sm" variant="destructive" disabled={save.isPending} onClick={() => set("suspended")}>Pause access</Button><Button size="sm" variant="outline" onClick={() => setAsking(false)}>Cancel</Button></div></div>
-          : <><p>Pause someone who is away or has left. Nothing they did is lost.</p><Button size="sm" variant="outline" onClick={() => setAsking(true)}>Pause access</Button></>}
+      {paused ? <><p>{member.name} can't sign in. Their history and properties are kept.</p><Button size="sm" disabled={save.isPending} onClick={() => save.mutate(set("active"))}>Let them back in</Button></>
+        : <><p>Pause someone who is away or has left. Nothing they did is lost.</p><Button size="sm" variant="outline" onClick={() => ask({ title: `Pause ${member.name}'s access?`, body: `They are signed out everywhere now and can't sign in until you let them back in. Alerts for ${reach ? "their properties" : "properties"} come to you.`, confirm: "Pause access", danger: true, facts: [["Role", TEAM_ROLES[member.role]], ["Looks after", countOf(reach, "property", "properties")]] }, { ...set("suspended"), said: "Access paused" })}>Pause access</Button></>}{dialog}
     </CardContent></Card>
   );
 }
@@ -75,7 +72,7 @@ export default function TeamMemberPage() {
   return (
     <TeamPage title={member?.name ?? "Team member"} subtitle="Properties and permissions" current="/team">
       <QueryState query={query} empty={!!query.data && !member && "This person isn't on your team."}>{query.data && member && <div className="space-y-5">
-        <div className="flex flex-wrap items-center gap-2"><h1 className="min-w-0 break-words text-xl font-bold">{member.name}</h1><Badge variant="outline">{TEAM_ROLES[member.role]}</Badge>{member.status === "suspended" && <Badge className="bg-red-100 text-red-900 hover:bg-red-100">Paused</Badge>}<p className="w-full break-words text-sm text-slate-600">{member.email}</p></div>
+        <div className="flex flex-wrap items-center gap-2"><p className="break-words text-sm text-muted-foreground">{TEAM_ROLES[member.role]} · {member.email}</p>{member.status === "suspended" && <Status tone="quiet">Paused</Status>}</div>
         {/* Start again from what was saved, so a form never holds an older answer. */}
         <Reach key={`reach ${[...member.portfolioIds, ...member.propertyIds].sort()}`} member={member} team={query.data} />
         <Permissions key={`can ${JSON.stringify([member.role, member.permissions, member.reports, member.confirmLimit])}`} member={member} />

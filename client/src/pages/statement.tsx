@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useParams, useSearch } from "wouter";
 import { Printer } from "lucide-react";
 import { FinancePage, QueryState, naira, selectClass, showDate } from "@/components/finance/shared";
+import { Figures, Headline } from "@/components/app/figures";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,8 +22,7 @@ type Invoice = { number: number; issuedOn: string; total: string; landlord?: { n
 const KIND: Record<string, string> = { income: "Income", percent_fee: "Fee", fixed_fee: "Fee", expense: "Expense", settlement: "Payment", cleaning: "Cleaning", manager_cleaning: "Cleaning (manager)", deposit_kept: "Deposit kept" };
 /** managerOwes is from the manager's side: positive means the manager owes. */
 const position = (value: string | null) => (value === null ? "" : Number(value) > 0 ? `Manager owes ${naira(value)}` : Number(value) < 0 ? `Landlord owes ${naira(Math.abs(Number(value)))}` : "Nothing owed");
-const PrintButton = () => useAccess().downloads("landlords") && <Button variant="outline" className="print:hidden" onClick={() => window.print()}><Printer className="mr-2 h-4 w-4" />Print or save as PDF</Button>;
-const cell = "px-3 py-2 text-right whitespace-nowrap";
+const PrintButton = () => useAccess().downloads("landlords") && <Button variant="outline" className="print:hidden" onClick={() => window.print()}><Printer aria-hidden />Print or save as PDF</Button>;
 
 export default function StatementPage() {
   const { user } = useAuth();
@@ -52,30 +52,14 @@ export default function StatementPage() {
         <QueryState query={statement}>
           {data && (
             <div className="space-y-6">
-              <div><h1 className="text-xl font-bold">{landlord ? data.viewer : data.counterpartyName}: landlord statement</h1><p className="text-sm text-slate-600">{showDate(data.from)} to {showDate(data.to)}{data.counterpartyName && ` · Manager: ${landlord ? data.counterpartyName : data.viewer}`}</p></div>
-              <dl className="grid gap-3 sm:grid-cols-3">
-                {([["Income received", data.totals.income], ["Management fees", data.totals.fees], ["Expenses", data.totals.expenses]] as [string, string | null][]).filter(([, value]) => value !== null).map(([label, value]) => <div key={label} className="rounded-xl border bg-white p-4"><dt className="text-sm text-slate-600">{label}</dt><dd className="text-xl font-bold">{naira(value!)}</dd></div>)}
-              </dl>
-              <Card><CardContent className="overflow-x-auto p-0">
-                <table className="w-full text-sm">
-                  <caption className="px-3 py-3 text-left font-semibold">By property</caption>
-                  <thead className="border-y bg-slate-50"><tr><th scope="col" className="px-3 py-2 text-left">Property</th><th scope="col" className={cell}>Income</th>{fees && <th scope="col" className={cell}>Fees</th>}<th scope="col" className={cell}>Expenses</th>{fees && <th scope="col" className={cell}>Net</th>}</tr></thead>
-                  <tbody className="divide-y">{data.byProperty.map((row) => <tr key={row.propertyId}><td className="px-3 py-2">{row.propertyName}</td><td className={cell}>{naira(row.income)}</td>{fees && <td className={cell}>{naira(row.fees!)}</td>}<td className={cell}>{naira(row.expenses)}</td>{fees && <td className={`${cell} font-semibold`}>{naira(row.net!)}</td>}</tr>)}
-                    {!data.byProperty.length && <tr><td colSpan={5} className="px-3 py-4 text-slate-600">Nothing recorded in these dates.</td></tr>}</tbody>
-                </table>
-              </CardContent></Card>
-              <Card><CardContent className="overflow-x-auto p-0">
-                <table className="w-full text-sm">
-                  <caption className="px-3 py-3 text-left font-semibold">Every entry</caption>
-                  <thead className="border-y bg-slate-50"><tr><th scope="col" className="px-3 py-2 text-left">Date</th><th scope="col" className="px-3 py-2 text-left">Details</th><th scope="col" className={cell}>Amount</th>{data.whole && <th scope="col" className={cell}>Balance</th>}</tr></thead>
-                  <tbody className="divide-y">
-                    {data.whole && <tr><td className="whitespace-nowrap px-3 py-2">{showDate(data.from)}</td><td className="px-3 py-2">Opening balance</td><td /><td className={cell}>{position(data.opening)}</td></tr>}
-                    {data.lines.map((line) => <tr key={line.id}><td className="whitespace-nowrap px-3 py-2">{showDate(line.date)}</td><td className="min-w-48 px-3 py-2"><span className="font-medium">{KIND[line.kind]}</span> · {line.description}{line.propertyName && <span className="block text-xs text-slate-600">{line.propertyName}</span>}</td><td className={cell}>{naira(line.amount)}</td>{data.whole && <td className={cell}>{position(line.balance)}</td>}</tr>)}
-                    {!data.whole && !data.lines.length && <tr><td colSpan={3} className="px-3 py-4 text-slate-600">Nothing recorded in these dates.</td></tr>}
-                  </tbody>
-                  {data.whole && <tfoot className="border-t font-semibold"><tr><td className="whitespace-nowrap px-3 py-3">{showDate(data.to)}</td><td className="px-3 py-3">Closing balance</td><td /><td className={cell}>{position(data.closing)}</td></tr></tfoot>}
-                </table>
-              </CardContent></Card>
+              <div><h2 className="text-xl font-semibold">{landlord ? data.viewer : data.counterpartyName}: landlord statement</h2><p className="text-sm text-slate-600">{showDate(data.from)} to {showDate(data.to)}{data.counterpartyName && ` · Manager: ${landlord ? data.counterpartyName : data.viewer}`}</p></div>
+              <Headline items={([["Income received", data.totals.income], ["Management fees", data.totals.fees], ["Expenses", data.totals.expenses]] as [string, string | null][]).filter(([, value]) => value !== null).map(([label, value]) => [label, naira(value!)] as const)} />
+              <Figures title="By property" first="Property" rows={data.byProperty} rowKey={(row) => row.propertyId} name={(row) => row.propertyName} empty="Nothing recorded in these dates."
+                columns={[{ label: "Income", show: (row) => naira(row.income) }, fees && { label: "Fees", show: (row) => naira(row.fees!) }, { label: "Expenses", show: (row) => naira(row.expenses) }, fees && { label: "Net", show: (row) => naira(row.net!), strong: true }]} />
+              <Figures title="Every entry" first="Entry" rows={[...(data.whole ? [{ id: "opening", date: data.from, kind: "", description: "Opening balance", propertyName: null, amount: "", managerOwes: null, balance: data.opening }] : []), ...data.lines]} rowKey={(row) => row.id} empty="Nothing recorded in these dates."
+                name={(row) => <>{row.kind && `${KIND[row.kind]} · `}<span className="font-normal">{row.description}</span><span className="block text-sm font-normal text-muted-foreground">{showDate(row.date)}{row.propertyName && ` · ${row.propertyName}`}</span></>}
+                columns={[{ label: "Amount", show: (row) => row.amount && naira(row.amount) }, data.whole && { label: "Balance", show: (row) => position(row.balance) }]}
+                foot={data.whole ? { name: <>Closing balance<span className="block text-sm font-normal text-muted-foreground">{showDate(data.to)}</span></>, values: [null, position(data.closing)] } : undefined} />
               {!data.whole && <p className="text-sm text-slate-600">This covers only the properties you look after{!fees && " and leaves out fees"}, so it doesn't show a balance.</p>}
               {Number(data.totals.unassigned) !== 0 && <p className="text-sm text-slate-600">{naira(data.totals.unassigned)} of this income was recorded without agreed terms on who receives it, so it doesn't affect the balance.</p>}
             </div>
@@ -95,13 +79,10 @@ export function FeeInvoicePage() {
       <QueryState query={query}>
         {data && (
           <Card><CardContent className="space-y-6 p-6">
-            <div className="flex flex-wrap items-start justify-between gap-3"><div><h1 className="text-xl font-bold">Invoice {data.number}</h1><p className="text-sm text-slate-600">Issued {showDate(data.issuedOn)}</p></div><PrintButton /></div>
+            <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="text-xl font-semibold">Invoice {data.number}</h2><p className="text-sm text-slate-600">Issued {showDate(data.issuedOn)}</p></div><PrintButton /></div>
             <div className="grid gap-4 text-sm sm:grid-cols-2">{([["From", data.manager], ["To", data.landlord]] as const).map(([label, who]) => <div key={label}><p className="text-slate-600">{label}</p><p className="font-semibold">{who?.name}</p><p>{who?.email}</p></div>)}</div>
-            <div className="overflow-x-auto"><table className="w-full text-sm">
-              <thead className="border-y bg-slate-50"><tr><th scope="col" className="px-3 py-2 text-left">Date</th><th scope="col" className="px-3 py-2 text-left">Details</th><th scope="col" className={cell}>Amount</th></tr></thead>
-              <tbody className="divide-y">{data.items.map((item) => <tr key={item.id}><td className="whitespace-nowrap px-3 py-2">{showDate(item.date)}</td><td className="px-3 py-2">{item.description}{item.propertyName && <span className="block text-xs text-slate-600">{item.propertyName}</span>}</td><td className={cell}>{naira(item.amount)}</td></tr>)}</tbody>
-              <tfoot className="border-t font-bold"><tr><td colSpan={2} className="px-3 py-3">Total</td><td className={cell}>{naira(data.total)}</td></tr></tfoot>
-            </table></div>
+            <Figures first="Fee" rows={data.items} rowKey={(row) => row.id} name={(row) => <><span className="font-normal">{row.description}</span><span className="block text-sm font-normal text-muted-foreground">{showDate(row.date)}{row.propertyName && ` · ${row.propertyName}`}</span></>}
+              columns={[{ label: "Amount", show: (row) => naira(row.amount) }]} foot={{ name: "Total", values: [naira(data.total)] }} />
             <p className="text-sm text-slate-600">These fees are already included in the balance between you. This invoice is a record of them, not an extra charge.</p>
           </CardContent></Card>
         )}

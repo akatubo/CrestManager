@@ -1,128 +1,47 @@
 import { useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { useAuth } from "@/hooks/use-auth";
+import { SearchX, UserRound, Wrench } from "lucide-react";
+import { Choices, Empty, LinkRow, Loaded, Page, PropertyFilter, SearchBox, Section, Status } from "@/components/app/ui";
 import { Header } from "@/components/layout/header";
-import { BottomNavigation } from "@/components/layout/bottom-navigation";
-import { MaintenanceCard } from "@/components/maintenance/maintenance-card";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { AlertCircle, Wrench } from "lucide-react";
-import type { MaintenanceRequest } from "@shared/schema";
+import { ageText, count, money, showDate, showTime } from "@/lib/format";
+import { byUrgency, isOpenRepair, PRIORITY, REPAIR_STATUS, useProperties, useRepairs, type Repair } from "@/lib/records";
+
+const SHOWS = [["todo", "To do"], ["new", "Not assigned"], ["active", "Under way"], ["done", "Done"]] as const;
+type Show = (typeof SHOWS)[number][0];
+const fits: Record<Show, (row: Repair) => boolean> = {
+  todo: isOpenRepair, new: (row) => isOpenRepair(row) && !row.assignedTo,
+  active: (row) => isOpenRepair(row) && !!row.assignedTo, done: (row) => !isOpenRepair(row),
+};
 
 export default function Maintenance() {
-  const { user } = useAuth();
-  const [statusFilter, setStatusFilter] = useState<string>("all");
-
-  const { data: requests = [], isLoading, isError, refetch } = useQuery<MaintenanceRequest[]>({
-    queryKey: ["/api/maintenance"],
-  });
-
-  const filteredRequests = requests.filter((request) => {
-    if (statusFilter === "all") return true;
-    if (statusFilter === "active") {
-      return request.status === "scheduled" || request.status === "in_progress";
-    }
-    if (statusFilter === "history") {
-      return request.status === "completed" || request.status === "closed";
-    }
-    return request.status === "open";
-  });
-
-  const statusCounts = {
-    all: requests.length,
-    open: requests.filter(r => r.status === "open").length,
-    active: requests.filter(r => r.status === "scheduled" || r.status === "in_progress").length,
-    history: requests.filter(r => r.status === "completed" || r.status === "closed").length,
-  };
-
-  if (isLoading) {
-    return (
-      <div className="app-container">
-        <Header title="Maintenance" showBack={true} />
-        <div className="p-4 pb-nav">
-          <div className="space-y-4">
-            {[...Array(3)].map((_, i) => (
-              <div key={i} className="bg-white rounded-lg p-4 shadow-sm border animate-pulse">
-                <div className="flex space-x-2 mb-3">
-                  <div className="h-5 w-16 bg-gray-200 rounded-full"></div>
-                  <div className="h-5 w-12 bg-gray-200 rounded-full"></div>
-                </div>
-                <div className="h-4 bg-gray-200 rounded mb-2"></div>
-                <div className="h-3 bg-gray-200 rounded mb-4"></div>
-                <div className="h-16 bg-gray-200 rounded"></div>
-              </div>
-            ))}
-          </div>
-        </div>
-        <BottomNavigation role={user?.role || "property_manager"} active="maintenance" />
-      </div>
-    );
-  }
-
+  const repairs = useRepairs(), properties = useProperties();
+  const [show, setShow] = useState<Show>("todo"), [property, setProperty] = useState(""), [search, setSearch] = useState("");
+  const nameOf = (id: string) => properties.data?.find((row) => row.id === id)?.name ?? "";
+  const text = search.trim().toLowerCase();
+  const rows = (repairs.data ?? []).filter((row) => (!property || row.propertyId === property) && (!text || [row.title, row.description, row.category, row.assigneeName, nameOf(row.propertyId)].some((part) => part?.toLowerCase().includes(text))));
+  const list = rows.filter(fits[show]).sort(show === "done" ? (a, b) => +new Date(b.closedAt ?? b.completedAt ?? b.createdAt) - +new Date(a.closedAt ?? a.completedAt ?? a.createdAt) : byUrgency);
+  const groups = show === "done" ? [["Done", list] as const] : (["high", "medium", "low"] as const).map((id) => [PRIORITY[id].label, list.filter((row) => row.priority === id)] as const);
+  const filtered = !!text || !!property;
   return (
     <div className="app-container">
-      <Header 
-        title="Maintenance" 
-        subtitle="Portfolio work-order queue"
-        showBack={true}
-        bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"}
-      />
-
-      <div className="p-4 pb-nav">
-        {isError && (
-          <div className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
-            <span className="flex items-center gap-2">
-              <AlertCircle className="h-4 w-4" />
-              The work-order queue could not load.
-            </span>
-            <Button variant="outline" size="sm" onClick={() => refetch()}>Retry</Button>
-          </div>
-        )}
-
-        {/* Status Tabs */}
-        <Tabs value={statusFilter} onValueChange={setStatusFilter} className="mb-6">
-          <TabsList className="grid grid-cols-4 w-full">
-            <TabsTrigger value="all" className="text-xs">
-              All ({statusCounts.all})
-            </TabsTrigger>
-            <TabsTrigger value="open" className="text-xs">
-              Open ({statusCounts.open})
-            </TabsTrigger>
-            <TabsTrigger value="active" className="text-xs">
-              Active ({statusCounts.active})
-            </TabsTrigger>
-            <TabsTrigger value="history" className="text-xs">
-              History ({statusCounts.history})
-            </TabsTrigger>
-          </TabsList>
-        </Tabs>
-
-        {/* Maintenance Requests */}
-        {filteredRequests.length === 0 ? (
-          <div className="text-center py-12">
-            <div className="text-gray-400 mb-4">
-              <Wrench className="w-16 h-16 mx-auto" />
-            </div>
-            <h3 className="text-lg font-semibold text-gray-900 mb-2">
-              No maintenance requests
-            </h3>
-            <p className="text-gray-600">
-              {statusFilter === "all" 
-                ? "No maintenance requests have been submitted yet"
-                : `No ${statusFilter.replace("_", " ")} requests found`
-              }
-            </p>
-          </div>
-        ) : (
-          <div className="space-y-4">
-            {filteredRequests.map((request) => (
-              <MaintenanceCard key={request.id} request={request} />
-            ))}
-          </div>
-        )}
-      </div>
-
-      <BottomNavigation role={user?.role || "property_manager"} active="maintenance" />
+      <Header title="Maintenance" subtitle={repairs.data && count(repairs.data.filter(isOpenRepair).length, "open request")} showBack />
+      <Page>
+        <div className="space-y-3">
+          <div className="flex flex-wrap gap-3"><SearchBox label="Search repairs" value={search} onChange={setSearch} /><PropertyFilter properties={properties.data ?? []} value={property} onChange={setProperty} /></div>
+          <Choices label="Show" value={show} onChange={setShow} options={SHOWS.map(([id, label]) => [id, label, repairs.data ? rows.filter(fits[id]).length : undefined] as const)} />
+        </div>
+        {!repairs.data || !list.length ? <Section flush><Loaded queries={[repairs]} what="repairs" rows={5}>
+          {filtered ? <Empty icon={SearchX} title="No repairs match" action={<Button variant="outline" onClick={() => { setSearch(""); setProperty(""); }}>Clear search and filter</Button>} /> : <Empty icon={show === "done" ? Wrench : undefined} title={{ todo: "Nothing to fix", new: "Every repair has someone on it", active: "No work is under way", done: "No finished repairs yet" }[show]}>{show === "todo" ? "Requests from tenants show here, most urgent first." : undefined}</Empty>}
+        </Loaded></Section> : groups.map(([title, items]) => items.length > 0 && (
+          <Section key={title} title={<>{title} <span className="font-normal tabular-nums text-muted-foreground">{items.length}</span></>} flush><ul className="divide-y">{items.map((row) => (
+            <li key={row.id}><LinkRow href={`/maintenance/${row.id}`}>
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1.5"><p className="min-w-0 break-words font-semibold">{row.title}</p>
+                <span className="flex flex-wrap gap-1.5">{show !== "done" && <Status tone={PRIORITY[row.priority].tone}>{PRIORITY[row.priority].label}</Status>}<Status tone={REPAIR_STATUS[row.status].tone}>{REPAIR_STATUS[row.status].label}</Status></span></div>
+              <p className="mt-1 break-words text-sm text-muted-foreground">{nameOf(row.propertyId)}{row.location && ` · ${row.location}`} · {show === "done" ? `finished ${showDate(row.completedAt ?? row.closedAt ?? row.createdAt)}` : ageText(row.createdAt) === "today" ? "reported today" : `waiting ${ageText(row.createdAt)}`}</p>
+              <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm"><span className={`flex items-center gap-1.5 ${row.assignedTo ? "" : "font-medium text-amber-700"}`}><UserRound className="h-4 w-4" aria-hidden />{row.assignedTo ? row.assigneeName ?? "Assigned" : "Nobody assigned"}</span>
+                {row.status === "scheduled" && row.scheduledDate && <span>Planned {showTime(row.scheduledDate)}</span>}{(row.actualCost ?? row.estimatedCost) && <span className="tabular-nums">{money(row.actualCost ?? row.estimatedCost)}{row.actualCost ? "" : " estimate"}</span>}</p>
+            </LinkRow></li>))}</ul></Section>))}
+      </Page>
     </div>
   );
 }

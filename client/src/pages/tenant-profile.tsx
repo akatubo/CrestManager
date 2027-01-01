@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { User, MapPin, Phone, Mail, Calendar, Home } from "lucide-react";
 import { Link } from "wouter";
+import { showDate, showPhone } from "@/lib/format";
 
 export default function TenantProfile() {
   const { user } = useAuth();
@@ -50,7 +51,7 @@ export default function TenantProfile() {
             </div>
             <div className="flex items-center space-x-3">
               <Phone className="w-5 h-5 text-gray-400" />
-              <span className="text-gray-900">{user?.phone || 'Not provided'}</span>
+              <span className="text-gray-900">{user?.phone ? showPhone(user.phone) : 'Not provided'}</span>
             </div>
           </CardContent>
         </Card>
@@ -78,8 +79,8 @@ export default function TenantProfile() {
                 <div>
                   <p className="text-sm text-gray-600">Lease Period</p>
                   <p className="text-gray-900">
-                    {unit.leaseStart ? new Date(unit.leaseStart).toLocaleDateString() : "N/A"} - 
-                    {unit.leaseEnd ? new Date(unit.leaseEnd).toLocaleDateString() : "N/A"}
+                    {unit.leaseStart ? showDate(unit.leaseStart) : "Not set"} to{" "}
+                    {unit.leaseEnd ? showDate(unit.leaseEnd) : "Not set"}
                   </p>
                 </div>
               </div>
@@ -93,21 +94,9 @@ export default function TenantProfile() {
             <h3 className="font-semibold text-gray-900">Quick Actions</h3>
           </div>
           <CardContent className="p-4 space-y-3">
-            <Link href="/tenant/payments">
-              <Button variant="outline" className="w-full justify-start">
-                Payment History
-              </Button>
-            </Link>
-            <Link href="/tenant/lease">
-              <Button variant="outline" className="w-full justify-start">
-                View Lease Agreement
-              </Button>
-            </Link>
-            <Link href="/tenant/messages">
-              <Button variant="outline" className="w-full justify-start">
-                Contact Property Manager
-              </Button>
-            </Link>
+            <Button asChild variant="outline" className="w-full justify-start"><Link href="/tenant/payments">Payment History</Link></Button>
+            <Button asChild variant="outline" className="w-full justify-start"><Link href="/tenant/lease">View Lease Agreement</Link></Button>
+            <Button asChild variant="outline" className="w-full justify-start"><Link href="/tenant/messages">Contact Property Manager</Link></Button>
           </CardContent>
         </Card>
 

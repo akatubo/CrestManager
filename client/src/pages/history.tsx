@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { History, Search, Calendar, CheckCircle, Clock, XCircle } from "lucide-react";
+import { showDate } from "@/lib/format";
 import type { MaintenanceRequest } from "@shared/schema";
 
 export default function HistoryPage() {
@@ -106,7 +107,7 @@ export default function HistoryPage() {
         {/* Search Bar */}
         <div className="relative mb-4">
           <Input
-            placeholder="Search completed work orders..."
+            aria-label="Search finished jobs" placeholder="Search finished jobs…"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="pl-10"
@@ -204,7 +205,7 @@ export default function HistoryPage() {
                       
                       {request.location && (
                         <p className="text-sm text-gray-500 mb-2">
-                          📍 {request.location}
+                          {request.location}
                         </p>
                       )}
                     </div>
@@ -218,8 +219,8 @@ export default function HistoryPage() {
                       </span>
                       <span>
                         {request.closedAt 
-                          ? new Date(request.closedAt).toLocaleDateString()
-                          : new Date(request.createdAt).toLocaleDateString()
+                          ? showDate(request.closedAt)
+                          : showDate(request.createdAt)
                         }
                       </span>
                     </div>

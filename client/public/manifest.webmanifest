@@ -7,7 +7,7 @@
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f7f3ee",
+  "background_color": "#f5f8f9",
   "theme_color": "#215d73",
   "categories": ["business", "finance"],
   "icons": [

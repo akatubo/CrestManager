@@ -1,11 +1,12 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { ChevronRight, UserPlus } from "lucide-react";
-import { QueryState, naira, selectClass, useFinanceAction } from "@/components/finance/shared";
+import { UserPlus } from "lucide-react";
+import { QueryState, naira, selectClass, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { Field, moneyInput } from "@/components/shortlets/shared";
 import { TeamPage, countOf, reachOf, type Member, type Team } from "@/components/team/shared";
-import { Badge } from "@/components/ui/badge";
+import { NewAccount } from "@/components/app/new-account";
+import { Empty, LinkRow, Section, Status } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
@@ -26,13 +27,10 @@ function AddPerson({ done }: { done: () => void }) {
   const [added, setAdded] = useState<Added | null>(null);
   const save = useFinanceAction({ success: "Person added", onSuccess: setAdded });
   if (added) return (
-    <Card className="border-emerald-400"><CardContent className="space-y-3 p-5 text-sm" role="status">
-      <h2 className="text-base font-semibold">{added.user.name} has been added</h2>
-      <p>{added.inviteEmailSent ? `We emailed the sign-in details to ${added.user.email}.` : "The email could not be sent. Give them this temporary password yourself:"}</p>
-      {!added.inviteEmailSent && <p className="select-all break-all rounded bg-slate-100 p-3 font-mono">{added.temporaryPassword}</p>}
-      <p>They can't see anything until you choose their properties.</p>
-      <div className="flex flex-wrap gap-2"><Button asChild><Link href={`/team/people/${added.user.id}`}>Choose their properties</Link></Button><Button variant="outline" onClick={done}>Later</Button></div>
-    </CardContent></Card>
+    <NewAccount title={`${added.user.name} has been added`} name={added.user.name} email={added.user.email} emailed={added.inviteEmailSent} password={added.temporaryPassword}
+      actions={<><Button asChild><Link href={`/team/people/${added.user.id}`}>Choose their properties</Link></Button><Button variant="outline" onClick={done}>Later</Button></>}>
+      <p className="text-sm">They can't see anything until you choose their properties.</p>
+    </NewAccount>
   );
   const limit = ROLE_DEFAULTS[value.role].permissions.confirm_money;
   return (
@@ -53,18 +51,18 @@ function AddPerson({ done }: { done: () => void }) {
 
 function HandOver({ members, done }: { members: Member[]; done: () => void }) {
   const [from, setFrom] = useState(""), [to, setTo] = useState("");
-  const save = useFinanceAction({ success: "Handed over", onSuccess: done });
+  const { ask, dialog } = useAsk(done);
   const giver = members.find((member) => member.id === from);
   const giving = members.filter((member) => reachOf(member).length > 0);
   return (
-    <Card><CardContent className="p-5"><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate({ url: "/api/team/handover", body: { fromId: from, toId: to } }); }}>
+    <Card><CardContent className="p-5"><form className="space-y-4" onSubmit={(event) => { event.preventDefault(); ask({ title: `Hand over ${giver!.name}'s properties?`, body: `${giver!.name} will no longer see them.`, confirm: "Hand over", facts: [["From", giver!.name], ["To", members.find((member) => member.id === to)!.name], ["Properties", String(reachOf(giver!).length)]] }, { url: "/api/team/handover", body: { fromId: from, toId: to }, said: "Handed over" }); }}>
       <div><h2 className="font-semibold">Hand over properties</h2><p className="text-sm text-slate-600">Moves everything one person looks after to another, for leave or when someone goes.</p></div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field id="from" label="From"><select id="from" required className={selectClass} value={from} onChange={(event) => setFrom(event.target.value)}><option value="">Choose…</option>{giving.map((member) => <option key={member.id} value={member.id}>{member.name} ({reachOf(member).length})</option>)}</select></Field>
         <Field id="to" label="To"><select id="to" required className={selectClass} value={to} onChange={(event) => setTo(event.target.value)}><option value="">Choose…</option>{members.filter((member) => member.status === "active" && member.id !== from).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></Field>
       </div>
       {giver && <p className="text-sm">{giver.name} will no longer see {countOf(reachOf(giver).length, "property", "properties")}. What the other person can do doesn't change.</p>}
-      <div className="flex gap-2"><Button type="submit" disabled={save.isPending || !from || !to || from === to}>{save.isPending ? "Moving…" : "Hand over"}</Button><Button type="button" variant="outline" onClick={done}>Cancel</Button></div>
+      <div className="flex gap-2"><Button type="submit" disabled={!from || !to || from === to}>Hand over</Button><Button type="button" variant="outline" onClick={done}>Cancel</Button></div>{dialog}
     </form></CardContent></Card>
   );
 }
@@ -75,22 +73,17 @@ function People() {
   const settings = useFinanceAction({ success: "Saved" });
   const team = query.data, close = () => setPanel(null);
   return (
-    <TeamPage title="Your team" subtitle="Staff, portfolios and permissions" current="/team">
+    <TeamPage title="Your team" subtitle="Staff, portfolios and permissions" current="/team" action={team && !panel && <Button onClick={() => setPanel("add")}><UserPlus aria-hidden />Add a person</Button>}>
       <QueryState query={query}>{team && <div className="space-y-5">
-        {!panel && <div className="flex flex-wrap gap-2">
-          <Button onClick={() => setPanel("add")}><UserPlus className="mr-2 h-4 w-4" />Add a person</Button>
-          {team.members.length > 1 && <Button variant="outline" onClick={() => setPanel("hand")}>Hand over properties</Button>}
-        </div>}
         {panel === "add" && <AddPerson done={close} />}
         {panel === "hand" && <HandOver members={team.members} done={close} />}
-        {team.members.length ? <Card><ul className="divide-y">{team.members.map((member) => {
+        {team.members.length ? <Section flush title="People" action={!panel && team.members.length > 1 && <Button size="sm" variant="ghost" onClick={() => setPanel("hand")}>Hand over properties</Button>}><ul className="divide-y">{team.members.map((member) => {
           const count = reachOf(member).length;
-          return <li key={member.id}><Link href={`/team/people/${member.id}`} className="flex items-center gap-3 p-4 hover:bg-slate-50">
-            <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"><div className="min-w-0"><p className="break-words font-medium">{member.name}</p><p className="break-words text-sm text-slate-600">{member.email}</p>
-              <p className={`text-sm ${count ? "text-slate-600" : "text-amber-800"}`}>{count ? countOf(count, "property", "properties") : "No properties yet, so they see nothing"}{member.permissions?.confirm_money && ` · confirms up to ${naira(member.confirmLimit!)}`}</p></div>
-            <div className="flex shrink-0 gap-1"><Badge variant="outline">{TEAM_ROLES[member.role]}</Badge>{member.status === "suspended" && <Badge className="bg-red-100 text-red-900 hover:bg-red-100">Paused</Badge>}</div></div>
-            <ChevronRight className="h-4 w-4 shrink-0 text-slate-400" /></Link></li>;
-        })}</ul></Card> : !panel && <Card><CardContent className="p-8 text-center text-sm text-slate-600">Nobody yet. Add portfolio managers or officers and choose which properties each one looks after.</CardContent></Card>}
+          return <li key={member.id}><LinkRow href={`/team/people/${member.id}`}><div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0"><p className="break-words font-semibold">{member.name}</p><p className="break-words text-sm text-muted-foreground">{TEAM_ROLES[member.role]} · {member.email}</p>
+              <p className={`text-sm ${count ? "text-muted-foreground" : "text-amber-700"}`}>{count ? countOf(count, "property", "properties") : "No properties yet, so they see nothing"}{member.permissions?.confirm_money && ` · confirms up to ${naira(member.confirmLimit!)}`}</p></div>
+            {member.status === "suspended" && <Status tone="quiet">Paused</Status>}</div></LinkRow></li>;
+        })}</ul></Section> : !panel && <Section flush><Empty icon={UserPlus} title="Nobody on your team yet">Add portfolio managers or officers, and choose which properties each one looks after.</Empty></Section>}
         {team.members.length > 0 && <Card><CardContent className="flex items-center justify-between gap-4 p-5">
           <label htmlFor="copy"><span className="block font-medium">Copy me on alerts</span><span className="text-sm text-slate-600">Alerts go to the person responsible for the property. Turn this off to get only the ones nobody else is responsible for.</span></label>
           <Switch id="copy" checked={!!team.copyAlerts} disabled={settings.isPending} onCheckedChange={(copyAlerts) => settings.mutate({ method: "PATCH", url: "/api/team/settings", body: { copyAlerts } })} />

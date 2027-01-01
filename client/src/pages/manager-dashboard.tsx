@@ -1,87 +1,142 @@
-import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { useState } from "react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { Link, useLocation } from "wouter";
+import { Building2, ChevronLeft, ChevronRight, ClipboardCheck, DoorOpen, FilePen, Plus, Wallet, Wrench } from "lucide-react";
+import { Empty, LinkRow, Loaded, LoadError, Page, PropertyFilter, RowsLoading, Section, Status, TextLink, type Tone } from "@/components/app/ui";
+import { Glance, Item, Part, SHOWN } from "@/components/app/attention";
+import { RentTrend } from "@/components/app/trend";
+import { Activity } from "@/components/app/activity";
+import { warmUp } from "@/components/app/page-loading";
+import { Header } from "@/components/layout/header";
+import { RecordPayment } from "@/components/payments/record-payment";
+import { Button } from "@/components/ui/button";
 import { useAccess, useAuth } from "@/hooks/use-auth";
 import { opens } from "@/lib/access";
-import { Header } from "@/components/layout/header";
-import { BottomNavigation } from "@/components/layout/bottom-navigation";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { FinanceLinks } from "@/components/finance/shared";
-import { Badge } from "@/components/ui/badge";
-import { ArrowUpRight, Building2, CheckCircle2, ChevronRight, CircleDollarSign, ClipboardList, Users, UsersRound, UserRound, Wrench, AlertTriangle, Activity, ClipboardCheck, MessageCircle, WalletCards, ShieldCheck } from "lucide-react";
-import type { Property, MaintenanceRequest } from "@shared/schema";
+import { ageText, count, daysSince, money, rentText, shiftMonth, showDate, showMonth, thisMonth, words } from "@/lib/format";
+import { byUrgency, canRecord, isOpenRepair, PRIORITY, rentState, stillOwed, total, useProperties, useRent, useRepairs, type RentRow } from "@/lib/records";
+import type { RenewalList } from "@/pages/renewals";
+import type { FinancialSummary, Unit } from "@shared/schema";
+import { useEffect } from "react";
 
-type FinancialSummary = {
-  source: "persisted" | string;
-  period: { start: string; end: string; label: string };
-  previousPeriod?: { start: string; end: string; label: string };
-  /** Nothing where a staff member's reports hide the figure. */
-  totals: Record<"collectedRent" | "expectedRent" | "outstandingBalance" | "operatingExpenses" | "maintenanceCosts" | "netOperatingIncome", number | null>;
-  previousTotals?: Partial<FinancialSummary["totals"]>;
-  occupancy: { totalUnits: number; occupiedUnits: number; rate: number } | null;
-  properties: Array<{ propertyId: string; propertyName: string; propertyType?: string; totalUnits: number | null; occupiedUnits: number | null; collectedRent: number | null }>;
-  recentActivity: Array<{ id: number | string; type: string; title: string; description: string; amount?: number; date: string; isDemo: boolean }>;
-};
-
-const money = (value: number | null = 0) => value === null ? "—" : `₦${Math.round(Number(value)).toLocaleString("en-NG")}`;
-const pct = (value = 0) => `${Number(value).toFixed(1)}%`;
+const SOON = 90;
 
 export default function ManagerDashboard() {
   const { user } = useAuth();
   const access = useAccess(), { team, can, sees } = access;
-  const seesRepairs = opens(access, "/maintenance"), seesMoney = can("record_money", "confirm_money");
-  const stats = useQuery<any>({ queryKey: ["/api/dashboard/stats"] });
-  const properties = useQuery<Property[]>({ queryKey: ["/api/properties"] });
-  const maintenance = useQuery<MaintenanceRequest[]>({ queryKey: ["/api/maintenance"], enabled: seesRepairs });
-  const notifications = useQuery<any[]>({ queryKey: ["/api/notifications"] });
-  const financial = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"], enabled: sees("rent", "income", "occupancy") });
+  const [, go] = useLocation();
+  const [property, setProperty] = useState(""), [month, setMonth] = useState(thisMonth()), [paying, setPaying] = useState<RentRow | "choose" | null>(null);
+  const seesRent = opens(access, "/rent-schedule"), seesRepairs = opens(access, "/maintenance"), seesSummary = sees("rent", "income", "occupancy"), seesMoney = can("record_money", "confirm_money");
+  const properties = useProperties(), rent = useRent(), repairs = useRepairs();
+  const renewals = useQuery<RenewalList>({ queryKey: ["/api/renewals"] });
   const checks = useQuery<unknown[]>({ queryKey: ["/api/checks"], enabled: seesMoney });
-  const requests = maintenance.data ?? [];
-  const open = requests.filter((r) => r.status !== "closed" && r.status !== "completed");
-  const urgent = open.filter((r) => r.priority === "high");
-  const summary = financial.data;
-  const error = [properties, maintenance, financial].find((q) => q.isError);
-  const unread = (notifications.data ?? []).filter((n) => !n.isRead).length;
-  const recorded = summary?.source === "persisted";
+  const now = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"], enabled: seesSummary });
+  const chosen = useQuery<FinancialSummary>({ queryKey: [month === thisMonth() ? "/api/financial-summary" : `/api/financial-summary?period=${month}`], enabled: sees("income") });
 
-  return <div className="app-container">
-    <Header title={`Good morning, ${user?.name?.split(" ")[0] || "Manager"}`} subtitle={team?.companyName ?? "Operations cockpit"} showNotifications bgColor="bg-manager"
-      action={<><Link href="/account" aria-label="Your account" className="inline-flex h-9 items-center rounded-md p-2 text-white hover:bg-white/20"><UserRound className="h-5 w-5" /></Link>{!team && <Link href="/properties" className="text-white"><Button variant="ghost" size="sm" className="text-white hover:bg-white/20"><Building2 className="h-4 w-4 sm:mr-1.5" /><span className="sr-only sm:not-sr-only">Add property</span></Button></Link>}</>} />
-    <main className="mx-auto max-w-7xl px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-2">
-      <section className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-end">
-        <div><div className="mb-2 inline-flex items-center gap-2 rounded-full bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700"><Activity className="h-3.5 w-3.5" /> Decision desk</div>
-          <h2 className="text-2xl font-bold tracking-tight text-slate-950 md:text-3xl">Keep the portfolio moving.</h2>
-          <p className="mt-1 max-w-2xl text-sm text-slate-500">A grounded view of service health, collections, and the next operational decision.</p></div>
-        <div className="flex gap-2">{seesRepairs && <Link href="/maintenance"><Button variant="outline" className="border-slate-200 bg-white"><ClipboardList className="mr-2 h-4 w-4" /> Work orders</Button></Link>}<Link href="/reports"><Button className="bg-slate-950 text-white hover:bg-slate-800">Reports <ArrowUpRight className="ml-2 h-4 w-4" /></Button></Link></div>
-      </section>
-      {error && <div className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800"><span>Some live records could not be loaded. Financial figures remain limited to available persisted data.</span><Button variant="outline" size="sm" onClick={() => error.refetch()}>Retry</Button></div>}
-      {summary && <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge variant="outline" className="border-blue-200 bg-blue-50 text-blue-700">{recorded ? "Persisted records" : `Source: ${summary.source}`}</Badge><span>{summary.period.label}</span>{summary.occupancy && <><span>•</span><span>{summary.occupancy.occupiedUnits} of {summary.occupancy.totalUnits} units occupied</span></>}</div>}
-      {!!checks.data?.length && <Link href="/checks" className="mb-5 flex items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950"><span className="flex items-center gap-2"><ClipboardCheck className="h-4 w-4 shrink-0" />{checks.data.length === 1 ? "1 money entry is" : `${checks.data.length} money entries are`} waiting to be checked</span><ChevronRight className="h-4 w-4 shrink-0" /></Link>}
-      <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        {([
-          ["Properties", summary?.properties.length ?? stats.data?.totalProperties ?? properties.data?.length ?? "—", team ? "you look after" : "assigned portfolio", Building2, "text-blue-600 bg-blue-50", true],
-          ["Occupancy", summary?.occupancy ? pct(summary.occupancy.rate) : "—", summary?.occupancy ? `${summary.occupancy.occupiedUnits} occupied units` : "Awaiting persisted coverage", Users, "text-emerald-600 bg-emerald-50", sees("occupancy")],
-          ["Open work orders", maintenance.isLoading ? "…" : open.length, urgent.length ? `${urgent.length} high priority` : "No urgent queue", Wrench, urgent.length ? "text-amber-600 bg-amber-50" : "text-slate-600 bg-slate-100", seesRepairs],
-          ["Income received", summary ? money(summary.totals.collectedRent) : "—", summary ? summary.period.label : "No summary loaded", CircleDollarSign, "text-blue-700 bg-blue-50", sees("income")],
-          ["Net operating income", summary ? money(summary.totals.netOperatingIncome) : "—", summary ? "after operating expenses" : "No summary loaded", WalletCards, "text-violet-700 bg-violet-50", sees("income")],
-        ] as const).filter((card) => card[5]).map(([label, value, note, Icon, tone]) => <Card key={label} className="dashboard-card"><CardContent className="p-5"><div className={`mb-5 inline-flex rounded-xl p-2.5 ${tone}`}><Icon className="h-5 w-5" /></div><p className="text-2xl font-bold tracking-tight text-slate-950">{value}</p><p className="mt-1 text-sm font-medium text-slate-700">{label}</p><p className="mt-1 text-xs text-slate-500">{note}</p></CardContent></Card>)}
-      </section>
-      <FinanceLinks />
-      <div className="dashboard-grid">
-        {seesRepairs && <Card className="dashboard-card dashboard-span-8"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="font-semibold text-slate-950">Priority work orders</h3><p className="mt-1 text-xs text-slate-500">Requests needing an operational decision.</p></div><Link href="/maintenance" className="text-sm font-semibold text-blue-700">View queue</Link></div><CardContent className="p-5">
-          {maintenance.isLoading ? <div className="space-y-3">{[1, 2, 3].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}</div> : open.length === 0 ? <div className="rounded-xl border border-dashed border-emerald-200 bg-emerald-50/50 p-8 text-center"><CheckCircle2 className="mx-auto h-9 w-9 text-emerald-600" /><p className="mt-3 font-semibold">The queue is clear</p><p className="mt-1 text-sm text-slate-500">No open maintenance requests are recorded.</p></div> : <div className="space-y-3">{open.slice(0, 5).map((r) => <Link key={r.id} href="/maintenance" className="group flex items-center gap-3 rounded-xl border border-slate-100 p-3 transition hover:border-blue-200 hover:bg-blue-50/40"><div className={`rounded-lg p-2 ${r.priority === "high" ? "bg-red-50 text-red-600" : "bg-slate-100 text-slate-600"}`}><Wrench className="h-4 w-4" /></div><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{r.title}</p><p className="mt-1 truncate text-xs text-slate-500">{r.location || "Property location"} · {r.category}</p></div><Badge className={r.priority === "high" ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-600"}>{r.priority}</Badge><ChevronRight className="h-4 w-4 text-slate-300" /></Link>)}</div>}
-        </CardContent></Card>}
-        <Card className="dashboard-card dashboard-span-4"><div className="border-b border-slate-100 px-5 py-4"><h3 className="font-semibold">Next best actions</h3><p className="mt-1 text-xs text-slate-500">Keep records and residents moving.</p></div><CardContent className="space-y-3 p-5">{([
-          ["/team", UsersRound, team ? "Assign officers" : "Your team", team ? "Choose who looks after your properties" : "Staff, portfolios and permissions", "text-blue-600"],
-          ["/manager/messages", MessageCircle, "Messages", "Tenants, landlords and your team", "text-blue-600"],
-          ["/tenants", Users, "Review residents", "Keep tenant records current", "text-blue-600"],
-          ["/properties", Building2, "Check availability", "See units and properties", "text-blue-600"],
-          ["/notifications", AlertTriangle, "Clear notifications", unread ? `${unread} unread updates` : "You are all caught up", "text-amber-600"],
-          ["/kyc-review", ShieldCheck, "Verify accounts", "Review pending tenant and staff verifications", "text-emerald-600"],
-        ] as const).filter(([href]) => opens(access, href)).map(([href, Icon, title, note, color]) => <Link key={href} href={href} className="flex items-center gap-3 rounded-xl bg-slate-50 p-3 transition hover:bg-blue-50"><Icon className={`h-4 w-4 ${color}`} /><div className="flex-1"><p className="text-sm font-semibold">{title}</p><p className="text-xs text-slate-500">{note}</p></div><ChevronRight className="h-4 w-4 text-slate-400" /></Link>)}</CardContent></Card>
-        {sees("rent", "income", "occupancy") && <Card className="dashboard-card dashboard-span-8"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="font-semibold">Portfolio snapshot</h3><p className="mt-1 text-xs text-slate-500">Persisted financial and occupancy coverage by property.</p></div><Link href="/properties" className="text-sm font-semibold text-blue-700">View all</Link></div><CardContent className="p-5">{financial.isLoading ? <div className="h-24 animate-pulse rounded-xl bg-slate-100" /> : summary?.properties.length ? <div className="grid grid-cols-[minmax(0,1fr)] gap-3 md:grid-cols-[repeat(2,minmax(0,1fr))]">{summary.properties.slice(0, 6).map((p) => <Link key={p.propertyId} href={`/properties/${p.propertyId}`} className="rounded-xl border border-slate-100 p-3 transition hover:border-blue-200 hover:bg-blue-50/40"><div className="flex items-center gap-3"><Building2 className="h-5 w-5 text-blue-600" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{p.propertyName}</p><p className="text-xs text-slate-500">{[p.totalUnits === null ? "" : `${p.occupiedUnits}/${p.totalUnits} occupied`, p.collectedRent === null ? "" : `${money(p.collectedRent)} collected`].filter(Boolean).join(" · ") || "Open to see its units"}</p></div><ChevronRight className="h-4 w-4 text-slate-300" /></div></Link>)}</div> : <div className="rounded-xl border border-dashed border-slate-200 p-8 text-center"><Building2 className="mx-auto h-8 w-8 text-slate-300" /><p className="mt-2 text-sm text-slate-600">No persisted property financial records are available.</p></div>}</CardContent></Card>}
-        {sees("rent") && <Card className="dashboard-card dashboard-span-4"><CardContent className="p-5"><p className="text-sm font-semibold text-slate-700">Outstanding balance</p><p className="mt-2 text-3xl font-bold">{summary ? money(summary.totals.outstandingBalance) : "—"}</p><p className="mt-2 text-xs text-slate-500">{summary ? "Recorded balance for the selected period." : "Awaiting financial summary."}</p><Link href="/reports" className="mt-5 inline-flex items-center text-sm font-semibold text-blue-700">Inspect collections <ArrowUpRight className="ml-1 h-4 w-4" /></Link></CardContent></Card>}
-      </div>
-    </main><BottomNavigation role="property_manager" active="dashboard" />
-  </div>;
+  // Only properties with an empty unit are asked which units those are.
+  const withVacancies = (now.data?.properties ?? []).filter((row) => (row.totalUnits ?? 0) > (row.occupiedUnits ?? 0) && row.propertyType !== "hotel");
+  const units = useQueries({ queries: withVacancies.slice(0, 12).map((row) => ({ queryKey: ["/api/properties", row.propertyId, "units"] as const })) });
+
+  useEffect(() => warmUp([() => import("./properties"), () => import("./tenants"), () => import("./rent-schedule"), () => import("./maintenance"), () => import("./repair"), () => import("./tenant"), () => import("./property-details")]), []);
+
+  const name = properties.data?.find((row) => row.id === property)?.name;
+  const here = <T extends { propertyId: string }>(rows: T[] | undefined) => (rows ?? []).filter((row) => !property || row.propertyId === property);
+  const rents = here(rent.data);
+  const overdue = rents.filter((row) => rentState(row).id === "overdue"), owing = total(overdue, stillOwed), debtors = new Set(overdue.map((row) => row.tenantId)).size;
+  const open = here(repairs.data).filter(isOpenRepair).sort(byUrgency), urgent = open.filter((row) => row.priority === "high");
+  const ending = (renewals.data?.leases ?? []).filter((row) => (!name || row.propertyName === name) && row.daysLeft <= SOON && !row.ending && !["pending", "approved"].includes(row.renewal?.status ?? ""));
+  const vacant = withVacancies.slice(0, 12).flatMap((row, index) => property && row.propertyId !== property ? [] : ((units[index]?.data as Unit[] | undefined) ?? []).filter((unit) => unit.status === "vacant" && unit.rentalType === "tenancy").map((unit) => ({ unit, where: row.propertyName })));
+  // Counted from the units themselves, so it matches the list below. Past twelve properties, from the totals.
+  const empties = withVacancies.length <= 12 ? vacant.length : here(withVacancies).filter((row) => row.propertyType !== "shortlet_apartment").reduce((sum, row) => sum + row.totalUnits - row.occupiedUnits, 0);
+  const waiting = checks.data?.length ?? 0;
+
+  const due = rents.filter((row) => row.period === month && row.status !== "cancelled");
+  const expected = total(due, (row) => row.amount), left = total(due, (row) => row.remaining), paid = expected - left, rate = expected ? Math.round((paid / expected) * 100) : 0;
+  const before = total(rents.filter((row) => row.period < month), (row) => row.remaining);
+  const months = Array.from({ length: 6 }, (_, index) => shiftMonth(month, index - 5));
+  const points = months.map((item) => { const rows = rents.filter((row) => row.period === item && row.status !== "cancelled"), all = total(rows, (row) => row.amount); return { month: item, due: all, paid: all - total(rows, (row) => row.remaining) }; });
+
+  // Shortlets and hotels fill by the night, so they have their own pages.
+  const places = here(now.data?.properties).filter((row) => (row.totalUnits ?? 0) > 0 && row.propertyType !== "hotel" && row.propertyType !== "shortlet_apartment");
+  const allUnits = places.reduce((sum, row) => sum + row.totalUnits, 0), occupied = places.reduce((sum, row) => sum + row.occupiedUnits, 0);
+  const income = property ? chosen.data?.properties.find((row) => row.propertyId === property) : chosen.data?.totals;
+  const attention = [...(seesRent ? [rent] : []), ...(seesRepairs ? [repairs] : []), renewals];
+  const nothing = !overdue.length && !urgent.length && !ending.length && !waiting && !vacant.length;
+  const tenantName = (row: { tenantName: string; propertyName: string; unitNumber: string }) => `${row.propertyName}, unit ${row.unitNumber}`;
+  const broken = attention.filter((query) => query.isError);
+
+  const action = can("record_money") ? <Button onClick={() => setPaying("choose")}><Plus aria-hidden />Record payment</Button>
+    : undefined;
+  return (
+    <div className="app-container">
+      <Header title="Overview" subtitle={team?.companyName ?? user?.name} action={<span className="hidden sm:block">{action}</span>} />
+      <Page>
+        {(properties.data?.length ?? 0) > 1 && <PropertyFilter properties={properties.data!} value={property} onChange={setProperty} />}
+
+        {properties.data?.length === 0 && !team ? <Section flush><Empty icon={Building2} title="Add your first property" action={<Button asChild><Link href="/add-property">Add property</Link></Button>}>Then add its units and tenants, and this page will show what needs your attention.</Empty></Section> : <>
+        <Glance items={[
+          ...(seesRent ? [{ label: "Overdue rent", value: rent.data ? money(owing) : "—", note: rent.data ? (debtors ? `${count(debtors, "tenant")} owe${debtors === 1 ? "s" : ""}` : "Nobody owes") : "Not loaded", tone: (owing ? "bad" : rent.data ? "good" : "quiet") as Tone, href: "/rent-schedule" }] : []),
+          ...(seesRepairs ? [{ label: "Open repairs", value: repairs.data ? String(open.length) : "—", note: repairs.data ? (urgent.length ? `${urgent.length} urgent` : "None urgent") : "Not loaded", tone: (urgent.length ? "bad" : open.length ? "due" : repairs.data ? "good" : "quiet") as Tone, href: "/maintenance" }] : []),
+          { label: "Leases ending", value: renewals.data ? String(ending.length) : "—", note: renewals.data ? `Within ${SOON} days` : "Not loaded", tone: ending.length ? "due" : renewals.data ? "good" : "quiet", href: "/renewals" },
+          ...(sees("occupancy") ? [{ label: "Empty units", value: now.data && !units.some((query) => query.isLoading) ? String(empties) : "—", note: now.data ? (empties ? "Ready for a tenant" : "All let") : "Not loaded", tone: "quiet" as Tone, href: "/properties" }] : []),
+        ]} />
+
+        <Section title="Needs attention" flush>
+          {broken.length > 0 && <div className="border-b"><LoadError queries={broken} what="everything that needs attention" /></div>}
+          {attention.some((query) => query.isLoading) ? <RowsLoading rows={4} /> : nothing && !broken.length ? <Empty title="Nothing needs you right now">No overdue rent, urgent repairs or leases ending soon.</Empty> : <>
+            {waiting > 0 && !property && <ul><Item icon={ClipboardCheck} tone="due" title={`${count(waiting, "money entry", "money entries")} to check`} detail={waiting === 1 ? "It doesn't count until someone confirms it." : "They don't count until someone confirms them."}><Button asChild size="sm" variant="outline"><Link href="/checks">Check</Link></Button></Item></ul>}
+            {overdue.length > 0 && <Part title="Overdue rent" number={overdue.length} all="See all overdue" href="/rent-schedule">{overdue.slice(0, SHOWN).map((row) => (
+              <Item key={row.key} icon={Wallet} tone="bad" title={row.tenantName} detail={`${tenantName(row)} · ${count(daysSince(row.dueDate), "day")} late`} amount={money(stillOwed(row))}>
+                {canRecord(row, access) ? <Button size="sm" variant="outline" aria-label={`Record payment from ${row.tenantName}`} onClick={() => setPaying(row)}>Record payment</Button> : <Button asChild size="sm" variant="outline"><Link href={`/tenants/${row.tenantId}`}>View tenant</Link></Button>}
+              </Item>))}</Part>}
+            {urgent.length > 0 && <Part title="Urgent repairs" number={urgent.length} all="See all repairs" href="/maintenance">{urgent.slice(0, SHOWN).map((row) => (
+              <Item key={row.id} icon={Wrench} tone="bad" title={row.title} detail={`${properties.data?.find((item) => item.id === row.propertyId)?.name ?? "Property"} · ${daysSince(row.createdAt) < 1 ? "reported today" : `waiting ${ageText(row.createdAt)}`} · ${row.assignedTo ? row.assigneeName ?? "assigned" : "nobody assigned"}`}>
+                <Button asChild size="sm" variant="outline"><Link href={`/maintenance/${row.id}`} aria-label={`${row.assignedTo ? "View" : "Assign"} ${row.title}`}>{row.assignedTo || !can("maintenance") ? "View" : "Assign"}</Link></Button>
+              </Item>))}</Part>}
+            {ending.length > 0 && <Part title="Leases ending soon" number={ending.length} all="See all leases" href="/renewals">{ending.slice(0, SHOWN).map((row) => (
+              <Item key={row.leaseId} icon={FilePen} tone="due" title={row.tenantName} detail={`${tenantName(row)} · ${row.daysLeft < 0 ? "ended" : "ends"} ${showDate(row.endDate)}${row.daysLeft >= 0 ? `, ${row.daysLeft ? `in ${count(row.daysLeft, "day")}` : "today"}` : ""}`}>
+                <Button asChild size="sm" variant="outline"><Link href={can("leases") ? `/renewals/new/${row.leaseId}` : "/renewals"} aria-label={`${can("leases") ? "Renew" : "View"} ${row.tenantName}'s lease`}>{can("leases") ? "Renew" : "View"}</Link></Button>
+              </Item>))}</Part>}
+            {vacant.length > 0 && <Part title="Empty units" number={vacant.length} all="See properties" href="/properties">{vacant.slice(0, SHOWN).map(({ unit, where }) => (
+              <Item key={unit.id} icon={DoorOpen} tone="quiet" title={`Unit ${unit.unitNumber}`} detail={`${where} · usually ${money(unit.rentAmount)}`}>
+                <Button asChild size="sm" variant="outline"><Link href={can("leases") ? `/add-tenant?property=${unit.propertyId}&unit=${unit.id}` : `/properties/${unit.propertyId}`} aria-label={`${can("leases") ? "Add a tenant to" : "View"} unit ${unit.unitNumber}, ${where}`}>{can("leases") ? "Add tenant" : "View"}</Link></Button>
+              </Item>))}</Part>}
+          </>}
+        </Section>
+
+        {(seesRent || sees("income")) && <div className="grid gap-6 lg:grid-cols-2">
+          <Section title={`Rent for ${showMonth(month)}`} action={<div className="-mr-2 flex"><Button size="icon" variant="ghost" aria-label={`Show ${showMonth(shiftMonth(month, -1))}`} onClick={() => setMonth(shiftMonth(month, -1))}><ChevronLeft aria-hidden /></Button><Button size="icon" variant="ghost" aria-label={`Show ${showMonth(shiftMonth(month, 1))}`} disabled={month >= shiftMonth(thisMonth(), 12)} onClick={() => setMonth(shiftMonth(month, 1))}><ChevronRight aria-hidden /></Button></div>}>
+            {seesRent && <Loaded queries={[rent]} what="rent" rows={2}>
+              {expected > 0 ? <>
+                <p className="font-display text-[28px] font-semibold tabular-nums leading-tight">{money(paid)}</p>
+                <p className="text-sm text-muted-foreground">paid of <span className="tabular-nums">{money(expected)}</span> due this month</p>
+                <div role="img" aria-label={`${rate}% collected`} className="my-4 h-3 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-primary" style={{ width: `${rate}%` }} /></div>
+              </> : <p className="pb-3 text-sm text-muted-foreground">No rent falls due in {showMonth(month)}.</p>}
+              <dl className="divide-y border-t text-sm">{([
+                ...(expected > 0 ? [["Still to pay for this month", money(left)], ["Collection rate", `${rate}%`]] : []),
+                ...(before > 0 ? [["Unpaid from earlier months", money(before)]] : []),
+              ] as [string, string][]).map(([label, value]) => <div key={label} className="flex justify-between gap-4 py-2.5"><dt className="text-muted-foreground">{label}</dt><dd className="font-semibold tabular-nums">{value}</dd></div>)}</dl>
+            </Loaded>}
+            {sees("income") && (chosen.isError ? <LoadError queries={[chosen]} what="income" /> : <dl className="divide-y border-t text-sm">
+              <div className="flex justify-between gap-4 py-2.5"><dt className="text-muted-foreground">All income received this month</dt><dd className="font-semibold tabular-nums">{money(income?.collectedRent)}</dd></div>
+              <div className="flex justify-between gap-4 pt-2.5"><dt className="text-muted-foreground">Left after expenses and repairs</dt><dd className="font-semibold tabular-nums">{money(income?.netOperatingIncome)}</dd></div>
+            </dl>)}
+          </Section>
+          {seesRent && <Section title="Last six months" note="Rent by the month it was due"><Loaded queries={[rent]} what="the chart" rows={2}>{points.some((point) => point.due) ? <RentTrend points={points} /> : <Empty icon={Wallet} title="No rent due yet">This fills in as rent falls due.</Empty>}</Loaded></Section>}
+        </div>}
+
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          {sees("occupancy") && <Section title="Occupancy" flush action={<TextLink href="/properties">All properties</TextLink>} note={now.data && allUnits ? `${occupied} of ${count(allUnits, "unit")} let (${Math.round((occupied / allUnits) * 100)}%)` : undefined}>
+            <Loaded queries={[now]} what="occupancy">{places.length ? <div className="divide-y">{places.slice(0, 6).map((row) => (
+              <LinkRow key={row.propertyId} href={`/properties/${row.propertyId}`}><div className="flex items-center justify-between gap-3"><span className="min-w-0 break-words font-medium">{row.propertyName}</span><span className="shrink-0 text-sm tabular-nums text-muted-foreground">{row.occupiedUnits} of {row.totalUnits}</span></div>
+                <div aria-hidden className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-primary" style={{ width: `${(row.occupiedUnits / row.totalUnits) * 100}%` }} /></div></LinkRow>))}</div>
+              : <Empty icon={DoorOpen} title="No units yet">Add units to a property to see how full it is.</Empty>}</Loaded></Section>}
+          {seesSummary && !property && <Section title="Recent activity" flush><Loaded queries={[now]} what="recent activity">{now.data?.recentActivity.length ? <Activity items={now.data.recentActivity.slice(0, 6)} />
+            : <Empty title="Nothing recorded yet">Payments, expenses and repairs will show here.</Empty>}</Loaded></Section>}
+        </div>
+        </>}
+        {action && <div className="sm:hidden [&>button]:w-full">{action}</div>}
+      </Page>
+      <RecordPayment target={paying} onClose={() => setPaying(null)} />
+    </div>
+  );
 }

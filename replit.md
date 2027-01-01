@@ -26,8 +26,11 @@ The application follows a monorepo structure with clear separation between clien
 - **Build Tool**: Vite with custom configuration for development
 - **Routing**: wouter for client-side routing
 - **UI Library**: shadcn/ui components built on Radix UI primitives
-- **Styling**: Tailwind CSS with custom design tokens for role-based theming
-- **Forms**: React Hook Form with Zod validation
+- **Styling**: Tailwind CSS. Colours are tokens in `client/src/index.css` and `tailwind.config.ts`: brand teal for main actions and the current page only, green paid/resolved, amber due/pending, red overdue/urgent, grey empty. Always with a label or icon
+- **Shared pieces**: `client/src/components/app/` (page sections, panels, confirmations, money boxes, loading/empty/error states, tables that become rows on phones). Use `Confirm` or `useAsk` before money moves or something is undone
+- **Dates, money and phones**: `client/src/lib/format.ts` (₦1,250,000, 14 Mar 2027, +234 803 000 0012). Do not format them in pages
+- **Navigation**: `client/src/components/layout/navigation.ts` lists the menu; `app-shell.tsx` shows a sidebar from 1024px and a bottom bar below that
+- **Forms**: `Field` shows the label, hint and error together; the server validates with Zod
 - **HTTP Client**: Custom fetch wrapper with TanStack Query
 
 ### Backend Architecture
