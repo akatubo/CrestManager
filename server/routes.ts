@@ -62,6 +62,15 @@ const notifyTenantOfPayment = (payment: Payment) => {
   });
 };
 
+/** A lease can only be given to someone this person can already see, never to another company's tenant. */
+async function canLetTo(user: { id: string; role: string }, tenantId: string): Promise<boolean> {
+  const [living, without] = await Promise.all([
+    user.role === "landlord" ? storage.getTenantsByOwner(user.id) : storage.getTenantsByManager(user.id),
+    storage.getTenantsWithoutUnit(user.id, user.role),
+  ]);
+  return [...living, ...without].some((tenant) => tenant.id === tenantId);
+}
+
 /** Runs before multer, so anonymous callers can't make the server buffer files. */
 const requireAuth: RequestHandler = (req, res, next) => {
   if (!req.isAuthenticated()) return res.sendStatus(401);
@@ -636,7 +645,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
       if (unit.rentalType !== "tenancy") return res.status(409).json({ error: NOT_FOR_TENANCY });
       const tenant = await storage.getUser(parsed.data.tenantId);
-      if (!tenant || tenant.role !== "tenant") {
+      if (!tenant || tenant.role !== "tenant" || !(await canLetTo(req.user, tenant.id))) {
         return res.status(400).json({ error: "tenantId must identify a tenant" });
       }
 
@@ -674,6 +683,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         const activated = await storage.createAndActivateLease(leaseInput, syncUpdates, status, instalments);
         await finance.fixLeaseTerms(activated.id);
+        const place = await storage.getProperty(activated.propertyId);
+        await storage.createNotification({
+          userId: activated.tenantId, type: "lease", relatedId: activated.id, isRead: false,
+          title: "You have a new lease", message: `Unit ${unit.unitNumber}, ${place?.name}. Open Lease to see the dates and rent.`,
+        });
         return res.status(201).json(activated);
       }
 
@@ -1666,6 +1680,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       } else {
         return res.sendStatus(403);
       }
+      tenants = [...tenants, ...(await storage.getTenantsWithoutUnit(req.user.id, req.user.role))];
 
       // Never expose passwords — tenant rows come from storage but include user fields
       res.json(tenants.map(sanitizeUser));

@@ -7,6 +7,7 @@ import { Glance, Item, Part, SHOWN } from "@/components/app/attention";
 import { RentTrend } from "@/components/app/trend";
 import { Activity } from "@/components/app/activity";
 import { warmUp } from "@/components/app/page-loading";
+import { Updated } from "@/components/app/updated";
 import { Header } from "@/components/layout/header";
 import { RecordPayment } from "@/components/payments/record-payment";
 import { Button } from "@/components/ui/button";
@@ -70,7 +71,7 @@ export default function ManagerDashboard() {
     <div className="app-container">
       <Header title="Overview" subtitle={team?.companyName ?? user?.name} action={<span className="hidden sm:block">{action}</span>} />
       <Page>
-        {(properties.data?.length ?? 0) > 1 && <PropertyFilter properties={properties.data!} value={property} onChange={setProperty} />}
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1"><PropertyFilter properties={properties.data ?? []} value={property} onChange={setProperty} /><Updated className="ml-auto" /></div>
 
         {properties.data?.length === 0 && !team ? <Section flush><Empty icon={Building2} title="Add your first property" action={<Button asChild><Link href="/add-property">Add property</Link></Button>}>Then add its units and tenants, and this page will show what needs your attention.</Empty></Section> : <>
         <Glance items={[

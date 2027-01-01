@@ -1,6 +1,6 @@
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
-import { Express } from "express";
+import type { Express, Response } from "express";
 import session from "express-session";
 import { createHash, scrypt, randomBytes, timingSafeEqual } from "crypto";
 import { promisify } from "util";
@@ -8,6 +8,7 @@ import { storage, normalizeEmail } from "./storage.js";
 import { sendPasswordResetEmail } from "./email.js";
 import { allowAttempt, clearAttempts, withinLimit } from "./throttle.js";
 import { activeMember, describeStaff } from "./team.js";
+import { beginTwoFactor, confirmTwoFactor, endTwoFactor, twoFactorState, spendTwoFactorCode } from "./two-factor.js";
 import { User as SelectUser } from "../shared/schema.js";
 import { z } from "zod";
 
@@ -153,6 +154,75 @@ export function setupAuth(app: Express) {
     }
   });
 
+  /** Answers for itself when the code is wrong. Limited per account, so it can't be guessed from many addresses. */
+  const codeIsGood = async (res: Response, userId: string, code: string): Promise<boolean> => {
+    if (!(await allowAttempt(res, { scope: "two-factor", subject: userId, max: 10, windowSeconds: 15 * MINUTE }))) return false;
+    if (await spendTwoFactorCode(userId, code)) {
+      await clearAttempts("two-factor", userId);
+      return true;
+    }
+    res.status(400).json({ error: "That code isn't right, or it has been used. Wait for the next one and try again." });
+    return false;
+  };
+  const passwordIsRight = async (res: Response, userId: string, password: unknown): Promise<boolean> => {
+    if (!(await allowAttempt(res, { scope: "change-password", subject: userId, max: 10, windowSeconds: 15 * MINUTE }))) return false;
+    const user = await storage.getUser(userId);
+    if (user && typeof password === "string" && (await comparePasswords(password, user.password))) {
+      await clearAttempts("change-password", userId);
+      return true;
+    }
+    res.status(400).json({ error: "Your password is incorrect" });
+    return false;
+  };
+
+  app.get("/api/two-factor", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      res.json(await twoFactorState(req.user.id));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/two-factor/setup", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (!(await passwordIsRight(res, req.user.id, req.body?.password))) return;
+      const started = await beginTwoFactor(req.user.id, req.user.email);
+      if (!started) return res.status(409).json({ error: "Two-step sign-in is already on" });
+      res.set("Cache-Control", "no-store").json(started);
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/two-factor/confirm", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (!(await allowAttempt(res, { scope: "two-factor", subject: req.user.id, max: 10, windowSeconds: 15 * MINUTE }))) return;
+      const recoveryCodes = await confirmTwoFactor(req.user.id, String(req.body?.code ?? ""));
+      if (!recoveryCodes) return res.status(400).json({ error: "That code isn't right. Check the app and try the newest code." });
+      await clearAttempts("two-factor", req.user.id);
+      // Anyone already signed in elsewhere got in without a code.
+      await storage.destroyUserSessions(req.user.id, req.sessionID);
+      res.set("Cache-Control", "no-store").json({ recoveryCodes });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/two-factor/off", async (req, res, next) => {
+    try {
+      if (!req.isAuthenticated()) return res.sendStatus(401);
+      if (!(await passwordIsRight(res, req.user.id, req.body?.password))) return;
+      if (!(await codeIsGood(res, req.user.id, String(req.body?.code ?? "")))) return;
+      await endTwoFactor(req.user.id);
+      res.json({ on: false });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.post("/api/register", async (req, res, next) => {
     try {
       // FIX (1): validate only allowed identity fields; never trust a client-supplied role.
@@ -221,6 +291,12 @@ export function setupAuth(app: Express) {
       try {
         if (user.role === "portfolio_staff" && !(await activeMember(user.id))) {
           return res.status(403).json({ error: "Your access has been paused. Ask your company." });
+        }
+        if ((await twoFactorState(user.id)).on) {
+          const code = typeof req.body.code === "string" ? req.body.code.trim() : "";
+          // The password was right, so say a code is needed. Nobody is signed in yet.
+          if (!code) return res.status(200).json({ needsCode: true });
+          if (!(await codeIsGood(res, user.id, code))) return;
         }
         account = await ownAccount(user);
       } catch (error) {

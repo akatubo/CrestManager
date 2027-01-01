@@ -1,12 +1,33 @@
-import { useQuery } from "@tanstack/react-query";
-import { useAuth } from "@/hooks/use-auth";
-import { Header } from "@/components/layout/header";
+import { Glance } from "@/components/app/attention";
+import { Updated } from "@/components/app/updated";
+import { Empty, Loaded, Page, Section, TextLink } from "@/components/app/ui";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Link } from "wouter";
+import { Header } from "@/components/layout/header";
 import { MaintenanceCard } from "@/components/maintenance/maintenance-card";
-import { AlertCircle, ClipboardList, CheckCircle, Clock, ArrowRight } from "lucide-react";
-import type { MaintenanceRequest } from "@shared/schema";
-export default function MaintenanceStaffDashboard(){const {user}=useAuth();const q=useQuery<MaintenanceRequest[]>({queryKey:["/api/maintenance"]});const all=q.data||[];const assigned=all.filter(r=>r.assignedTo===user?.id);const active=assigned.filter(r=>r.status==="in_progress");const open=assigned.filter(r=>r.status==="open");const closed=assigned.filter(r=>r.status==="closed");return <div className="app-container"><Header title={`Hello, ${user?.name?.split(" ")[0]||"Technician"}`} subtitle="Your repair jobs" showNotifications bgColor="bg-maintenance"/><main className="p-4 sm:p-6 pb-nav max-w-5xl mx-auto space-y-5">{q.isError&&<Card className="border-red-200 bg-red-50"><CardContent className="p-4 flex gap-2 text-sm text-red-800"><AlertCircle className="w-4 h-4"/>Queue unavailable. <button className="underline" onClick={()=>q.refetch()}>Try again</button></CardContent></Card>}<div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{[[open.length,"Ready","text-amber-600",ClipboardList],[active.length,"In progress","text-blue-600",Clock],[closed.length,"Completed","text-emerald-600",CheckCircle],[assigned.length,"Assigned","text-slate-700",ArrowRight]].map(([n,l,c,I]:any)=><Card key={l}><CardContent className="p-4"><I className={`w-5 h-5 ${c}`}/><p className="text-2xl font-semibold mt-3">{q.isLoading?"…":n}</p><p className="text-sm text-muted-foreground">{l}</p></CardContent></Card>)}</div><Card><CardContent className="p-5 flex justify-between items-center gap-4"><div><h2 className="font-semibold">Today’s field queue</h2><p className="text-sm text-muted-foreground">Start work when you arrive. Close only with notes.</p></div><Button asChild variant="outline"><Link href="/work-orders">Open full queue <ArrowRight className="w-4 h-4 ml-2"/></Link></Button></CardContent></Card><section><div className="flex justify-between items-center mb-3"><h2 className="font-semibold">Assigned to you</h2><Badge variant="outline">{assigned.length} total</Badge></div>{q.isLoading?[1,2].map(i=><div key={i} className="h-36 rounded-xl bg-muted animate-pulse mb-3"/>):assigned.length?<div className="space-y-3">{assigned.slice(0,5).map(r=><MaintenanceCard key={r.id} request={r}/>)}</div>:<Card><CardContent className="p-10 text-center"><CheckCircle className="mx-auto mb-3 text-muted-foreground"/><p className="font-medium">Your queue is clear</p><p className="text-sm text-muted-foreground mt-1">Assigned requests will show up here.</p></CardContent></Card>}</section></main><BottomNavigation role="maintenance_staff" active="dashboard"/></div>}
+import { useAuth } from "@/hooks/use-auth";
+import { byUrgency, isOpenRepair, useJobs } from "@/lib/records";
+
+const SHOWN = 5;
+
+export default function MaintenanceStaffDashboard() {
+  const { user } = useAuth(), jobs = useJobs(), all = jobs.data ?? [];
+  const open = all.filter(isOpenRepair).sort(byUrgency), started = open.filter((row) => row.status === "in_progress").length, urgent = open.filter((row) => row.priority === "high").length;
+  const number = (value: number) => jobs.data ? String(value) : "—";
+  return (
+    <div className="app-container">
+      <Header title={`Hello, ${user?.name?.split(" ")[0] ?? ""}`} subtitle="Your repair jobs" showNotifications />
+      <Page className="max-w-4xl">
+        <Glance items={[
+          { label: "To start", value: number(open.length - started), note: "Given to you", tone: "due", href: "/work-orders" },
+          { label: "In progress", value: number(started), note: "Finish with a note", tone: "info", href: "/work-orders" },
+          { label: "Urgent", value: number(urgent), note: "Do these first", tone: urgent ? "bad" : "quiet", href: "/work-orders" },
+          { label: "Finished", value: number(all.length - open.length), note: "All time", tone: "good", href: "/history" },
+        ]} />
+        <div className="flex flex-wrap items-center justify-between gap-x-4"><h2 className="text-base font-semibold">Jobs to do</h2><Updated /></div>
+        {open.length ? <div className="space-y-3">{open.slice(0, SHOWN).map((row) => <MaintenanceCard key={row.id} request={row} />)}{open.length > SHOWN && <TextLink href="/work-orders">See all {open.length} jobs</TextLink>}</div>
+          : <Section flush><Loaded queries={[jobs]} what="your jobs"><Empty title="No jobs to do">New jobs show here when a manager gives them to you.</Empty></Loaded></Section>}
+      </Page>
+      <BottomNavigation role="maintenance_staff" active="dashboard" />
+    </div>
+  );
+}

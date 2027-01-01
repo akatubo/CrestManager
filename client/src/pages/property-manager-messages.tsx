@@ -64,7 +64,7 @@ export default function PropertyManagerMessages() {
               {!mine && <div className="mt-2 flex flex-wrap gap-2"><Button size="sm" variant="outline" aria-label={`Reply to ${message.senderName}`} onClick={() => setOpen(message)}><Reply aria-hidden />Reply</Button>
                 {fresh && <Button size="sm" variant="ghost" disabled={read.isPending} onClick={() => read.mutate({ method: "PATCH", url: `/api/messages/${message.id}/read`, body: {} })}>Mark as read</Button>}</div>}
             </li>;
-          })}</ul> : <Empty icon={MessageCircle} title="No messages yet">{contacts.data?.length ? "Use New message to write to a tenant, landlord or colleague." : "Messages from tenants and landlords will appear here."}</Empty>}</Loaded>
+          })}</ul> : <Empty icon={MessageCircle} title="No messages yet">{contacts.data?.length ? user?.role === "landlord" ? "Use New message to write to whoever looks after your properties." : "Use New message to write to a tenant, landlord or colleague." : "Messages people send you will appear here."}</Empty>}</Loaded>
         </Section>
       </Page>
       <Panel open={!!open} onClose={close} title={replyTo ? `Reply to ${replyTo.senderName}` : "New message"} description={replyTo?.subject || undefined}>

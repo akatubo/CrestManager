@@ -164,6 +164,13 @@ The application implements comprehensive role-based access:
 - `activity_log` can't be edited or deleted, by database trigger.
 - Needs migration `0012_team_portfolios.sql` (`npm run db:migrate`) before deploying.
 
+### Alerts, freshness and two-step sign-in
+- `server/alerts.ts` sends every alert. The in-app copy is always kept. Phone and email copies follow the person's switches: `paymentReminders` covers rent and payments, `maintenanceAlerts` covers repairs, and everything else is always sent. Only landlords get alert emails. Text messages aren't built (they need a paid provider), so that switch is hidden.
+- Open pages refresh every 5 minutes (`client/src/lib/freshness.ts`), but not in the background, offline, while a form or dialog is open, or after 30 minutes untouched. If a refresh fails, the page keeps what it was showing and says so.
+- A lease can only be given to a tenant the company invited or has housed (`canLetTo` in `server/routes.ts`).
+- Two-step sign-in (`server/two-factor.ts`) uses an authenticator app. Its secret is encrypted with a key made from `SESSION_SECRET`, so changing that value locks out everyone who turned it on. Someone who loses both their phone and recovery codes needs their `two_factor` row deleted, after you've checked who they are.
+- Needs migration `0013_two_step_sign_in.sql` (`npm run db:migrate`) before deploying. **Without it, nobody can sign in.**
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL

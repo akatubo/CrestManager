@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Plus, SearchX, Wallet } from "lucide-react";
 import { FinancePage } from "@/components/finance/shared";
 import { Choices, Empty, Loaded, PropertyFilter, SearchBox, Section, selectClass } from "@/components/app/ui";
+import { Updated } from "@/components/app/updated";
 import { RecordPayment } from "@/components/payments/record-payment";
 import { RentRows } from "@/components/payments/rent-rows";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ export default function RentSchedule() {
           <select aria-label="Month rent is due" className={`${selectClass} flex-1 basis-32 sm:!w-48 sm:flex-none`} value={month} onChange={(event) => change(() => setMonth(event.target.value))}><option value="">Any month</option>{months.map((item) => <option key={item} value={item}>{showMonth(item)}</option>)}</select></div>
         <Choices label="Show" value={show} onChange={(value) => change(() => setShow(value))} options={SHOWS.map(([id, label]) => [id, label, rent.data ? sorted(id).length : undefined] as const)} />
       </div>
+      <Updated className="mb-1 justify-end" />
       <Section flush><Loaded queries={[rent]} what="rent" rows={5}>
         {list.length ? <><div className="flex justify-between gap-4 border-b bg-slate-50 px-4 py-2.5 text-sm"><span className="text-muted-foreground">{show === "paid" ? "Total paid" : show === "pending" ? "Total to check" : "Total left to pay"}</span><strong className="tabular-nums">{money(sum)}</strong></div>
           <RentRows rows={list.slice(0, limit)} onRecord={setPaying} />{list.length > limit && <div className="border-t p-3 text-center"><Button variant="ghost" onClick={() => setLimit(limit + 50)}>Show 50 more</Button></div>}</>

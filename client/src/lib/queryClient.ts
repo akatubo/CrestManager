@@ -1,4 +1,4 @@
-import { QueryClient, QueryFunction } from "@tanstack/react-query";
+import { QueryCache, QueryClient, QueryFunction } from "@tanstack/react-query";
 
 /** Prefer the server's own wording over raw JSON, since this is shown to people. */
 export function errorMessage(status: number, text: string): string {
@@ -16,9 +16,14 @@ export function errorMessage(status: number, text: string): string {
   return `${status}: ${text}`;
 }
 
+/** What the server said no to. Its status tells a refusal from a server that is struggling. */
+class ApiError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
-    throw new Error(errorMessage(res.status, (await res.text()) || res.statusText));
+    throw new ApiError(res.status, errorMessage(res.status, (await res.text()) || res.statusText));
   }
 }
 
@@ -57,6 +62,15 @@ export const getQueryFn: <T>(options: {
   };
 
 export const queryClient = new QueryClient({
+  queryCache: new QueryCache({
+    // A refresh that fails on a weak connection keeps what is already on screen.
+    // It stays marked as out of date, which lib/freshness.ts shows. Being
+    // refused is different: that data may no longer be theirs to see.
+    onError: (error, query) => {
+      if (query.state.data === undefined || (error instanceof ApiError && error.status < 500)) return;
+      query.setState({ status: "success", error: null, isInvalidated: true });
+    },
+  }),
   defaultOptions: {
     queries: {
       queryFn: getQueryFn({ on401: "throw" }),

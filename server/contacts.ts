@@ -44,6 +44,18 @@ export async function contactsFor(user: User): Promise<Contact[]> {
       ? [{ id: lead.member.userId, name: lead.name, about: property.managerName ?? "" }]
       : [{ id: property.managerId, name: property.managerName ?? "Property manager", about: "Property manager" }];
   }
+  if (user.role === "landlord") {
+    // Whoever looks after each of their properties, and the company itself.
+    const rows = await db.select({ id: properties.id, name: properties.name, managerId: users.id, managerName: users.name }).from(properties)
+      .innerJoin(users, eq(users.id, properties.managerId)).where(and(eq(properties.ownerId, user.id), ne(properties.managerId, user.id))).orderBy(asc(properties.name));
+    const people = new Map<string, Contact>();
+    for (const row of rows) {
+      const lead = await leadOf(row.id);
+      if (lead?.member.permissions.message_landlords && !people.has(lead.member.userId)) people.set(lead.member.userId, { id: lead.member.userId, name: lead.name, about: `${row.managerName}, for ${row.name}` });
+      if (!people.has(row.managerId)) people.set(row.managerId, { id: row.managerId, name: row.managerName, about: "Property manager" });
+    }
+    return Array.from(people.values());
+  }
   if (user.role !== "portfolio_staff" && user.role !== "property_manager") return [];
   const loaded = user.role === "portfolio_staff" ? await loadStaff(user) : undefined;
   if (user.role === "portfolio_staff" && !loaded) return [];

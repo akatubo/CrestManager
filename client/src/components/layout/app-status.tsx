@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { Bell, Download, Share, WifiOff, X } from "lucide-react";
+import { Bell, Download, RefreshCw, Share, WifiOff, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
+import { refresh, useFreshness } from "@/lib/freshness";
 import { install, isIos, isPhone, pushIsOn, pushSupported, syncPush, turnOffPush, turnOnPush, useAppState } from "@/lib/pwa";
 
 const DISMISSED = "crest-install-dismissed";
@@ -43,7 +44,7 @@ function InstallButton({ className }: { className?: string }) {
 /** Messages about the app itself, shown above every page. */
 export function AppStatus() {
   const { user } = useAuth();
-  const { online, installed, updateReady } = useAppState();
+  const { online, installed, updateReady } = useAppState(), { failed, busy } = useFreshness();
   const [location] = useLocation();
   const [dismissed, setDismissed] = useState(() => localStorage.getItem(DISMISSED) === "1");
 
@@ -60,6 +61,11 @@ export function AppStatus() {
           <WifiOff className="h-4 w-4 shrink-0" />You're offline. What you see may be out of date, and changes won't be saved.
         </div>
       )}
+      {online && user && failed && !busy && (
+        <div role="status" className={`${row} sticky top-0 z-40 bg-amber-100 text-amber-950`}>
+          <span className="flex-1">We couldn't refresh this page, so it may be out of date.</span><Button size="sm" variant="outline" onClick={() => void refresh()}><RefreshCw aria-hidden />Try again</Button>
+        </div>
+      )}
       {online && updateReady && (
         <div role="status" className={`${row} sticky top-0 z-40 justify-between bg-slate-900 text-white`}>
           A new version is ready.<Button size="sm" variant="secondary" onClick={() => window.location.reload()}>Update</Button>
@@ -70,7 +76,7 @@ export function AppStatus() {
           <img src="/icons/icon-192.png" alt="" className="h-9 w-9" />
           <p className="flex-1 leading-tight">Use CrestManager as an app on this phone</p>
           <InstallButton />
-          <button type="button" aria-label="Don't show this again" onClick={dismiss} className="-mr-2 p-2 text-slate-500"><X className="h-4 w-4" /></button>
+          <button type="button" aria-label="Don't show this again" onClick={dismiss} className="-mr-3 grid h-11 w-11 shrink-0 place-items-center text-slate-500"><X className="h-4 w-4" /></button>
         </div>
       )}
     </>

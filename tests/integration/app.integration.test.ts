@@ -49,7 +49,7 @@ beforeEach(async () => {
   Object.entries(ENV).forEach(([key, value]) => vi.stubEnv(key, value));
   send.mockReset().mockResolvedValue({ statusCode: 201, body: "", headers: {} });
   await pool.query("TRUNCATE TABLE auth_throttle, session, users, rent_reminders CASCADE");
-  const person = (id: string, role: User["role"]) => ({ id, name: `Name-${id}`, email: `${id}@app.invalid`, role, password: hash, kycStatus: "approved" as const });
+  const person = (id: string, role: User["role"]) => ({ id, name: `Name-${id}`, email: `${id}@app.invalid`, role, password: hash, kycStatus: "approved" as const, invitedBy: role === "tenant" ? "manager" : null });
   await db.insert(users).values([person("landlord", "landlord"), person("manager", "property_manager"), person("tenant", "tenant")]);
   await db.insert(properties).values({ id: "p", name: "Palm", address: "A", region: "Lagos", ownerId: "landlord", managerId: "manager" });
   await db.insert(units).values({ id: "u", propertyId: "p", unitNumber: "1", type: "apartment", rentAmount: "1000000" });
@@ -134,7 +134,7 @@ describe("rent payments", () => {
     const second = await pay(tenant);
     await landlord.patch(`/api/payments/${second.body.id}`).send({ status: "failed" }).expect(200);
     await pay(manager, { status: "completed" });
-    expect((await inbox("tenant")).sort()).toEqual(["Rent payment confirmed", "Rent payment confirmed", "Rent payment not accepted"]);
+    expect((await inbox("tenant")).sort()).toEqual(["Rent payment confirmed", "Rent payment confirmed", "Rent payment not accepted", "You have a new lease"]);
   });
 });
 
@@ -150,7 +150,7 @@ describe("rent reminders", () => {
     expect(runs.map((run) => run.sent).sort()).toEqual([0, 1]);
     expect(await sendRentReminders(plusDays(today, -2))).toEqual({ sent: 0, failed: 0 });
     expect(await sendRentReminders(today)).toEqual({ sent: 1, failed: 0 });
-    expect(await inbox("tenant")).toEqual(["Rent due soon", "Rent due today"]);
+    expect(await inbox("tenant")).toEqual(["You have a new lease", "Rent due soon", "Rent due today"]);
     expect(await inbox("manager")).toEqual([]);
   });
 

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { SearchX, UserRound, Wrench } from "lucide-react";
 import { Choices, Empty, LinkRow, Loaded, Page, PropertyFilter, SearchBox, Section, Status } from "@/components/app/ui";
+import { Updated } from "@/components/app/updated";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { ageText, count, money, showDate, showTime } from "@/lib/format";
@@ -30,6 +31,7 @@ export default function Maintenance() {
           <div className="flex flex-wrap gap-3"><SearchBox label="Search repairs" value={search} onChange={setSearch} /><PropertyFilter properties={properties.data ?? []} value={property} onChange={setProperty} /></div>
           <Choices label="Show" value={show} onChange={setShow} options={SHOWS.map(([id, label]) => [id, label, repairs.data ? rows.filter(fits[id]).length : undefined] as const)} />
         </div>
+        <Updated className="!my-1 justify-end" />
         {!repairs.data || !list.length ? <Section flush><Loaded queries={[repairs]} what="repairs" rows={5}>
           {filtered ? <Empty icon={SearchX} title="No repairs match" action={<Button variant="outline" onClick={() => { setSearch(""); setProperty(""); }}>Clear search and filter</Button>} /> : <Empty icon={show === "done" ? Wrench : undefined} title={{ todo: "Nothing to fix", new: "Every repair has someone on it", active: "No work is under way", done: "No finished repairs yet" }[show]}>{show === "todo" ? "Requests from tenants show here, most urgent first." : undefined}</Empty>}
         </Loaded></Section> : groups.map(([title, items]) => items.length > 0 && (

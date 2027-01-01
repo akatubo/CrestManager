@@ -50,7 +50,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await pool.query("TRUNCATE TABLE auth_throttle, session, users CASCADE");
-  const person = (id: string, role: User["role"]) => ({ id, name: id, email: `${id}@finance.invalid`, role, password: hash, kycStatus: "approved" as const });
+  const person = (id: string, role: User["role"]) => ({ id, name: id, email: `${id}@finance.invalid`, role, password: hash, kycStatus: "approved" as const, invitedBy: role === "tenant" ? "manager" : null });
   await db.insert(users).values([
     person("landlord", "landlord"), person("stranger", "landlord"), person("manager", "property_manager"),
     person("outsider", "property_manager"), person("tenant", "tenant"), person("staff", "maintenance_staff"),

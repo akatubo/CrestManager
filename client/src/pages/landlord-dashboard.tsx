@@ -4,6 +4,7 @@ import { Building2, FilePen, ReceiptText, ShieldCheck, Wallet, Wrench } from "lu
 import { Activity } from "@/components/app/activity";
 import { Glance, Item, Part, SHOWN } from "@/components/app/attention";
 import { Empty, LinkRow, Loaded, LoadError, Page, RowsLoading, Section, TextLink } from "@/components/app/ui";
+import { Updated } from "@/components/app/updated";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
@@ -27,6 +28,7 @@ export default function LandlordDashboard() {
     <div className="app-container">
       <Header title="Overview" subtitle={user?.name} />
       <Page>{properties.data?.length === 0 ? <Section flush><Empty icon={Building2} title="Add your first property" action={<Button asChild><Link href="/add-property">Add property</Link></Button>}>Then invite the manager who looks after it.</Empty></Section> : <>
+        <Updated className="-my-2 justify-end" />
         <Glance items={[
           { label: "Income this month", value: figures ? money(figures.totals.collectedRent) : "—", note: figures ? `${money(figures.totals.netOperatingIncome)} after costs` : "Not loaded", tone: "info", href: "/landlord/reports" },
           { label: "Overdue rent", value: rent.data ? money(total(overdue, stillOwed)) : "—", note: rent.data ? (overdue.length ? count(new Set(overdue.map((row) => row.tenantId)).size, "tenant") : "Nobody owes") : "Not loaded", tone: overdue.length ? "bad" : rent.data ? "good" : "quiet", href: "/rent-schedule" },

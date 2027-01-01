@@ -169,6 +169,7 @@ describe("lease and maintenance workflow", () => {
       status: "vacant",
       rentAmount: "1500",
     });
+    await db.insert(users).values({ id: "tenant-new", name: "New", email: "new@integration.invalid", role: "tenant", password: passwordHash, invitedBy: ids.managerA });
     const [managerOne, managerTwo] = await Promise.all([
       agent(`${ids.managerA}@integration.invalid`),
       agent(`${ids.managerA}@integration.invalid`),
@@ -184,7 +185,7 @@ describe("lease and maintenance workflow", () => {
 
     const responses = await Promise.all([
       managerOne.post("/api/leases").send(payload(ids.tenantA)),
-      managerTwo.post("/api/leases").send(payload(ids.tenantB)),
+      managerTwo.post("/api/leases").send(payload("tenant-new")),
     ]);
 
     expect(responses.map((response) => response.status).sort()).toEqual([201, 409]);
