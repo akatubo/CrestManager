@@ -14,6 +14,7 @@ export default defineConfig({
     fileParallelism: false,
     sequence: { concurrent: false },
     testTimeout: 30_000,
+    hookTimeout: 30_000,
     env: {
       NODE_ENV: "test",
       // This is an ephemeral test-only signing value, never a deployment secret.

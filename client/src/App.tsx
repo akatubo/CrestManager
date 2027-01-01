@@ -45,6 +45,11 @@ import Shortlets from "@/pages/shortlets";
 import { BookingPage, NewBooking } from "@/pages/shortlet-booking";
 import ShortletUnit from "@/pages/shortlet-unit";
 import ShortletReports from "@/pages/shortlet-reports";
+import Hotels from "@/pages/hotels";
+import HotelPage from "@/pages/hotel";
+import HotelDay from "@/pages/hotel-day";
+import HotelPayoutPage from "@/pages/hotel-payout";
+import HotelReports from "@/pages/hotel-reports";
 import { ForgotPassword, ResetPassword } from "@/pages/reset-password";
 
 function Router() {
@@ -89,6 +94,11 @@ function Router() {
       <ProtectedRoute path="/shortlets/reports" component={ShortletReports} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/shortlets/bookings/:id" component={BookingPage} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/shortlets/units/:id" component={ShortletUnit} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/hotels" component={Hotels} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/hotels/:id" component={HotelPage} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/hotels/:id/day" component={HotelDay} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/hotels/:id/payout" component={HotelPayoutPage} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/hotels/:id/reports" component={HotelReports} allowedRoles={["property_manager", "landlord"]} />
       <Route path="/auth" component={AuthPage} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />

@@ -2,6 +2,7 @@ import { sql, relations } from "drizzle-orm";
 import { primaryKey, pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import { CATEGORIES, type Category, type Ledgers, type Transaction } from "./hotel.js";
 
 // Users table
 export const users = pgTable("users", {
@@ -330,7 +331,7 @@ export const ledgerEntries = pgTable("ledger_entries", {
   heldBy: text("held_by", { enum: ["manager", "landlord"] }),
   managerOwes: decimal("manager_owes", { precision: 14, scale: 2 }).notNull(),
   description: text("description").notNull(),
-  sourceType: text("source_type", { enum: ["payment", "expense", "settlement", "booking"] }).notNull(),
+  sourceType: text("source_type", { enum: ["payment", "expense", "settlement", "booking", "hotel_payout"] }).notNull(),
   sourceId: varchar("source_id").notNull(),
   reversalOf: varchar("reversal_of").unique("ledger_entries_reversal_of_key").references((): AnyPgColumn => ledgerEntries.id),
   createdBy: varchar("created_by").references(() => users.id),
@@ -517,6 +518,61 @@ export type ShortletSettings = typeof shortletSettings.$inferSelect;
 export type CalendarFeed = typeof calendarFeeds.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
 export type BookingMoney = typeof bookingMoney.$inferSelect;
+
+// ------------------------------------------------------------
+// Hotels
+// ------------------------------------------------------------
+
+/** What each of a hotel's transaction codes means. */
+export const hotelCodes = pgTable("hotel_codes", {
+  propertyId: varchar("property_id").references(() => properties.id, { onDelete: "cascade" }).notNull(),
+  code: text("code").notNull(),
+  description: text("description").notNull(),
+  category: text("category", { enum: Object.keys(CATEGORIES) as [Category, ...Category[]] }).notNull(),
+}, (table) => ({ pk: primaryKey({ name: "hotel_codes_pkey", columns: [table.propertyId, table.code] }) }));
+
+/** A day's totals from the hotel's own system. For reporting only: nobody owes anything because of them. */
+export const hotelDays = pgTable("hotel_days", {
+  propertyId: varchar("property_id").references(() => properties.id, { onDelete: "cascade" }).notNull(),
+  day: date("day").notNull(),
+  rooms: integer("rooms").notNull(),
+  outOfOrder: integer("out_of_order").default(0).notNull(),
+  sold: integer("sold").notNull(),
+  roomRevenue: money("room_revenue").notNull(),
+  arrivals: integer("arrivals"),
+  departures: integer("departures"),
+  stayovers: integer("stayovers"),
+  noShows: integer("no_shows"),
+  cancellations: integer("cancellations"),
+  transactions: jsonb("transactions").$type<Transaction[]>(),
+  ledgers: jsonb("ledgers").$type<Ledgers>(),
+  updatedBy: varchar("updated_by").references(() => users.id),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ pk: primaryKey({ name: "hotel_days_pkey", columns: [table.propertyId, table.day] }) }));
+
+/** Money the hotel paid over. amount is revenue less the hotel's deductions. */
+export const hotelPayouts = pgTable("hotel_payouts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  propertyId: varchar("property_id").references(() => properties.id).notNull(),
+  periodFrom: date("period_from").notNull(),
+  periodTo: date("period_to").notNull(),
+  paidOn: date("paid_on").notNull(),
+  revenue: money("revenue").notNull(),
+  deductions: money("deductions").default("0").notNull(),
+  deductionsNote: text("deductions_note"),
+  amount: money("amount").notNull(),
+  heldBy: text("held_by", { enum: ["manager", "landlord"] }),
+  reference: text("reference"),
+  status: text("status", { enum: ["completed", "reversed"] }).default("completed").notNull(),
+  recordedBy: varchar("recorded_by").references(() => users.id).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  reversedBy: varchar("reversed_by").references(() => users.id),
+  reversedAt: timestamp("reversed_at", { withTimezone: true }),
+  reversalReason: text("reversal_reason"),
+}, (table) => ({ propertyIdx: index("hotel_payouts_property_idx").on(table.propertyId, table.periodFrom) }));
+
+export type HotelDay = typeof hotelDays.$inferSelect;
+export type HotelPayout = typeof hotelPayouts.$inferSelect;
 
 /** Devices that asked for phone notifications. One row per browser. */
 export const pushSubscriptions = pgTable("push_subscriptions", {

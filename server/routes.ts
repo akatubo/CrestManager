@@ -8,6 +8,7 @@ import * as finance from "./finance.js";
 import { registerFinanceRoutes } from "./finance-routes.js";
 import { registerAppRoutes } from "./app-routes.js";
 import { registerShortletRoutes } from "./shortlet-routes.js";
+import { registerHotelRoutes } from "./hotel-routes.js";
 import { hasOpenBookings } from "./shortlets.js";
 import { buildSchedule, fromKobo, lagosDate, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 import multer from "multer";
@@ -1516,6 +1517,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerFinanceRoutes(app);
   registerAppRoutes(app);
   registerShortletRoutes(app);
+  registerHotelRoutes(app);
 
   // ------------------------------------------------------------
   // FINANCIAL SUMMARY

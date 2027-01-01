@@ -294,6 +294,13 @@ export default function PropertyDetails() {
           </Card>
         </div>
 
+        {property.propertyType === "hotel" && (user?.role === "property_manager" || user?.role === "landlord") && (
+          <Card className="mb-4"><CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
+            <div className="min-w-0"><h3 className="font-semibold text-gray-900">Hotel figures and payouts</h3><p className="text-sm text-gray-600">Occupancy, revenue and what the hotel pays out. You don't need to add each room as a unit.</p></div>
+            <Link href={`/hotels/${id}`}><Button size="sm">Open</Button></Link>
+          </CardContent></Card>
+        )}
+
         {/* Units List */}
         <Card>
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
@@ -336,6 +343,7 @@ export default function PropertyDetails() {
                         <option value="hotel">Hotel</option>
                       </select>
                       {unit.rentalType === "shortlet" && <Link href={`/shortlets/units/${unit.id}`} className="mt-1 block text-sm text-blue-700 underline">Prices and calendars</Link>}
+                      {unit.rentalType === "hotel" && <Link href={`/hotels/${id}`} className="mt-1 block text-sm text-blue-700 underline">Hotel figures and payouts</Link>}
                     </div>
                   </div>
                   <div className="text-right">

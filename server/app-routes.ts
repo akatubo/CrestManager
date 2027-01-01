@@ -3,6 +3,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { isPushService, pushPublicKey, removeSubscription, saveSubscription } from "./push.js";
 import { sendRentReminders } from "./reminders.js";
+import { sendHotelReminders } from "./hotel-routes.js";
 
 const endpointSchema = z.string().max(1000).refine(isPushService, "This browser's notification service isn't supported");
 const subscriptionSchema = z.object({
@@ -54,7 +55,9 @@ export function registerAppRoutes(app: Express) {
   app.get("/api/cron/rent-reminders", async (req, res, next) => {
     try {
       if (!isCronCall(req)) return res.sendStatus(401);
-      res.json(await sendRentReminders());
+      const result = await sendRentReminders();
+      await sendHotelReminders();
+      res.json(result);
     } catch (error) {
       next(error);
     }
