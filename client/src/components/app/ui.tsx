@@ -236,7 +236,7 @@ export function Panel({ open, onClose, title, description, children, footer, cla
 export type Question = {
   title: string; body?: ReactNode; facts?: (readonly [string, ReactNode] | false)[]; confirm: string; danger?: boolean;
   /** Ask why. The answer is passed to `run`. */
-  reason?: { label: string; hint?: string; optional?: boolean };
+  reason?: { label: string; hint?: string; optional?: boolean; /** Fewest characters. Usually 3. */ min?: number };
 };
 
 /**
@@ -248,7 +248,7 @@ export function Confirm({ question, pending, error, onClose, run }: { question: 
   // Keeps the words on screen while the dialog fades out.
   const [shown, setShown] = useState(question), focus = useReturnFocus();
   useEffect(() => { if (question) { setShown(question); setReason(""); setTried(false); } }, [question]);
-  const missing = !!shown?.reason && !shown.reason.optional && reason.trim().length < 3;
+  const missing = !!shown?.reason && !shown.reason.optional && reason.trim().length < (shown.reason.min ?? 3);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     // A question can be asked from inside another form, which must not be sent too.
@@ -263,7 +263,7 @@ export function Confirm({ question, pending, error, onClose, run }: { question: 
           <div><AlertDialogTitle className="font-display text-lg font-semibold">{shown.title}</AlertDialogTitle>
             <AlertDialogDescription className={shown.body ? "mt-1 text-sm text-muted-foreground" : "sr-only"}>{shown.body ?? "Check the details, then confirm or go back."}</AlertDialogDescription></div>
           {shown.facts && <Facts items={shown.facts} className="rounded-lg bg-slate-100 px-3" />}
-          {shown.reason && <Field label={shown.reason.label} optional={shown.reason.optional} hint={shown.reason.hint} error={tried && missing && "Write a few words to explain."}>{(props) => <Textarea {...props} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />}</Field>}
+          {shown.reason && <Field label={shown.reason.label} optional={shown.reason.optional} hint={shown.reason.hint} error={tried && missing && `Write a few words to explain${shown.reason.min ? `, at least ${shown.reason.min} characters` : ""}.`}>{(props) => <Textarea {...props} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />}</Field>}
           <SaveError error={error} />
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
             <AlertDialogCancel className="mt-0" disabled={pending}>Go back</AlertDialogCancel>

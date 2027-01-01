@@ -92,9 +92,10 @@ The application implements comprehensive role-based access:
 - **Database**: Requires `DATABASE_URL` environment variable for Neon connection
 - **Sessions**: Requires `SESSION_SECRET` for secure session management
 - **Email**: `RESEND_API_KEY` and `EMAIL_FROM` (e.g. `CrestManager <no-reply@mail.example.com>`, on a domain verified in Resend) are needed for invites and password resets. Leave click tracking off for that domain
-- **Links in emails**: `APP_URL` (e.g. `https://app.example.com`) is needed for password reset links; on Vercel it defaults to the production domain
+- **Links in emails**: `APP_URL` (e.g. `https://app.example.com`) is needed for password reset and applicant links; on Vercel it defaults to the production domain
 - **Phone notifications**: `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` (create both once with `npx web-push generate-vapid-keys` and keep them; changing them turns notifications off on every phone) and `VAPID_SUBJECT` (a `mailto:` or `https:` contact, defaults to `APP_URL`). Without them, notifications only appear inside the app
 - **Rent reminders**: `CRON_SECRET` (a long random value). Vercel calls `GET /api/cron/rent-reminders` daily at 9am Lagos time with it; on other hosts, call it once a day with `Authorization: Bearer <CRON_SECRET>`
+- **Applicant ID checks**: `DIDIT_API_KEY`, `DIDIT_WORKFLOW_ID` and `DIDIT_WEBHOOK_SECRET`, from a Didit account (webhook address: `<APP_URL>/api/didit/webhook`). Without the first two, applicants upload their ID and a selfie, and someone checks them by hand. **Never use a test-mode key in production**: test mode passes people on a made-up identity
 - **Health check**: `GET /api/health` returns 200 when the API can reach the database
 
 ### Integration Test Database
@@ -170,6 +171,15 @@ The application implements comprehensive role-based access:
 - A lease can only be given to a tenant the company invited or has housed (`canLetTo` in `server/routes.ts`).
 - Two-step sign-in (`server/two-factor.ts`) uses an authenticator app. Its secret is encrypted with a key made from `SESSION_SECRET`, so changing that value locks out everyone who turned it on. Someone who loses both their phone and recovery codes needs their `two_factor` row deleted, after you've checked who they are.
 - Needs migration `0013_two_step_sign_in.sql` (`npm run db:migrate`) before deploying. **Without it, nobody can sign in.**
+
+### Applicant checks
+- New tenants start as applicants (`tenant_applications`). Inviting one holds the unit. There is no account, lease or rent until approval, which creates all three in one transaction. `POST /api/tenants` is gone.
+- The invitation is a private link that works for 7 days. It is made from `SESSION_SECRET`, so changing that value breaks every open link; send those again. The page sends it in the `x-application` header and keeps it out of the address bar.
+- Checks are identity, work or income, and a guarantor (not for monthly rent). Didit only reports on identity; it never approves or rejects anyone. Work and guarantor checks are recorded by hand, with where the contact details were found.
+- Staff can record the work check. Only the main account approves, asks for more or turns down. Approving without every check passed needs a written reason, which is logged.
+- An applicant can correct their answers twice. The reason for turning someone down stays private. Landlords see that an applicant was approved, never their documents, where a company manages the property.
+- The daily `/api/cron/rent-reminders` job also closes expired links and releases their units, sends one reminder 2 days before a link expires, and deletes unsuccessful applicants' answers and files 90 days after closing. Didit's copy is deleted at the same time. For approved applicants, Didit keeps its copy for as long as its data-retention setting says.
+- Needs migration `0014_applicant_checks.sql` (`npm run db:migrate`) before deploying.
 
 ### Production Considerations
 - Static file serving through Express

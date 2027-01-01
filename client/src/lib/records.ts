@@ -2,7 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useAccess } from "@/hooks/use-auth";
 import { opens, type Access } from "@/lib/access";
 import { lagosDate, type RentFrequency } from "@shared/rent";
-import type { MaintenanceRequest, Property } from "@shared/schema";
+import type { Answers, ApplicationStatus, CheckKind, CheckResult, FileKind } from "@shared/application";
+import type { MaintenanceRequest, Property, Unit } from "@shared/schema";
 import type { Tone } from "@/components/app/ui";
 
 /** One rent that is or was due, from /api/rent-schedule. */
@@ -23,6 +24,29 @@ export type PaymentRow = {
   id: string; tenantId: string; unitId: string; amount: string; paidAmount: string | null; paymentMethod: string; status: "pending" | "completed" | "failed"; reference: string | null; period: string;
   paymentDate: string; instalmentId: string | null; isDemo: boolean; reversedAt: string | null; reversalReason: string | null;
 };
+
+/** A unit, and whether it is kept for someone being checked. */
+export type HeldUnit = Unit & { held?: boolean };
+/** Someone being checked before they become a tenant, from /api/applications. */
+export type Applicant = {
+  id: string; status: ApplicationStatus; name: string; email: string; phone: string | null; propertyId: string; propertyName: string; unitId: string; unitNumber: string;
+  startDate: string; endDate: string | null; rentAmount: string; rentFrequency: RentFrequency; depositAmount: string | null;
+  createdAt: string; started: boolean; submittedAt: string | null; decidedAt: string | null; linkExpiresAt: string; tenantId: string | null; reviewRequestedAt: string | null;
+  checks: { kind: CheckKind; result: CheckResult | null }[];
+};
+export type ApplicantDetail = Applicant & {
+  answers: Answers; consentAt: string | null; requestNote: string | null; correctionsLeft: number; files: { id: string; kind: FileKind; contentType: string; size: number }[];
+  found: { kind: CheckKind; result: CheckResult; details: Record<string, any>; note: string | null; by: string | null; at: string }[];
+  identity: { service: boolean; status: string | null }; decidedBy: string | null; decisionReason: string | null; overrideReason: string | null; reviewMessage: string | null; deletedOn: string | null;
+};
+export const useApplicants = () => useQuery<Applicant[]>({ queryKey: ["/api/applications"], enabled: opens(useAccess(), "/applicants") });
+export const isReady = (row: Applicant) => row.status === "submitted" && row.checks.every((check) => check.result);
+/** Where an application stands, in words. */
+export function applicantState(row: Applicant): { label: string; tone: Tone } {
+  const states: Record<ApplicationStatus, { label: string; tone: Tone }> = { submitted: { label: isReady(row) ? "Ready to decide" : "To check", tone: "due" }, invited: row.started ? { label: "Filling it in", tone: "info" } : { label: "Invited", tone: "info" }, changes: { label: "Asked for more", tone: "info" }, approved: { label: "Approved", tone: "good" },
+    rejected: row.reviewRequestedAt ? { label: "Asked you to look again", tone: "due" } : { label: "Turned down", tone: "quiet" }, cancelled: { label: "Cancelled", tone: "quiet" }, expired: { label: "Ran out of time", tone: "quiet" } };
+  return states[row.status];
+}
 
 const byName = (rows: Property[]) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
 export const useProperties = () => useQuery<Property[]>({ queryKey: ["/api/properties"], select: byName });

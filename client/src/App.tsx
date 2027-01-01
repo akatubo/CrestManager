@@ -35,6 +35,9 @@ const Map = page(() => import("./pages/map"));
 const HistoryPage = page(() => import("./pages/history"));
 const AddUnit = page(() => import("./pages/add-unit"));
 const AddTenant = page(() => import("./pages/add-tenant"));
+const Applicants = page(() => import("./pages/applicants"));
+const ApplicantPage = page(() => import("./pages/applicant"));
+const Apply = page(() => import("./pages/apply"));
 const Financials = page(() => import("./pages/financials"));
 const KycVerification = page(() => import("./pages/kyc-verification"));
 const KycReview = page(() => import("./pages/kyc-review"));
@@ -104,6 +107,8 @@ function Router() {
       <ProtectedRoute path="/history" component={HistoryPage} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/add-unit" component={AddUnit} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/add-tenant" component={AddTenant} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/applicants" component={Applicants} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/applicants/:id" component={ApplicantPage} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/kyc-verification" component={KycVerification} allowedRoles={["tenant", "maintenance_staff"]} />
       <ProtectedRoute path="/kyc-review" component={KycReview} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/agreements" component={Agreements} allowedRoles={["property_manager", "landlord"]} />
@@ -132,6 +137,7 @@ function Router() {
       <ProtectedRoute path="/team/properties" component={TeamProperties} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/team/workload" component={TeamWorkload} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/team/activity" component={TeamActivity} allowedRoles={["property_manager"]} />
+      <Route path="/apply" component={Apply} />
       <Route path="/auth" component={AuthPage} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />

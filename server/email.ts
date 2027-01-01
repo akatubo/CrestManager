@@ -109,3 +109,15 @@ export async function sendPasswordResetEmail(input: { to: string; name: string; 
     return { sent: false };
   }
 }
+
+/** Email someone who is applying for a home and has no account yet. Never throws, for the same reason as invites. */
+export async function sendApplicantEmail(input: { to: string; name: string; subject: string; lines: string[] }): Promise<{ sent: boolean }> {
+  if (!isEmailConfigured()) return { sent: false };
+  try {
+    await deliverEmail({ to: input.to, subject: input.subject, text: [`Hi ${input.name},`, "", ...input.lines].join("\n") });
+    return { sent: true };
+  } catch (error) {
+    console.error("Failed to send applicant email (Resend):", (error as Error).message);
+    return { sent: false };
+  }
+}

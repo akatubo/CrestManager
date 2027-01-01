@@ -4,19 +4,22 @@ import { RentTerms, termsReady, type Terms } from "@/components/app/rent-terms";
 import { Field, Loaded, LoadError, MoneyInput, Section, selectClass } from "@/components/app/ui";
 import { Input } from "@/components/ui/input";
 import { money, showDate } from "@/lib/format";
-import { useProperties } from "@/lib/records";
+import { useAuth } from "@/hooks/use-auth";
+import { useProperties, type HeldUnit } from "@/lib/records";
 import { buildSchedule, fromKobo, toKobo } from "@shared/rent";
-import type { Unit } from "@shared/schema";
 
 const NO_TERMS: Terms = { frequency: "annual", rent: "", custom: [{ dueDate: "", amount: "" }] };
 
 /** Choosing an empty unit and agreeing its lease. Used for new tenants and for ones already here. */
 export function useUnitLease({ propertyId: property = "", unitId: chosen = "", required = false }: { propertyId?: string; unitId?: string; required?: boolean }) {
-  const properties = useProperties();
+  const { user } = useAuth(), properties = useProperties();
+  // A company lets the units it manages, so its landlords choose from the rest.
+  const mine = (properties.data ?? []).filter((row) => user?.role !== "landlord" || !row.managerId);
   const [propertyId, setProperty] = useState(property), [unitId, setUnit] = useState(chosen), [terms, setTerms] = useState(NO_TERMS);
   const [start, setStart] = useState(""), [end, setEnd] = useState(""), [deposit, setDeposit] = useState("");
-  const units = useQuery<Unit[]>({ queryKey: ["/api/properties", propertyId, "units"], enabled: !!propertyId });
-  const empty = (units.data ?? []).filter((unit) => unit.status === "vacant" && unit.rentalType === "tenancy"), unit = empty.find((row) => row.id === unitId);
+  const units = useQuery<HeldUnit[]>({ queryKey: ["/api/properties", propertyId, "units"], enabled: !!propertyId });
+  const held = (units.data ?? []).some((unit) => unit.held);
+  const empty = (units.data ?? []).filter((unit) => unit.status === "vacant" && unit.rentalType === "tenancy" && !unit.held), unit = empty.find((row) => row.id === unitId);
   const custom = terms.frequency === "custom";
 
   let preview: ReturnType<typeof buildSchedule> = [], problem = "";
@@ -39,8 +42,8 @@ export function useUnitLease({ propertyId: property = "", unitId: chosen = "", r
     rentBody: { rentFrequency: terms.frequency, rentAmount: custom ? terms.custom[0].amount : terms.rent, instalments: custom ? terms.custom : undefined, depositAmount: deposit || undefined },
     fields: (tried: boolean) => <>
       <Section title={required ? "Which unit" : "Their unit"} note={required ? undefined : "Choose it now to set up their lease and rent dates."}><Loaded queries={[properties]} what="your properties" rows={2}><div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Property" optional={!required} error={tried && wrong.property}>{(props) => <select {...props} className={selectClass} value={propertyId} onChange={(event) => { setProperty(event.target.value); setUnit(""); }}><option value="">{required ? "Choose…" : "None yet"}</option>{properties.data?.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select>}</Field>
-        {propertyId && !units.isError && <Field label="Empty unit" error={tried && !!empty.length && wrong.unit} hint={units.data && !empty.length ? "No empty units for long-term lets in this property." : unit ? `Usual rent ${money(unit.rentAmount)}` : undefined}>{(props) => <select {...props} className={selectClass} disabled={!empty.length} value={unit?.id ?? ""} onChange={(event) => setUnit(event.target.value)}><option value="">{units.isLoading ? "Loading…" : "Choose…"}</option>{empty.map((row) => <option key={row.id} value={row.id}>Unit {row.unitNumber}</option>)}</select>}</Field>}
+        <Field label="Property" optional={!required} error={tried && wrong.property}>{(props) => <select {...props} className={selectClass} value={propertyId} onChange={(event) => { setProperty(event.target.value); setUnit(""); }}><option value="">{required ? "Choose…" : "None yet"}</option>{mine.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select>}</Field>
+        {propertyId && !units.isError && <Field label="Empty unit" error={tried && !!empty.length && wrong.unit} hint={units.data && !empty.length ? held ? "The empty units here are being held for people you're checking." : "No empty units for long-term lets in this property." : unit ? `Usual rent ${money(unit.rentAmount)}` : undefined}>{(props) => <select {...props} className={selectClass} disabled={!empty.length} value={unit?.id ?? ""} onChange={(event) => setUnit(event.target.value)}><option value="">{units.isLoading ? "Loading…" : "Choose…"}</option>{empty.map((row) => <option key={row.id} value={row.id}>Unit {row.unitNumber}</option>)}</select>}</Field>}
       </div>{units.isError && <LoadError queries={[units]} what="the units" />}</Loaded></Section>
       {unit && <Section title="Lease and rent"><div className="space-y-5">
         <div className="grid gap-5 sm:grid-cols-2">

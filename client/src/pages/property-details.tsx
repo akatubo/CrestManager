@@ -15,7 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { opens } from "@/lib/access";
 import { ageText, count, money, rentText, showDate } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { byUrgency, isOpenRepair, PRIORITY, rentState, REPAIR_STATUS, stillOwed, total, useRent, useRepairs, useTenants, type PaymentRow } from "@/lib/records";
+import { byUrgency, isOpenRepair, PRIORITY, rentState, REPAIR_STATUS, stillOwed, total, useRent, useRepairs, useTenants, type PaymentRow, type HeldUnit } from "@/lib/records";
 import { uploadPhoto } from "@/lib/upload-photo";
 import { kindOf } from "@/pages/properties";
 import type { Property, Unit } from "@shared/schema";
@@ -70,7 +70,7 @@ export default function PropertyDetails() {
   const { user } = useAuth(), { toast } = useToast();
   const access = useAccess(), seesRent = opens(access, "/rent-schedule"), seesRepairs = opens(access, "/maintenance"), seesPayments = access.can("record_money", "confirm_money") || access.sees("rent");
   const owner = user?.role === "property_manager" || user?.role === "landlord", canEdit = !access.team && owner, canUnits = access.can("units") && owner, canLet = user?.role === "property_manager" && access.can("leases");
-  const property = useQuery<Property>({ queryKey: ["/api/properties", id] }), units = useQuery<Unit[]>({ queryKey: ["/api/properties", id, "units"] }), contact = useQuery<{ name: string | null }>({ queryKey: ["/api/properties", id, "contact"] });
+  const property = useQuery<Property>({ queryKey: ["/api/properties", id] }), units = useQuery<HeldUnit[]>({ queryKey: ["/api/properties", id, "units"] }), contact = useQuery<{ name: string | null }>({ queryKey: ["/api/properties", id, "contact"] });
   const tenants = useTenants(), rent = useRent(), repairs = useRepairs(), payments = useQuery<PaymentRow[]>({ queryKey: ["/api/payments"], enabled: seesPayments });
   const { propertyOf } = usePaymentNames();
   const [editing, setEditing] = useState(false), [letting, setLetting] = useState<Unit | null>(null), [letAs, setLetAs] = useState<Unit["rentalType"]>("tenancy");
@@ -91,13 +91,14 @@ export default function PropertyDetails() {
           <div className="min-w-0 space-y-6">
             <Section title={<>Units {units.data && <span className="font-normal tabular-nums text-muted-foreground">{rows.length}</span>}</>} flush action={canUnits && <span className="sm:hidden"><TextLink href={`/add-unit?property=${id}`}><Plus className="h-4 w-4" aria-hidden />Add unit</TextLink></span>}>
               <Loaded queries={[units]} what="units">{rows.length ? <ul className="divide-y">{rows.map((unit) => {
-                const tenant = tenants.data?.find((row) => row.unitId === unit.id), behind = total(overdue.filter((row) => row.unitId === unit.id), stillOwed), state = UNIT[unit.status] ?? { label: unit.status, tone: "quiet" as const };
+                const tenant = tenants.data?.find((row) => row.unitId === unit.id), behind = total(overdue.filter((row) => row.unitId === unit.id), stillOwed), state = unit.held ? { label: "Held for an applicant", tone: "due" as const } : UNIT[unit.status] ?? { label: unit.status, tone: "quiet" as const };
                 return <li key={unit.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
                   <div className="min-w-0 flex-1 basis-44"><p className="break-words font-semibold">Unit {unit.unitNumber}</p>
                     <p className="break-words text-sm text-muted-foreground">{tenant ? <><Link className="font-medium text-primary underline-offset-4 hover:underline" href={`/tenants/${tenant.id}`}>{tenant.name}</Link>{tenant.rentAmount && <> · {rentText(tenant.rentAmount, tenant.rentFrequency)}</>}{tenant.leaseEnd && ` · until ${showDate(tenant.leaseEnd)}`}</> : <>{LET_AS[unit.rentalType]} · usually {money(unit.rentAmount)}{unit.rentalType === "tenancy" ? "" : " per night"}</>}</p></div>
                   <span className="flex flex-wrap gap-1.5">{behind > 0 && <Status tone="bad"><span className="tabular-nums">{money(behind)} overdue</span></Status>}<Status tone={state.tone}>{state.label}</Status></span>
                   <div className="flex w-full flex-wrap gap-2 empty:hidden sm:w-auto">
-                    {unit.status === "vacant" && unit.rentalType === "tenancy" && canLet && <Button asChild size="sm" variant="outline"><Link href={`/add-tenant?property=${id}&unit=${unit.id}`} aria-label={`Add a tenant to unit ${unit.unitNumber}`}>Add tenant</Link></Button>}
+                    {unit.held && canLet && <Button asChild size="sm" variant="outline"><Link href="/applicants">See applicants</Link></Button>}
+                    {unit.status === "vacant" && unit.rentalType === "tenancy" && !unit.held && canLet && <Button asChild size="sm" variant="outline"><Link href={`/add-tenant?property=${id}&unit=${unit.id}`} aria-label={`Add a tenant to unit ${unit.unitNumber}`}>Add tenant</Link></Button>}
                     {unit.rentalType === "shortlet" && opens(access, "/shortlets") && <Button asChild size="sm" variant="outline"><Link href={`/shortlets/units/${unit.id}`}>Prices and calendars</Link></Button>}
                     {unit.rentalType === "hotel" && opens(access, "/hotels") && <Button asChild size="sm" variant="outline"><Link href={`/hotels/${id}`}>Hotel figures</Link></Button>}
                     {canUnits && !unit.currentTenantId && <Button size="sm" variant="ghost" aria-label={`Change how unit ${unit.unitNumber} is let`} onClick={() => { setLetAs(unit.rentalType); setLetting(unit); change.reset(); }}>Change use</Button>}

@@ -3,6 +3,7 @@ import { primaryKey, pgTable, pgView, text, varchar, timestamp, decimal, integer
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { CATEGORIES, type Category, type Ledgers, type Transaction } from "./hotel.js";
+import type { Answers } from "./application.js";
 import type { Instalment } from "./rent.js";
 import type { Permissions, Reports, TeamRole } from "./team.js";
 
@@ -223,6 +224,70 @@ export const leaseSignatures = pgTable("lease_signatures", {
   fingerprint: text("fingerprint").notNull(),
   signedAt: timestamp("signed_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => ({ pk: primaryKey({ columns: [table.renewalId, table.party] }) }));
+
+/** Someone being checked before they get an account, a lease or any rent. */
+export const tenantApplications = pgTable("tenant_applications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  propertyId: varchar("property_id").references(() => properties.id, { onDelete: "cascade" }).notNull(),
+  unitId: varchar("unit_id").references(() => units.id, { onDelete: "cascade" }).notNull(),
+  status: text("status", { enum: ["invited", "changes", "submitted", "approved", "rejected", "cancelled", "expired"] }).default("invited").notNull(),
+  name: text("name").notNull(),
+  email: text("email").notNull(),
+  phone: text("phone"),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date"),
+  rentAmount: decimal("rent_amount", { precision: 14, scale: 2 }).notNull(),
+  rentFrequency: text("rent_frequency", { enum: ["monthly", "quarterly", "biannual", "annual", "custom"] }).notNull(),
+  instalments: jsonb("instalments").$type<Instalment[]>().default([]).notNull(),
+  depositAmount: decimal("deposit_amount", { precision: 14, scale: 2 }),
+  linkVersion: integer("link_version").default(1).notNull(),
+  linkExpiresAt: timestamp("link_expires_at", { withTimezone: true }).notNull(),
+  remindedAt: timestamp("reminded_at", { withTimezone: true }),
+  consentAt: timestamp("consent_at", { withTimezone: true }),
+  consentVersion: text("consent_version"),
+  details: jsonb("details").$type<Answers>().default({}).notNull(),
+  submittedAt: timestamp("submitted_at", { withTimezone: true }),
+  corrections: integer("corrections").default(0).notNull(),
+  requestNote: text("request_note"),
+  identitySessions: jsonb("identity_sessions").$type<string[]>().default([]).notNull(),
+  identityStatus: text("identity_status"),
+  invitedBy: varchar("invited_by").references(() => users.id, { onDelete: "set null" }),
+  decidedBy: varchar("decided_by").references(() => users.id, { onDelete: "set null" }),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  decisionReason: text("decision_reason"),
+  overrideReason: text("override_reason"),
+  reviewRequestedAt: timestamp("review_requested_at", { withTimezone: true }),
+  reviewMessage: text("review_message"),
+  tenantId: varchar("tenant_id").references(() => users.id, { onDelete: "set null" }),
+  leaseId: varchar("lease_id").references(() => leases.id, { onDelete: "set null" }),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  openUnique: uniqueIndex("tenant_applications_open_uniq").on(table.unitId).where(sql`${table.status} IN ('invited', 'changes', 'submitted')`),
+}));
+
+/** An applicant's documents. Private, like kyc_documents. */
+export const applicationFiles = pgTable("application_files", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  applicationId: varchar("application_id").references(() => tenantApplications.id, { onDelete: "cascade" }).notNull(),
+  kind: text("kind", { enum: ["id_front", "id_back", "selfie", "employment", "registration", "bank_statement"] }).notNull(),
+  contentType: text("content_type").notNull(),
+  size: integer("size").notNull(),
+  data: bytea("data").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const applicationChecks = pgTable("application_checks", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  applicationId: varchar("application_id").references(() => tenantApplications.id, { onDelete: "cascade" }).notNull(),
+  kind: text("kind", { enum: ["identity", "work", "guarantor"] }).notNull(),
+  result: text("result", { enum: ["passed", "failed", "review"] }).notNull(),
+  details: jsonb("details").$type<Record<string, unknown>>().default({}).notNull(),
+  note: text("note"),
+  checkedBy: varchar("checked_by").references(() => users.id, { onDelete: "set null" }),
+  replacedAt: timestamp("replaced_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
 
 /** Rent due dates. Leases without rows here are billed month by month. */
 export const rentInstalments = pgTable("rent_instalments", {
@@ -1176,6 +1241,7 @@ export type Unit = typeof units.$inferSelect;
 export type InsertUnit = z.infer<typeof insertUnitSchema>;
 export type Lease = typeof leases.$inferSelect;
 export type LeaseRenewal = typeof leaseRenewals.$inferSelect;
+export type TenantApplication = typeof tenantApplications.$inferSelect;
 export type LeaseSignature = typeof leaseSignatures.$inferSelect;
 export type InsertLease = z.infer<typeof insertLeaseSchema>;
 export type UpdateLease = z.infer<typeof updateLeaseSchema>;
