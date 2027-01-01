@@ -50,6 +50,9 @@ import HotelPage from "@/pages/hotel";
 import HotelDay from "@/pages/hotel-day";
 import HotelPayoutPage from "@/pages/hotel-payout";
 import HotelReports from "@/pages/hotel-reports";
+import Renewals from "@/pages/renewals";
+import RenewLease from "@/pages/renew-lease";
+import RenewalPage from "@/pages/renewal";
 import { ForgotPassword, ResetPassword } from "@/pages/reset-password";
 
 function Router() {
@@ -99,6 +102,9 @@ function Router() {
       <ProtectedRoute path="/hotels/:id/day" component={HotelDay} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/hotels/:id/payout" component={HotelPayoutPage} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/hotels/:id/reports" component={HotelReports} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/renewals" component={Renewals} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/renewals/new/:leaseId" component={RenewLease} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/renewals/:id" component={RenewalPage} allowedRoles={["property_manager", "landlord", "tenant"]} />
       <Route path="/auth" component={AuthPage} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />

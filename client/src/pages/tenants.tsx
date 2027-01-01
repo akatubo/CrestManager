@@ -76,8 +76,8 @@ export default function Tenants() {
       .slice(0, 2);
   };
 
-  const getLeaseStatus = (leaseEnd?: Date) => {
-    if (!leaseEnd) return { status: "No Lease", className: "bg-gray-500" };
+  const getLeaseStatus = (leaseEnd?: Date, hasLease = false) => {
+    if (!leaseEnd) return { status: hasLease ? "Open-ended" : "No Lease", className: "bg-gray-500" };
     
     const daysUntilExpiry = Math.ceil((leaseEnd.getTime() - Date.now()) / (1000 * 60 * 60 * 24));
     
@@ -191,7 +191,7 @@ export default function Tenants() {
             </div>
           ) : (
             filteredTenants.map((tenant) => {
-              const leaseStatus = getLeaseStatus(tenant.unit?.leaseEnd || undefined);
+              const leaseStatus = getLeaseStatus(tenant.unit?.leaseEnd || undefined, !!tenant.unit?.leaseStart);
               
               return (
                 <Card key={tenant.id} className="hover:shadow-md transition-shadow">

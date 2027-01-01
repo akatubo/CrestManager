@@ -3,6 +3,7 @@ import { primaryKey, pgTable, text, varchar, timestamp, decimal, integer, boolea
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { CATEGORIES, type Category, type Ledgers, type Transaction } from "./hotel.js";
+import type { Instalment } from "./rent.js";
 
 // Users table
 export const users = pgTable("users", {
@@ -166,7 +167,8 @@ export const leases = pgTable(
     rentAmount: decimal("rent_amount", { precision: 14, scale: 2 }).notNull(),
     depositAmount: decimal("deposit_amount", { precision: 14, scale: 2 }),
     status: text("status", {
-      enum: ["draft", "active", "notice_given", "expired", "terminated"],
+      // "upcoming" is an approved renewal that hasn't started. Only renewals.ts sets it.
+      enum: ["draft", "upcoming", "active", "notice_given", "expired", "terminated"],
     }).default("draft").notNull(),
     signedAt: timestamp("signed_at"),
     noticeGivenAt: timestamp("notice_given_at"),
@@ -189,6 +191,37 @@ export const leases = pgTable(
       .where(sql`${table.status} IN ('active', 'notice_given')`),
   }),
 );
+
+/** A new term for a lease, prepared before the current one ends. */
+export const leaseRenewals = pgTable("lease_renewals", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  leaseId: varchar("lease_id").references(() => leases.id, { onDelete: "cascade" }).notNull(),
+  newLeaseId: varchar("new_lease_id").references(() => leases.id, { onDelete: "cascade" }),
+  status: text("status", { enum: ["pending", "approved", "started", "rejected", "cancelled"] }).default("pending").notNull(),
+  startDate: date("start_date").notNull(),
+  endDate: date("end_date").notNull(),
+  rentAmount: decimal("rent_amount", { precision: 14, scale: 2 }).notNull(),
+  rentFrequency: text("rent_frequency", { enum: ["monthly", "quarterly", "biannual", "annual", "custom"] }).notNull(),
+  instalments: jsonb("instalments").$type<Instalment[]>().notNull(),
+  depositAmount: decimal("deposit_amount", { precision: 14, scale: 2 }),
+  document: text("document").notNull(),
+  proposedBy: varchar("proposed_by").references(() => users.id).notNull(),
+  decidedBy: varchar("decided_by").references(() => users.id),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  reason: text("reason"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({
+  openUnique: uniqueIndex("lease_renewals_open_uniq").on(table.leaseId).where(sql`${table.status} IN ('pending', 'approved', 'started')`),
+}));
+
+export const leaseSignatures = pgTable("lease_signatures", {
+  renewalId: varchar("renewal_id").references(() => leaseRenewals.id, { onDelete: "cascade" }).notNull(),
+  party: text("party", { enum: ["landlord", "tenant"] }).notNull(),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  name: text("name").notNull(),
+  fingerprint: text("fingerprint").notNull(),
+  signedAt: timestamp("signed_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ pk: primaryKey({ columns: [table.renewalId, table.party] }) }));
 
 /** Rent due dates. Leases without rows here are billed month by month. */
 export const rentInstalments = pgTable("rent_instalments", {
@@ -812,7 +845,7 @@ export const calendarDateSchema = z.string().refine((value) => {
   return !isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 }, "Enter a valid date");
 
-const optionalNonNegativeMoneySchema = z.preprocess(
+export const optionalNonNegativeMoneySchema = z.preprocess(
   (value) => (value === "" ? undefined : value),
   nonNegativeMoneySchema.optional().nullable(),
 );
@@ -879,6 +912,7 @@ export const insertLeaseSchema = createInsertSchema(leases)
     terminatedAt: isoDateSchema.nullable(),
     rentAmount: positiveMoneySchema,
     depositAmount: optionalNonNegativeMoneySchema,
+    status: z.enum(["draft", "active", "notice_given", "expired", "terminated"]).optional(),
   });
 
 const percentSchema = z.string().trim().refine(
@@ -1045,6 +1079,8 @@ export type UpdateProperty = z.infer<typeof updatePropertySchema>;
 export type Unit = typeof units.$inferSelect;
 export type InsertUnit = z.infer<typeof insertUnitSchema>;
 export type Lease = typeof leases.$inferSelect;
+export type LeaseRenewal = typeof leaseRenewals.$inferSelect;
+export type LeaseSignature = typeof leaseSignatures.$inferSelect;
 export type InsertLease = z.infer<typeof insertLeaseSchema>;
 export type UpdateLease = z.infer<typeof updateLeaseSchema>;
 export type MaintenanceRequest = typeof maintenanceRequests.$inferSelect;

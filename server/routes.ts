@@ -9,8 +9,10 @@ import { registerFinanceRoutes } from "./finance-routes.js";
 import { registerAppRoutes } from "./app-routes.js";
 import { registerShortletRoutes } from "./shortlet-routes.js";
 import { registerHotelRoutes } from "./hotel-routes.js";
+import { registerRenewalRoutes } from "./renewal-routes.js";
+import { requireNoRenewal } from "./renewals.js";
 import { hasOpenBookings } from "./shortlets.js";
-import { buildSchedule, fromKobo, lagosDate, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
+import { lagosDate, toKobo } from "../shared/rent.js";
 import multer from "multer";
 import { detectImage, storePhoto, uploadsDir, NOT_AN_IMAGE } from "./uploads.js";
 import {
@@ -27,7 +29,6 @@ import {
   insertExpenseSchema,
   updateExpenseSchema,
   addPropertyStaffSchema,
-  rentTermsSchema,
   kycReviewSchema,
   CANONICAL_PERIOD_REGEX,
   type Payment,
@@ -222,36 +223,6 @@ async function canMessageRecipient(
   }
 
   return false;
-}
-
-/**
- * The rent schedule for a new lease. Without rentFrequency the lease is billed
- * month by month, as before.
- */
-function rentTerms(
-  body: any,
-  lease: { startDate: Date; endDate?: Date | null; rentAmount: string },
-): { rentFrequency: RentFrequency; rentAmount: string; instalments: Instalment[] } {
-  if (body?.rentFrequency === undefined) return { rentFrequency: "monthly", rentAmount: lease.rentAmount, instalments: [] };
-  const terms = rentTermsSchema.safeParse(body);
-  if (!terms.success) throw new finance.FinanceError(400, terms.error.issues[0].message);
-  const { rentFrequency } = terms.data;
-  if (rentFrequency === "monthly" && !lease.endDate) return { rentFrequency, rentAmount: lease.rentAmount, instalments: [] };
-  try {
-    const instalments = buildSchedule({
-      frequency: rentFrequency,
-      start: lagosDate(lease.startDate),
-      end: lease.endDate ? lagosDate(lease.endDate) : null,
-      amount: lease.rentAmount,
-      custom: terms.data.instalments,
-    });
-    const rentAmount = rentFrequency === "custom"
-      ? fromKobo(instalments.reduce((total, row) => total + toKobo(row.amount), BigInt(0)))
-      : lease.rentAmount;
-    return { rentFrequency, rentAmount, instalments };
-  } catch (error) {
-    throw new finance.FinanceError(400, error instanceof Error ? error.message : "The rent schedule is not valid");
-  }
 }
 
 const RENTAL_TYPE_FOR: Record<Property["propertyType"], Unit["rentalType"]> = {
@@ -649,7 +620,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (parsed.data.endDate && parsed.data.endDate.getTime() < parsed.data.startDate.getTime()) {
         return res.status(400).json({ error: "endDate must be on or after startDate" });
       }
-      const { instalments, ...rent } = rentTerms(req.body, parsed.data);
+      const { instalments, ...rent } = finance.rentTerms(req.body, parsed.data);
 
       // FIX (4): prevent more than one active/notice lease per unit.
       const status = parsed.data.status ?? "draft";
@@ -737,11 +708,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (updates.rentAmount !== undefined && toKobo(updates.rentAmount) !== toKobo(lease.rentAmount));
       if (termsChange && (await finance.getInstalments([lease.id])).length) {
         return res.status(409).json({
-          error: "This lease has a rent schedule, so its rent and dates are fixed. End it and add a new lease instead.",
+          error: "This lease has a rent schedule, so its rent and dates are fixed. Renew it for a new term, or end it and add a new lease.",
         });
       }
 
       const newStatus = updates.status;
+      if (newStatus !== undefined || termsChange) await requireNoRenewal(lease.id);
 
       // FIX (4): prevent multiple active/notice leases per unit on transition.
       if (
@@ -1518,6 +1490,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerAppRoutes(app);
   registerShortletRoutes(app);
   registerHotelRoutes(app);
+  registerRenewalRoutes(app);
 
   // ------------------------------------------------------------
   // FINANCIAL SUMMARY
@@ -1709,12 +1682,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
       }
 
-      let rent: ReturnType<typeof rentTerms> | undefined;
+      let rent: ReturnType<typeof finance.rentTerms> | undefined;
       if (selectedUnit && leaseStartDate) {
         const amounts = insertLeaseSchema.pick({ rentAmount: true, depositAmount: true })
           .safeParse({ rentAmount: rentAmount ?? selectedUnit.rentAmount, depositAmount });
         if (!amounts.success) return res.status(400).json({ error: amounts.error.issues });
-        rent = rentTerms(req.body, { startDate: leaseStartDate, endDate: leaseEndDate, rentAmount: amounts.data.rentAmount });
+        rent = finance.rentTerms(req.body, { startDate: leaseStartDate, endDate: leaseEndDate, rentAmount: amounts.data.rentAmount });
       }
 
       // Check email uniqueness

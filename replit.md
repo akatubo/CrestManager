@@ -145,6 +145,13 @@ The application implements comprehensive role-based access:
 - Missing days are reported by the daily `/api/cron/rent-reminders` job.
 - Needs migration `0010_hotels.sql` (`npm run db:migrate`) before deploying.
 
+### Lease renewals
+- A renewal (`lease_renewals`) is prepared by the manager and approved by the landlord. Approving adds the new term as its own lease with status `upcoming`, so its rent can be paid early.
+- The daily `/api/cron/rent-reminders` job ends the old lease and starts the new one on its first day, and sends reminders 90, 60 and 30 days before a lease ends.
+- The agreement text is fixed when the renewal is prepared. Each signature stores the signer's account, typed name, time and a SHA-256 fingerprint of that text. An unsigned renewal still starts.
+- A cancelled renewal's lease goes back to `draft`, which keeps it out of rent, reports and reminders.
+- Needs migration `0011_lease_renewals.sql` (`npm run db:migrate`) before deploying.
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL
