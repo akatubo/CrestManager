@@ -7,21 +7,23 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
 import { lagosDate } from "@shared/rent";
 import type { FeeInvoice, Settlement } from "@shared/schema";
 
-type Balance = { counterpartyId: string; name: string; managerOwes: string; unassigned: string };
+type Balance = { counterpartyId: string; name: string; managerOwes: string | null; unassigned: string };
 type SettlementRow = Settlement & { counterpartyName: string; awaitingMe: boolean };
 type InvoiceRow = FeeInvoice & { counterpartyName: string };
 
 export default function Balances() {
   const { user } = useAuth();
+  // Settling up and fee invoices stay with the company's main account.
+  const owner = !useAccess().team;
   const [, navigate] = useLocation();
   const me = user?.role === "landlord" ? "landlord" : "manager";
   const balances = useQuery<Balance[]>({ queryKey: ["/api/balances"] });
-  const settlements = useQuery<SettlementRow[]>({ queryKey: ["/api/settlements"] });
-  const invoices = useQuery<InvoiceRow[]>({ queryKey: ["/api/fee-invoices"] });
+  const settlements = useQuery<SettlementRow[]>({ queryKey: ["/api/settlements"], enabled: owner });
+  const invoices = useQuery<InvoiceRow[]>({ queryKey: ["/api/fee-invoices"], enabled: owner });
   const [form, setForm] = useState<{ counterpartyId: string; paidBy: "manager" | "landlord"; amount: string; paidOn: string; reference: string } | null>(null);
   const record = useFinanceAction({ success: "Payment recorded", onSuccess: () => setForm(null) });
   const decide = useFinanceAction({ success: "Answer saved" });
@@ -39,12 +41,12 @@ export default function Balances() {
               <Card key={row.counterpartyId}><CardContent className="p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm text-slate-600">{owed > 0 ? `You owe ${row.name}` : owed < 0 ? `${row.name} owes you` : row.name}</p>
-                    <p className="text-2xl font-bold">{owed === 0 ? "Nothing owed" : naira(Math.abs(owed))}</p>
+                    <p className="text-sm text-slate-600">{row.managerOwes === null ? row.name : owed > 0 ? `${owner ? "You owe" : "The company owes"} ${row.name}` : owed < 0 && !owner ? `${row.name} owes the company` : owed < 0 ? `${row.name} owes you` : row.name}</p>
+                    <p className={row.managerOwes === null ? "text-sm" : "text-2xl font-bold"}>{row.managerOwes === null ? "You don't see this balance, because it covers fees or other properties." : owed === 0 ? "Nothing owed" : naira(Math.abs(owed))}</p>
                   </div>
                   <div className="flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => setForm({ counterpartyId: row.counterpartyId, paidBy: owed >= 0 ? me : me === "manager" ? "landlord" : "manager", amount: owed ? String(Math.abs(owed)) : "", paidOn: lagosDate(), reference: "" })}>Record a payment</Button>
-                    {me === "manager" && <Button size="sm" variant="outline" disabled={invoice.isPending} onClick={() => invoice.mutate({ url: "/api/fee-invoices", body: { landlordId: row.counterpartyId } })}>Issue fee invoice</Button>}
+                    {owner && <Button size="sm" onClick={() => setForm({ counterpartyId: row.counterpartyId, paidBy: owed >= 0 ? me : me === "manager" ? "landlord" : "manager", amount: owed ? String(Math.abs(owed)) : "", paidOn: lagosDate(), reference: "" })}>Record a payment</Button>}
+                    {owner && me === "manager" && <Button size="sm" variant="outline" disabled={invoice.isPending} onClick={() => invoice.mutate({ url: "/api/fee-invoices", body: { landlordId: row.counterpartyId } })}>Issue fee invoice</Button>}
                     <Link href={`/statement?with=${row.counterpartyId}`} className="inline-flex h-9 items-center rounded-md border px-3 text-sm font-medium">Statement</Link>
                   </div>
                 </div>
@@ -65,7 +67,7 @@ export default function Balances() {
         </div>
       </QueryState>
 
-      <h2 className="mb-3 mt-8 font-semibold">Payments between you</h2>
+      {owner && <><h2 className="mb-3 mt-8 font-semibold">Payments between you</h2>
       <QueryState query={settlements} empty={!settlements.data?.length && "No payments recorded yet."}>
         <Card><CardContent className="divide-y p-0">
           {(settlements.data ?? []).map((row) => (
@@ -92,7 +94,7 @@ export default function Balances() {
             </Link>
           ))}
         </CardContent></Card>
-      </QueryState>
+      </QueryState></>}
     </FinancePage>
   );
 }

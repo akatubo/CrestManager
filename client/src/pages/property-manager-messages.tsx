@@ -1,210 +1,66 @@
 import { useState } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { useAuth } from "@/hooks/use-auth";
+import { useQuery } from "@tanstack/react-query";
+import { PenLine, Reply } from "lucide-react";
+import { QueryState, selectClass, useFinanceAction } from "@/components/finance/shared";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
-import { Card, CardContent } from "@/components/ui/card";
+import { Field } from "@/components/shortlets/shared";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
+import { Card, CardContent } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/hooks/use-toast";
-import { queryClient } from "@/lib/queryClient";
-import { MessageCircle, Send, User, Reply } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
+import type { Message } from "@shared/schema";
+
+type Row = Message & { senderName: string; receiverName: string };
+type Contact = { id: string; name: string; about: string };
+
+function Write({ contacts, replyTo, done }: { contacts: Contact[]; replyTo?: Row; done: () => void }) {
+  const [receiverId, setReceiver] = useState(replyTo?.senderId ?? "");
+  const [subject, setSubject] = useState(!replyTo?.subject ? "" : /^re:/i.test(replyTo.subject) ? replyTo.subject : `Re: ${replyTo.subject}`);
+  const [content, setContent] = useState("");
+  const send = useFinanceAction({ success: "Message sent", onSuccess: done });
+  // A landlord or someone with two units is listed once.
+  const people = contacts.filter((person, i) => contacts.findIndex((other) => other.id === person.id) === i);
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); send.mutate({ url: "/api/messages", body: { receiverId, subject: subject.trim() || undefined, content: content.trim() } }); }}>
+      {!replyTo && <div className="grid gap-4 sm:grid-cols-2">
+        <Field id="to" label="To"><select id="to" required className={selectClass} value={receiverId} onChange={(event) => setReceiver(event.target.value)}><option value="">Choose…</option>{people.map((person) => <option key={person.id} value={person.id}>{person.name} ({person.about})</option>)}</select></Field>
+        <Field id="subject" label="Subject" required maxLength={200} value={subject} onChange={(event) => setSubject(event.target.value)} /></div>}
+      <div><Label htmlFor="content">{replyTo ? `Reply to ${replyTo.senderName}` : "Message"}</Label><Textarea id="content" required rows={4} value={content} onChange={(event) => setContent(event.target.value)} /></div>
+      <div className="flex gap-2"><Button type="submit" size="sm" disabled={send.isPending || !content.trim()}>{send.isPending ? "Sending…" : "Send"}</Button><Button type="button" size="sm" variant="outline" onClick={done}>Cancel</Button></div>
+    </form>
+  );
+}
 
 export default function PropertyManagerMessages() {
   const { user } = useAuth();
-  const { toast } = useToast();
-  const [replyingTo, setReplyingTo] = useState<string | null>(null);
-  const [replyContent, setReplyContent] = useState("");
-
-  const { data: messages = [], isLoading } = useQuery<any[]>({
-    queryKey: ["/api/messages"],
-  });
-
-  const sendReplyMutation = useMutation({
-    mutationFn: async (messageData: any) => {
-      const response = await fetch("/api/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        credentials: "include",
-        body: JSON.stringify(messageData),
-      });
-      
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(errorText || `Request failed with status ${response.status}`);
-      }
-      
-      return response.json();
-    },
-    onSuccess: () => {
-      toast({
-        title: "Reply Sent",
-        description: "Your reply has been sent successfully.",
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
-      setReplyingTo(null);
-      setReplyContent("");
-    },
-    onError: (error: Error) => {
-      toast({
-        title: "Failed to Send Reply",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleReply = (message: any) => {
-    const replyData = {
-      receiverId: message.senderId,
-      subject: `Re: ${message.subject}`,
-      content: replyContent.trim(),
-    };
-
-    sendReplyMutation.mutate(replyData);
-  };
-
-  const markAsReadMutation = useMutation({
-    mutationFn: async (messageId: string) => {
-      const response = await fetch(`/api/messages/${messageId}/read`, {
-        method: "PATCH",
-        credentials: "include",
-      });
-      
-      if (!response.ok) {
-        throw new Error("Failed to mark message as read");
-      }
-      
-      return response.json();
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
-    },
-  });
-
-  const handleMarkAsRead = (messageId: string) => {
-    markAsReadMutation.mutate(messageId);
-  };
-
+  const messages = useQuery<Row[]>({ queryKey: ["/api/messages"] });
+  const contacts = useQuery<Contact[]>({ queryKey: ["/api/contacts"] });
+  const [open, setOpen] = useState<string | null>(null);
+  const read = useFinanceAction({ success: "Marked as read" });
+  const close = () => setOpen(null);
   return (
     <div className="app-container">
-      <Header 
-        title="Messages"
-        showBack={true}
-        bgColor="bg-manager"
-      />
-
-      <div className="p-4">
-        <div className="space-y-3">
-          <h3 className="font-semibold text-gray-900">Tenant Messages</h3>
-          
-          {isLoading ? (
-            <div className="text-center py-8 text-gray-500">Loading messages...</div>
-          ) : messages.length > 0 ? (
-            messages.map((message) => (
-              <Card key={message.id} className={!message.isRead && message.receiverId === user?.id ? "border-manager border-2" : ""}>
-                <CardContent className="p-4">
-                  <div className="space-y-3">
-                    <div className="flex items-start space-x-3">
-                      <div className="w-8 h-8 bg-tenant rounded-full flex items-center justify-center">
-                        <User className="w-4 h-4 text-white" />
-                      </div>
-                      <div className="flex-1">
-                        <div className="flex items-center justify-between mb-1">
-                          <h4 className="font-medium text-gray-900">{message.subject}</h4>
-                          <span className="text-xs text-gray-500">
-                            {new Date(message.createdAt).toLocaleDateString()}
-                          </span>
-                        </div>
-                        <p className="text-sm text-gray-600 mb-2">{message.content}</p>
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs text-gray-500">
-                            {message.senderId === user?.id ? "You" : "Tenant"}
-                          </span>
-                          <div className="flex items-center space-x-2">
-                            {!message.isRead && message.receiverId === user?.id && (
-                              <>
-                                <span className="px-2 py-1 bg-manager text-white text-xs rounded-full">New</span>
-                                <Button
-                                  size="sm"
-                                  variant="outline"
-                                  onClick={() => handleMarkAsRead(message.id)}
-                                  className="text-xs"
-                                >
-                                  Mark Read
-                                </Button>
-                              </>
-                            )}
-                            {message.senderId !== user?.id && (
-                              <Button
-                                size="sm"
-                                onClick={() => setReplyingTo(replyingTo === message.id ? null : message.id)}
-                                className="bg-manager text-white hover:bg-blue-700"
-                              >
-                                <Reply className="w-3 h-3 mr-1" />
-                                Reply
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Reply Form */}
-                    {replyingTo === message.id && (
-                      <div className="mt-4 p-3 bg-gray-50 rounded-lg">
-                        <h4 className="font-medium text-gray-900 mb-2">Reply to Tenant</h4>
-                        <div className="space-y-3">
-                          <Textarea
-                            placeholder="Type your reply..."
-                            value={replyContent}
-                            onChange={(e) => setReplyContent(e.target.value)}
-                            rows={3}
-                          />
-                          <div className="flex space-x-2">
-                            <Button 
-                              onClick={() => handleReply(message)}
-                              disabled={!replyContent.trim() || sendReplyMutation.isPending}
-                              className="bg-manager text-white hover:bg-blue-700"
-                              size="sm"
-                            >
-                              <Send className="w-3 h-3 mr-1" />
-                              {sendReplyMutation.isPending ? "Sending..." : "Send Reply"}
-                            </Button>
-                            <Button 
-                              onClick={() => {
-                                setReplyingTo(null);
-                                setReplyContent("");
-                              }}
-                              variant="outline"
-                              size="sm"
-                            >
-                              Cancel
-                            </Button>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            ))
-          ) : (
-            <Card>
-              <CardContent className="p-8 text-center">
-                <MessageCircle className="w-12 h-12 text-gray-400 mx-auto mb-4" />
-                <p className="text-gray-500 mb-2">No messages yet</p>
-                <p className="text-sm text-gray-400">Messages from tenants will appear here</p>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      </div>
-
-      <BottomNavigation role={user?.role || "property_manager"} active="" />
+      <Header title="Messages" showBack bgColor="bg-manager" />
+      <main className="mx-auto max-w-3xl space-y-4 px-4 py-6 pb-24">
+        {open === "new" ? <Card><CardContent className="p-5"><Write contacts={contacts.data ?? []} done={close} /></CardContent></Card>
+          : <Button disabled={!contacts.data?.length} onClick={() => setOpen("new")}><PenLine className="mr-2 h-4 w-4" />New message</Button>}
+        <QueryState query={messages} empty={!messages.data?.length && "No messages yet."}>
+          <ul className="space-y-3">{messages.data?.map((message) => {
+            const mine = message.senderId === user?.id, unread = !message.isRead && !mine;
+            return <li key={message.id}><Card className={unread ? "border-2 border-blue-700" : ""}><CardContent className="space-y-3 p-4">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3"><h2 className="min-w-0 break-words font-medium">{message.subject || "No subject"}</h2><span className="text-xs text-slate-600">{new Date(message.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span></div>
+              <p className="text-sm text-slate-600">{mine ? `You, to ${message.receiverName}` : `From ${message.senderName}`}</p>
+              <p className="whitespace-pre-wrap break-words text-sm">{message.content}</p>
+              {open === message.id ? <Write contacts={[]} replyTo={message} done={close} /> : !mine && <div className="flex gap-2">
+                <Button size="sm" variant={unread ? "default" : "outline"} onClick={() => setOpen(message.id)}><Reply className="mr-1 h-4 w-4" />Reply</Button>
+                {unread && <Button size="sm" variant="outline" disabled={read.isPending} onClick={() => read.mutate({ method: "PATCH", url: `/api/messages/${message.id}/read`, body: {} })}>Mark as read</Button>}</div>}
+            </CardContent></Card></li>;
+          })}</ul>
+        </QueryState>
+      </main>
+      <BottomNavigation role="property_manager" active="" />
     </div>
   );
 }

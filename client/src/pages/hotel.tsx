@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import type { HotelPayout } from "@shared/schema";
+import { useAccess } from "@/hooks/use-auth";
 import { CATEGORIES, type Category } from "@shared/hotel";
 import { addMonths, lagosDate } from "@shared/rent";
 
@@ -17,6 +18,7 @@ function Payout({ row }: { row: HotelPayout }) {
   const [reversing, setReversing] = useState(false), [reason, setReason] = useState("");
   const reverse = useFinanceAction({ success: "Payout reversed", onSuccess: () => setReversing(false) });
   const reversed = row.status === "reversed";
+  const canReverse = useAccess().confirms(row.amount) && !reversed;
   return (
     <li className="space-y-2 p-4 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -26,7 +28,7 @@ function Payout({ row }: { row: HotelPayout }) {
           <p className="break-words text-slate-600">Revenue {naira(row.revenue)}{Number(row.deductions) > 0 && `, less ${naira(row.deductions)} (${row.deductionsNote})`}{row.reference && ` · ref ${row.reference}`}</p>
           <p className="text-slate-600">{reversed ? `Reversed: ${row.reversalReason}` : row.heldBy ? `Received by the ${row.heldBy}` : "Nobody has agreed who receives this yet"}</p>
         </div>
-        {!reversed && <Button size="sm" variant="ghost" aria-expanded={reversing} onClick={() => setReversing(!reversing)}>Reverse</Button>}
+        {canReverse && <Button size="sm" variant="ghost" aria-expanded={reversing} onClick={() => setReversing(!reversing)}>Reverse</Button>}
       </div>
       {reversing && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); reverse.mutate({ url: `/api/hotels/payouts/${row.id}/reverse`, body: { reason } }); }}>
         <Input aria-label="Reason" placeholder="Why is it wrong?" required minLength={3} maxLength={500} className="flex-1 basis-40" value={reason} onChange={(event) => setReason(event.target.value)} />
@@ -54,6 +56,7 @@ function Codes({ view }: { view: HotelMonth }) {
 
 export default function HotelPage() {
   const { id } = useParams();
+  const access = useAccess();
   const now = lagosDate().slice(0, 7);
   const [chosen, setChosen] = useState<string>();
   const query = useQuery<HotelMonth>({ queryKey: [`/api/hotels/${id}${chosen ? `?month=${chosen}` : ""}`], staleTime: 0, placeholderData: (old) => (old?.hotel.id === id ? old : undefined) });
@@ -67,8 +70,8 @@ export default function HotelPage() {
         {view && <div className="space-y-5">
           <div className="flex flex-wrap gap-2">
             {edit && <Link href={`/hotels/${id}/day`}><Button><Plus className="mr-2 h-4 w-4" />Add a day</Button></Link>}
-            <Link href={`/hotels/${id}/payout`}><Button variant={edit ? "outline" : "default"}><WalletCards className="mr-2 h-4 w-4" />Record payout</Button></Link>
-            <Link href={`/hotels/${id}/reports`}><Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" />Reports</Button></Link>
+            {access.can("confirm_money") && <Link href={`/hotels/${id}/payout`}><Button variant={edit ? "outline" : "default"}><WalletCards className="mr-2 h-4 w-4" />Record payout</Button></Link>}
+            {access.sees("hotels") && <Link href={`/hotels/${id}/reports`}><Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" />Reports</Button></Link>}
           </div>
 
           {view.missing.count > 0 && <Card className="border-amber-400"><CardContent className="space-y-2 p-4 text-sm">

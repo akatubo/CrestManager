@@ -1,7 +1,8 @@
 import { useParams, Link } from "wouter";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
+import { opens } from "@/lib/access";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
@@ -31,13 +32,18 @@ export default function PropertyDetails() {
     queryKey: ["/api/properties", id],
   });
 
+  const access = useAccess();
+  const seesRepairs = access.can("maintenance") || access.sees("maintenance");
+  const canEdit = !access.team && (user?.role === "property_manager" || user?.role === "landlord");
   const { data: units = [], isLoading: unitsLoading } = useQuery<Unit[]>({
     queryKey: ["/api/properties", id, "units"],
   });
   const { data: requests = [] } = useQuery<MaintenanceRequest[]>({
     queryKey: ["/api/maintenance"],
+    enabled: seesRepairs,
   });
-  const summary = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"] });
+  const summary = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"], enabled: access.sees("rent") });
+  const contact = useQuery<{ name: string | null }>({ queryKey: ["/api/properties", id, "contact"] });
   const changeRentalType = useMutation({
     mutationFn: ({ unitId, rentalType }: { unitId: string; rentalType: string }) => apiRequest("PATCH", `/api/units/${unitId}`, { rentalType }),
     onSuccess: () => {
@@ -180,7 +186,7 @@ export default function PropertyDetails() {
         title="Property Details" 
         showBack={true}
         action={
-          user?.role === "property_manager" || user?.role === "landlord"
+          canEdit
             ? <span className="text-xs text-white/80">Persisted portfolio record</span>
             : undefined
         }
@@ -204,6 +210,7 @@ export default function PropertyDetails() {
             
             <h2 className="text-xl font-bold text-gray-900 mb-2">{property.name}</h2>
             <p className="text-gray-600 mb-3">{property.address}</p>
+            {contact.data?.name && <p className="mb-3 text-sm text-gray-700">Looked after by <span className="font-medium">{contact.data.name}</span></p>}
             
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -220,7 +227,7 @@ export default function PropertyDetails() {
             </div>
           </CardContent>
         </Card>
-        {(user?.role === "property_manager" || user?.role === "landlord") && (
+        {canEdit && (
           <Card className="mb-4 border-[var(--primary)]/20">
             <CardContent className="p-4">
               <div className="flex items-center justify-between gap-3">
@@ -238,7 +245,7 @@ export default function PropertyDetails() {
             </CardContent>
           </Card>
         )}
-        {(user?.role === "property_manager" || user?.role === "landlord") && (
+        {canEdit && (
           <Card className="mb-4">
             <CardContent className="p-4">
               <h3 className="mb-3 font-semibold">Photos</h3>
@@ -282,19 +289,19 @@ export default function PropertyDetails() {
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
-              <p className="text-2xl font-bold text-gray-900">{rentDue === undefined ? "—" : `₦${rentDue.toLocaleString("en-NG")}`}</p>
+              <p className="text-2xl font-bold text-gray-900">{rentDue === undefined || rentDue === null ? "—" : `₦${rentDue.toLocaleString("en-NG")}`}</p>
               <p className="text-sm text-gray-600">Rent due this month</p>
             </CardContent>
           </Card>
           <Card>
             <CardContent className="p-4 text-center">
-              <p className="text-2xl font-bold text-warning">{openRequests}</p>
+              <p className="text-2xl font-bold text-warning">{seesRepairs ? openRequests : "—"}</p>
               <p className="text-sm text-gray-600">Open Work Orders</p>
             </CardContent>
           </Card>
         </div>
 
-        {property.propertyType === "hotel" && (user?.role === "property_manager" || user?.role === "landlord") && (
+        {property.propertyType === "hotel" && opens(access, "/hotels") && (user?.role === "property_manager" || user?.role === "landlord") && (
           <Card className="mb-4"><CardContent className="flex flex-wrap items-center justify-between gap-3 p-4">
             <div className="min-w-0"><h3 className="font-semibold text-gray-900">Hotel figures and payouts</h3><p className="text-sm text-gray-600">Occupancy, revenue and what the hotel pays out. You don't need to add each room as a unit.</p></div>
             <Link href={`/hotels/${id}`}><Button size="sm">Open</Button></Link>
@@ -305,7 +312,7 @@ export default function PropertyDetails() {
         <Card>
           <div className="p-4 border-b border-gray-200 flex items-center justify-between">
             <h3 className="font-semibold text-gray-900">Units</h3>
-            {(user?.role === "property_manager" || user?.role === "landlord") && (
+            {access.can("units") && (user?.role === "property_manager" || user?.role === "landlord") && (
               <Link href="/add-unit">
                 <Button size="sm" variant="outline" className="text-manager border-manager" data-testid="button-add-unit">
                   <Plus className="w-4 h-4 mr-1" />
@@ -335,15 +342,15 @@ export default function PropertyDetails() {
                         aria-label={`How unit ${unit.unitNumber} is let`}
                         className="mt-1 rounded border bg-background px-2 py-1 text-xs"
                         value={unit.rentalType}
-                        disabled={!!unit.currentTenantId || changeRentalType.isPending}
+                        disabled={!access.can("units") || !!unit.currentTenantId || changeRentalType.isPending}
                         onChange={(event) => changeRentalType.mutate({ unitId: unit.id, rentalType: event.target.value })}
                       >
                         <option value="tenancy">Long-term tenant</option>
                         <option value="shortlet">Shortlet</option>
                         <option value="hotel">Hotel</option>
                       </select>
-                      {unit.rentalType === "shortlet" && <Link href={`/shortlets/units/${unit.id}`} className="mt-1 block text-sm text-blue-700 underline">Prices and calendars</Link>}
-                      {unit.rentalType === "hotel" && <Link href={`/hotels/${id}`} className="mt-1 block text-sm text-blue-700 underline">Hotel figures and payouts</Link>}
+                      {unit.rentalType === "shortlet" && opens(access, "/shortlets") && <Link href={`/shortlets/units/${unit.id}`} className="mt-1 block text-sm text-blue-700 underline">Prices and calendars</Link>}
+                      {unit.rentalType === "hotel" && opens(access, "/hotels") && <Link href={`/hotels/${id}`} className="mt-1 block text-sm text-blue-700 underline">Hotel figures and payouts</Link>}
                     </div>
                   </div>
                   <div className="text-right">
@@ -365,7 +372,7 @@ export default function PropertyDetails() {
           </div>
           <div className="p-4">
             <div className="space-y-3">
-              <div className="flex items-start space-x-3">
+              {seesRepairs && <div className="flex items-start space-x-3">
                 <div className="w-8 h-8 bg-warning rounded-full flex items-center justify-center">
                   <Wrench className="w-4 h-4 text-white" />
                 </div>
@@ -374,7 +381,7 @@ export default function PropertyDetails() {
                   <p className="text-xs text-gray-600">{openRequests} persisted requests require attention</p>
                   <p className="text-xs text-gray-500 mt-1">Current status</p>
                 </div>
-              </div>
+              </div>}
               
               <div className="flex items-start space-x-3">
                 <div className="w-8 h-8 bg-success rounded-full flex items-center justify-center">

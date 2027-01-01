@@ -2,7 +2,8 @@ import type { Express } from "express";
 import { z } from "zod";
 import { storage } from "./storage.js";
 import { FinanceError } from "./finance.js";
-import { forOwnersAndManagers, handle } from "./finance-routes.js";
+import { askForCheck, checkSchema, forOwnersAndManagers, handle } from "./finance-routes.js";
+import { hiddenFromLandlord } from "./team-context.js";
 import { isCronCall } from "./app-routes.js";
 import { exportCalendar, syncEveryone, syncFeed, syncMine } from "./calendar-sync.js";
 import { isCalendarUrl } from "./ical.js";
@@ -46,8 +47,8 @@ const settingsSchema = z.object({
 });
 
 const naira = (amount: string) => `₦${Number(amount).toLocaleString("en-NG")}`;
-const notify = (userId: string | null | undefined, title: string, message: string, relatedId: string) =>
-  userId ? storage.createNotification({ userId, type: "shortlet", title, message, relatedId, isRead: false }) : undefined;
+const notify = (userId: string | null | undefined, title: string, message: string, relatedId: string, propertyId?: string, also?: string | null) =>
+  userId ? storage.createNotification({ userId, type: "shortlet", title, message, relatedId, isRead: false }, propertyId ? { propertyId, also } : undefined) : undefined;
 const other = (user: User, property: Property) => (property.ownerId === user.id ? property.managerId : property.ownerId);
 const stay = (booking: Booking, unit: Unit, property: Property) => `Unit ${unit.unitNumber}, ${property.name}, ${dayName(booking.checkIn)} to ${dayName(booking.checkOut)}`;
 
@@ -67,7 +68,7 @@ export function registerShortletRoutes(app: Express) {
 
   app.post("/api/shortlets/bookings", guard, handle(async (req, user) => {
     const { booking, unit, property } = await shortlets.createBooking(user, createSchema.parse(req.body));
-    await notify(other(user, property), booking.kind === "guest" ? "New shortlet booking" : "Shortlet dates closed", stay(booking, unit, property), booking.id);
+    await notify(other(user, property), booking.kind === "guest" ? "New shortlet booking" : "Shortlet dates closed", stay(booking, unit, property), booking.id, property.id);
     return booking;
   }, 201));
   app.get("/api/shortlets/bookings/:id", guard, handle((req, user) => shortlets.getBooking(user, req.params.id)));
@@ -78,36 +79,56 @@ export function registerShortletRoutes(app: Express) {
     const { booking, unit, property, cleanerId } = await shortlets.changeStay(user, req.params.id, input.action, input.reason);
     if (input.action === "check_out") await notify(cleanerId, "Unit to clean", `Unit ${unit.unitNumber}, ${property.name}. The guest has checked out.`, booking.id);
     if (booking.kind === "guest" && (input.action === "cancel" || input.action === "no_show")) {
-      await notify(other(user, property), input.action === "cancel" ? "Shortlet booking cancelled" : "Shortlet guest didn't arrive", `${stay(booking, unit, property)}${input.reason ? `: ${input.reason}` : ""}`, booking.id);
+      await notify(other(user, property), input.action === "cancel" ? "Shortlet booking cancelled" : "Shortlet guest didn't arrive", `${stay(booking, unit, property)}${input.reason ? `: ${input.reason}` : ""}`, booking.id, property.id);
     }
     return booking;
   }));
 
   app.post("/api/shortlets/bookings/:id/money", guard, handle(async (req, user) => {
     const input = moneySchema.parse(req.body);
-    if (input.type === "payment") return shortlets.recordPayment(user, req.params.id, input);
-    const { row, booking, unit, property } = input.type === "refund"
+    if (input.type === "payment") {
+      const saved = await shortlets.recordPayment(user, req.params.id, input);
+      if (saved.status === "checking") await askForCheck(user.id, saved.property.id, saved.amount, "Shortlet payment", `${naira(saved.amount)}. ${stay(saved.booking, saved.unit, saved.property)}`, saved.booking.id);
+      return { ok: true, status: saved.status };
+    }
+    const result = input.type === "refund"
       ? await shortlets.requestRefund(user, req.params.id, input)
       : await shortlets.settleDeposit(user, req.params.id, input);
+    const { row, booking, unit, property } = result;
+    const held = "held" in result ? result.held : row?.status === "checking";
+    if (held) {
+      const amount = "returned" in result ? result.returned : row!.amount;
+      await askForCheck(user.id, property.id, amount, input.type === "refund" ? "Shortlet refund" : "Deposit return", `${naira(amount)}. ${stay(booking, unit, property)}`, booking.id);
+      return { ...(row ?? { ok: true }), status: "checking" };
+    }
     if (row) {
       const what = row.type === "refund" ? "refund" : "deposit deduction";
-      await notify(other(user, property), row.status === "pending" ? `Shortlet ${what} to approve` : `Shortlet ${what} made`, `${naira(row.amount)}: ${row.reason}. ${stay(booking, unit, property)}`, booking.id);
+      await notify(other(user, property), row.status === "pending" ? `Shortlet ${what} to approve` : `Shortlet ${what} made`, `${naira(row.amount)}: ${row.reason}. ${stay(booking, unit, property)}`, booking.id, property.id);
     }
     return row ?? { ok: true };
   }, 201));
+  app.post("/api/shortlets/money/:id/check", guard, handle(async (req, user) => {
+    const input = checkSchema.parse(req.body);
+    const { row, booking, unit, property } = await shortlets.checkMoney(user, req.params.id, input.approve, input.reason);
+    const message = `${naira(row.amount)}${row.reason ? `: ${row.reason}` : ""}. ${stay(booking, unit, property)}`;
+    if (row.status === "pending") await notify(property.ownerId, `Shortlet ${row.type === "refund" ? "refund" : "deposit deduction"} to approve`, message, booking.id);
+    if (!input.approve) await notify(row.enteredBy, "Shortlet entry not accepted", `${message}${input.reason ? `. ${input.reason}` : ""}`, booking.id);
+    return row;
+  }));
   app.post("/api/shortlets/money/:id/decision", guard, handle(async (req, user) => {
     const input = z.object({ approve: z.boolean(), reason: text(500) }).parse(req.body);
     const { row, booking, unit, property } = await shortlets.decideMoney(user, req.params.id, input.approve, input.reason);
     const what = row.type === "refund" ? "refund" : "deposit deduction";
     // A manager who withdraws a request is the one who made it.
     const target = row.recordedBy === user.id ? other(user, property) : row.recordedBy;
-    await notify(target, `Shortlet ${what} ${input.approve ? "approved" : row.recordedBy === user.id ? "withdrawn" : "rejected"}`, `${naira(row.amount)}. ${stay(booking, unit, property)}${input.reason ? `: ${input.reason}` : ""}`, booking.id);
+    // A landlord who was never asked has nothing to be told.
+    if (!hiddenFromLandlord(row)) await notify(target, `Shortlet ${what} ${input.approve ? "approved" : row.recordedBy === user.id ? "withdrawn" : "rejected"}`, `${naira(row.amount)}. ${stay(booking, unit, property)}${input.reason ? `: ${input.reason}` : ""}`, booking.id, property.id, row.enteredBy);
     return row;
   }));
   app.post("/api/shortlets/money/:id/reverse", guard, handle(async (req, user) => {
     const input = z.object({ reason }).parse(req.body);
     const { row, booking, unit, property } = await shortlets.reverseMoney(user, req.params.id, input.reason);
-    await notify(other(user, property), "Shortlet money record reversed", `${naira(row.amount)}: ${input.reason}. ${stay(booking, unit, property)}`, booking.id);
+    await notify(other(user, property), "Shortlet money record reversed", `${naira(row.amount)}: ${input.reason}. ${stay(booking, unit, property)}`, booking.id, property.id);
     return row;
   }));
 

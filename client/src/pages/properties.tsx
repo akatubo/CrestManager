@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { PropertyCard } from "@/components/property/property-card";
@@ -14,6 +14,8 @@ import type { Property } from "@shared/schema";
 
 export default function Properties() {
   const { user } = useAuth();
+  const { team } = useAccess();
+  const canAdd = !team && (user?.role === "property_manager" || user?.role === "landlord");
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedRegion, setSelectedRegion] = useState<string>("all");
   const [selectedType, setSelectedType] = useState<string>("all");
@@ -69,7 +71,7 @@ export default function Properties() {
         title="Properties" 
         showBack={true}
         action={
-          user?.role === "property_manager" || user?.role === "landlord" ? (
+          canAdd ? (
             <Link href="/add-property">
               <Button size="sm" className="bg-manager text-white">
                 <Plus className="w-4 h-4 mr-1" />
@@ -153,10 +155,10 @@ export default function Properties() {
                 <p className="text-gray-600 mb-4">
                   {searchTerm || selectedRegion !== "all" 
                     ? "Try adjusting your search or filters"
-                    : "No properties have been added yet"
+                    : team ? `${team.companyName} hasn't given you any properties yet` : "No properties have been added yet"
                   }
                 </p>
-                {properties.length === 0 && (user?.role === "property_manager" || user?.role === "landlord") && (
+                {properties.length === 0 && canAdd && (
                   <Link href="/add-property">
                     <Button className="bg-manager text-white">Add your first property</Button>
                   </Link>

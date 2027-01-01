@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
 import type { Booking, BookingMoney, ShortletSettings } from "@shared/schema";
 import { addDays, lagosDate } from "@shared/rent";
 import { BOOKING_STATUS, SOURCES, nightsBetween, quote } from "@shared/shortlet";
@@ -96,10 +96,13 @@ export function NewBooking() {
   );
 }
 
-type Totals = Record<"total" | "paid" | "refunded" | "refundPending" | "due" | "refundable" | "depositHeld" | "depositFree" | "depositDue" | "keepPending", string>;
+type Totals = Record<"total" | "paid" | "refunded" | "refundPending" | "due" | "refundable" | "depositHeld" | "depositFree" | "depositDue" | "keepPending" | "paymentChecking" | "depositChecking", string>;
+/** What is left to record, once entries still being checked are counted. */
+const left = (due: string, checking: string) => String(Math.max(0, Math.round((Number(due) - Number(checking)) * 100) / 100));
+const stayLeft = ({ totals }: BookingView) => left(totals.due, totals.paymentChecking), depositLeft = ({ totals }: BookingView) => left(totals.depositDue, totals.depositChecking);
 type BookingView = { booking: Booking; money: BookingMoney[]; totals: Totals; settings: ShortletSettings; unit: { id: string; unitNumber: string; rentAmount: string }; property: { id: string; name: string; hasManager: boolean } };
 const MONEY: Record<BookingMoney["type"], string> = { payment: "Payment", refund: "Refund", deposit: "Deposit received", deposit_return: "Deposit returned", deposit_keep: "Deposit kept" };
-const STATUS: Record<BookingMoney["status"], string> = { completed: "", pending: "Waiting for the landlord", rejected: "Rejected", reversed: "Reversed" };
+const STATUS: Record<BookingMoney["status"], string> = { completed: "", checking: "Waiting to be checked", pending: "Waiting for the landlord", rejected: "Rejected", reversed: "Reversed" };
 
 /** Payment, refund and deposit forms share the date, method and reference. */
 function MoneyForm({ id, submit, build, children, done }: { id: string; submit: string; build: () => Record<string, unknown>; children: ReactNode; done: () => void }) {
@@ -119,10 +122,10 @@ function MoneyForm({ id, submit, build, children, done }: { id: string; submit: 
 }
 
 function PaymentForm({ view, done }: { view: BookingView; done: () => void }) {
-  const [stay, setStay] = useState(view.totals.due), [deposit, setDeposit] = useState(view.totals.depositDue);
+  const [stay, setStay] = useState(stayLeft(view)), [deposit, setDeposit] = useState(depositLeft(view));
   return <MoneyForm id={view.booking.id} submit="Save payment" done={done} build={() => ({ type: "payment", stay: stay || "0", deposit: deposit || "0" })}>
-    {Number(view.totals.due) > 0 && <Field id="pay-stay" label="For the stay and cleaning (₦)" {...moneyInput} max={view.totals.due} value={stay} onChange={(event) => setStay(event.target.value)} />}
-    {Number(view.totals.depositDue) > 0 && <Field id="pay-deposit" label="For the deposit (₦)" {...moneyInput} max={view.totals.depositDue} value={deposit} onChange={(event) => setDeposit(event.target.value)} />}
+    {Number(stayLeft(view)) > 0 && <Field id="pay-stay" label="For the stay and cleaning (₦)" {...moneyInput} max={stayLeft(view)} value={stay} onChange={(event) => setStay(event.target.value)} />}
+    {Number(depositLeft(view)) > 0 && <Field id="pay-deposit" label="For the deposit (₦)" {...moneyInput} max={depositLeft(view)} value={deposit} onChange={(event) => setDeposit(event.target.value)} />}
   </MoneyForm>;
 }
 
@@ -177,10 +180,11 @@ function EndForm({ view, action, done }: { view: BookingView; action: "cancel" |
 function MoneyRow({ row, landlord, mine }: { row: BookingMoney; landlord: boolean; mine: boolean }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
+  const { can, confirms } = useAccess();
   const save = useFinanceAction({ success: "Saved", onSuccess: () => setOpen(false) });
   const decide = (approve: boolean) => save.mutate({ url: `/api/shortlets/money/${row.id}/decision`, body: { approve } });
   const out = row.type === "refund" || row.type === "deposit_return";
-  const reversible = row.status === "completed" && (landlord || (row.type !== "refund" && row.type !== "deposit_keep"));
+  const reversible = row.status === "completed" && confirms(row.amount) && (landlord || (row.type !== "refund" && row.type !== "deposit_keep"));
   return <li className="space-y-3 p-4 text-sm">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0"><p className="font-medium">{MONEY[row.type]}</p><p className="text-slate-600">{showDate(row.paidOn)}{row.reference && ` · ${row.reference}`}{row.heldBy && !out && ` · held by the ${row.heldBy}`}</p>{row.reason && <p>{row.reason}</p>}
@@ -189,7 +193,8 @@ function MoneyRow({ row, landlord, mine }: { row: BookingMoney; landlord: boolea
     </div>
     <div className="flex flex-wrap gap-2 empty:hidden">
       {row.status === "pending" && landlord && <><Button size="sm" disabled={save.isPending} onClick={() => decide(true)}>Approve</Button><Button size="sm" variant="outline" disabled={save.isPending} onClick={() => decide(false)}>Reject</Button></>}
-      {row.status === "pending" && !landlord && mine && <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => decide(false)}>Withdraw</Button>}
+      {row.status === "checking" && confirms(row.amount) && can("confirm_money") && <Button asChild size="sm"><Link href="/checks">Check it</Link></Button>}
+      {(row.status === "pending" || row.status === "checking") && !landlord && mine && <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => decide(false)}>Withdraw</Button>}
       {reversible && <Button size="sm" variant="ghost" className="px-0 text-slate-600 underline" aria-expanded={open} onClick={() => setOpen(!open)}>Recorded by mistake?</Button>}
     </div>
     {open && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); save.mutate({ url: `/api/shortlets/money/${row.id}/reverse`, body: { reason } }); }}>
@@ -203,6 +208,7 @@ export function BookingPage() {
   const { id } = useParams();
   const { user } = useAuth();
   const landlord = user?.role === "landlord";
+  const { team, can, confirms } = useAccess();
   const query = useQuery<BookingView>({ queryKey: ["/api/shortlets/bookings", id], staleTime: 0 });
   const [panel, setPanel] = useState<Panel>(null);
   const act = useFinanceAction({ success: "Saved" });
@@ -212,7 +218,7 @@ export function BookingPage() {
   if (!view) return <FinancePage title="Booking" subtitle="Shortlets" current="/shortlets"><QueryState query={query}>{null}</QueryState></FinancePage>;
   const { booking, totals, unit, property, settings, money } = view;
   const block = booking.kind === "block", open = booking.status === "booked" || booking.status === "checked_in";
-  const canPay = Number(totals.due) > 0 || Number(totals.depositDue) > 0;
+  const canPay = Number(stayLeft(view)) > 0 || Number(depositLeft(view)) > 0, checking = Number(totals.paymentChecking) + Number(totals.depositChecking);
   return (
     <FinancePage title={block ? "Closed dates" : "Booking"} subtitle="Shortlets" current="/shortlets">
       <div className="space-y-5">
@@ -233,7 +239,7 @@ export function BookingPage() {
             </dl>
             {booking.notes && <p className="whitespace-pre-wrap break-words text-sm">{booking.notes}</p>}
             {booking.cancelReason && <p className="text-sm text-slate-600">{booking.cancelReason}</p>}
-            {(open || booking.status === "checked_out") && <div className="flex flex-wrap gap-2">
+            {can("shortlets") && (open || booking.status === "checked_out") && <div className="flex flex-wrap gap-2">
               {!block && booking.status === "booked" && booking.checkIn <= today && <Button disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${id}/status`, body: { action: "check_in" } })}>Check in</Button>}
               {booking.status === "checked_in" && (booking.checkOut > today ? toggle("check_out", "Check out", "default") : <Button disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${id}/status`, body: { action: "check_out" } })}>Check out</Button>)}
               {!(block && booking.feedId) && toggle("edit", "Edit")}
@@ -253,17 +259,18 @@ export function BookingPage() {
               <div className="flex justify-between gap-3 border-t pt-2 text-base font-semibold"><dt>Left to pay</dt><dd>{naira(totals.due)}</dd></div>
               <div className="flex justify-between gap-3 pt-2"><dt className="text-slate-600">Deposit held for the guest</dt><dd>{naira(totals.depositHeld)}{Number(totals.depositDue) > 0 && ` (${naira(totals.depositDue)} to collect)`}</dd></div>
             </dl>
-            {property.hasManager && money.some((row) => row.type === "payment" && !row.heldBy) && <p className="text-sm text-amber-800">No <Link href="/agreements" className="underline">management terms</Link> are agreed for this property, so this money isn't counted in who owes whom.</p>}
-            <div className="flex flex-wrap gap-2">
+            {checking > 0 && <p className="text-sm text-amber-800">{naira(checking)} more has been entered and is waiting to be checked.</p>}
+            {property.hasManager && money.some((row) => row.type === "payment" && !row.heldBy) && <p className="text-sm text-amber-800">No {team ? "management terms" : <Link href="/agreements" className="underline">management terms</Link>} are agreed for this property, so this money isn't counted in who owes whom.</p>}
+            {can("record_money") && <div className="flex flex-wrap gap-2 empty:hidden">
               {canPay && toggle("payment", "Record payment", "default")}
               {Number(totals.refundable) > 0 && toggle("refund", "Refund")}
               {Number(totals.depositFree) > 0 && toggle("deposit", "Return deposit")}
-            </div>
+            </div>}
           </CardContent>
           {panel === "payment" && <PaymentForm view={view} done={done} />}
           {panel === "refund" && <RefundForm view={view} done={done} landlord={landlord} />}
           {panel === "deposit" && <DepositForm view={view} done={done} landlord={landlord} />}
-          {money.length > 0 && <ul className="divide-y border-t">{money.map((row) => <MoneyRow key={row.id} row={row} landlord={landlord} mine={row.recordedBy === user?.id} />)}</ul>}
+          {money.length > 0 && <ul className="divide-y border-t">{money.map((row) => <MoneyRow key={row.id} row={row} landlord={landlord} mine={team ? row.enteredBy === user?.id || confirms(row.amount) : row.recordedBy === user?.id} />)}</ul>}
         </Card>}
       </div>
     </FinancePage>

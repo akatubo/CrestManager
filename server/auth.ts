@@ -7,6 +7,7 @@ import { promisify } from "util";
 import { storage, normalizeEmail } from "./storage.js";
 import { sendPasswordResetEmail } from "./email.js";
 import { allowAttempt, clearAttempts, withinLimit } from "./throttle.js";
+import { activeMember, describeStaff } from "./team.js";
 import { User as SelectUser } from "../shared/schema.js";
 import { z } from "zod";
 
@@ -37,13 +38,19 @@ export function sanitizeUser<T extends Partial<SelectUser>>(user: T): Omit<T, "p
   return safe;
 }
 
+/** What a person's own browser is told about them. Staff get the manager's screens, and what they can do there. */
+async function ownAccount(user: SelectUser) {
+  const safe = sanitizeUser(user);
+  return user.role === "portfolio_staff" ? { ...safe, role: "property_manager" as const, team: await describeStaff(user.id) } : safe;
+}
+
 /**
  * Create an account on someone else's behalf (invited landlord or
  * maintenance staff) with a random temporary password. The plaintext is
  * returned once, to be emailed or shared by the inviter.
  */
 export async function createInvitedAccount(
-  role: "landlord" | "maintenance_staff",
+  role: "landlord" | "maintenance_staff" | "portfolio_staff",
   name: string,
   email: string,
   invitedBy: string,
@@ -138,7 +145,9 @@ export function setupAuth(app: Express) {
   passport.serializeUser((user, done) => done(null, user.id));
   passport.deserializeUser(async (id: string, done) => {
     try {
-      done(null, (await storage.getUser(id)) ?? false);
+      const user = await storage.getUser(id);
+      // Paused staff are signed out of everything at once.
+      done(null, user && (user.role !== "portfolio_staff" || await activeMember(id)) ? user : false);
     } catch (error) {
       done(error);
     }
@@ -199,13 +208,23 @@ export function setupAuth(app: Express) {
       return next(error);
     }
 
-    passport.authenticate("local", (err: any, user: any, info: any) => {
+    passport.authenticate("local", async (err: any, user: any, info: any) => {
       if (err) {
         return res.status(500).json({ error: "Login failed" });
       }
 
       if (!user) {
         return res.status(400).json({ error: "Invalid email or password" });
+      }
+
+      let account: unknown;
+      try {
+        if (user.role === "portfolio_staff" && !(await activeMember(user.id))) {
+          return res.status(403).json({ error: "Your access has been paused. Ask your company." });
+        }
+        account = await ownAccount(user);
+      } catch (error) {
+        return next(error);
       }
 
       req.login(user, (loginErr) => {
@@ -216,7 +235,7 @@ export function setupAuth(app: Express) {
 
         clearAttempts("login", loginSubject)
           .catch((error) => console.error("Could not clear login attempts:", error))
-          .finally(() => res.status(200).json(sanitizeUser(user)));
+          .finally(() => res.status(200).json(account));
       });
     })(req, res, next);
   });
@@ -275,9 +294,13 @@ export function setupAuth(app: Express) {
     });
   });
 
-  app.get("/api/user", (req, res) => {
+  app.get("/api/user", async (req, res, next) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    res.json(sanitizeUser(req.user as SelectUser));
+    try {
+      res.json(await ownAccount(req.user as SelectUser));
+    } catch (error) {
+      next(error);
+    }
   });
 
   app.patch("/api/user", async (req, res, next) => {
@@ -295,7 +318,7 @@ export function setupAuth(app: Express) {
       if (parsed.data.paymentReminders !== undefined) updates.paymentReminders = parsed.data.paymentReminders;
 
       const updated = await storage.updateUser(req.user.id, updates);
-      res.json(sanitizeUser(updated));
+      res.json(await ownAccount(updated));
     } catch (error) {
       next(error);
     }

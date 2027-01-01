@@ -1,11 +1,15 @@
 import { deliverEmail, isEmailConfigured } from "./mailer.js";
+import { TEAM_ROLES, type TeamRole } from "../shared/team.js";
 
-export type InviteRole = "landlord" | "maintenance_staff" | "tenant";
+export type InviteRole = "landlord" | "maintenance_staff" | "tenant" | TeamRole;
 
 const roleLabels: Record<InviteRole, string> = {
   landlord: "property owner",
   maintenance_staff: "maintenance staff",
   tenant: "tenant",
+  portfolio_manager: TEAM_ROLES.portfolio_manager.toLowerCase(),
+  officer: "property officer",
+  viewer: "viewer",
 };
 
 interface SendInviteEmailInput {

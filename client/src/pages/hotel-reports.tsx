@@ -41,7 +41,7 @@ export default function HotelReports() {
           <div className="grid gap-5 md:grid-cols-2">
             <List title="Where the money came from" rows={[["Rooms", total.roomRevenue], ["Food and drink", total.food], ["Other", total.other], ["Tax or service charge, not revenue", total.tax]]} note={partial ? `${total.days - total.withTransactions} of ${total.days} days have no transactions report, so only their room revenue is counted.` : undefined} />
             <List title="How guests paid" rows={PAYMENTS.map((key) => [CATEGORIES[key], total.payments[key]])} />
-            <List title="Payouts" rows={[["Received from the hotel", total.paidOut], ["Management fees", total.fees]]} note="Counted on the date they were recorded, as on the statement." />
+            <List title="Payouts" rows={[["Received from the hotel", total.paidOut], ...(total.fees === null ? [] : [["Management fees", total.fees] as [string, string]])]} note="Counted on the date they were recorded, as on the statement." />
             {data.ledgers && <List title={`Ledger balances, ${showDate(data.ledgers.day)}`} rows={(Object.keys(LEDGERS) as LedgerName[]).flatMap((name): [string, string][] => { const row = data.ledgers!.balances[name]; return row ? [[LEDGERS[name], row.closing]] : []; })} note="A minus means the hotel owes it, such as deposits for stays still to come." />}
           </div>
           <p className="text-sm text-slate-600">These figures come from the hotel's own reports. Occupancy and revenue per available room leave out rooms that are out of order. Nothing here changes what the manager and landlord owe each other; only payouts do.</p>

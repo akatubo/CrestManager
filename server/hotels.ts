@@ -1,13 +1,14 @@
 import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
 import { db } from "./db.js";
-import { FinanceError, collectorFor, currentTerms, live, reverseEntries, type NewEntry, type Tx } from "./finance.js";
+import { FinanceError, OVER_LIMIT, collectorFor, currentTerms, live, reverseEntries, type NewEntry, type Tx } from "./finance.js";
 import { hotelCodes, hotelDays, hotelPayouts, ledgerEntries, properties, rentReminders, type HotelDay, type Property, type User } from "../shared/schema.js";
+import { managedBy, may, sees, withinLimit } from "./team-context.js";
 import { addDays, addMonths, fromKobo, lagosDate, percentOf, toKobo } from "../shared/rent.js";
 import { dayName, nightsBetween } from "../shared/shortlet.js";
 import { checkDay, eachDay, nairaText, totalDays, type Category, type DayFigures, type Ledgers, type ManagerFigures, type Transaction } from "../shared/hotel.js";
 
 const ZERO = BigInt(0);
-const mine = (user: User) => (user.role === "landlord" ? eq(properties.ownerId, user.id) : eq(properties.managerId, user.id));
+const mine = (user: User) => (user.role === "landlord" ? eq(properties.ownerId, user.id) : managedBy(user.id));
 
 /** A hotel, a building with hotel rooms in it, or one that used to be and still has records. */
 const isHotel = sql`(${properties.propertyType} = 'hotel'
@@ -16,7 +17,8 @@ const isHotel = sql`(${properties.propertyType} = 'hotel'
   OR EXISTS (SELECT 1 FROM hotel_payouts o WHERE o.property_id = ${properties.id}))`;
 
 /** The manager keeps the figures. A landlord only does so when there is no manager. */
-const canEdit = (user: User, property: Property) => (property.managerId ? property.managerId === user.id : property.ownerId === user.id);
+const keepsFigures = (user: User, property: Property) => (property.managerId ? property.managerId === user.id : property.ownerId === user.id);
+const canEdit = (user: User, property: Property) => may("hotels") && keepsFigures(user, property);
 
 async function getHotel(tx: Tx | typeof db, user: User, id: string): Promise<Property> {
   const [property] = await tx.select().from(properties).where(and(eq(properties.id, id), mine(user), isHotel));
@@ -146,6 +148,7 @@ export async function recordPayout(user: User, id: string, input: PayoutInput) {
   if (values.periodTo > today || values.paidOn > today) throw new FinanceError(400, "The dates can't be in the future");
   const amount = toKobo(values.revenue) - toKobo(values.deductions);
   if (amount <= ZERO) throw new FinanceError(400, "The deductions must be less than the revenue");
+  if (!withinLimit(amount)) throw new FinanceError(403, OVER_LIMIT);
   if (toKobo(values.deductions) > ZERO && !values.deductionsNote) throw new FinanceError(400, "Say what the deductions were for");
   return db.transaction(async (tx) => {
     const property = await lockHotel(tx, user, id);
@@ -187,6 +190,7 @@ export async function reversePayout(user: User, payoutId: string, reason: string
     const [payout] = await tx.update(hotelPayouts).set({ status: "reversed", reversedBy: user.id, reversedAt: new Date(), reversalReason: reason })
       .where(and(eq(hotelPayouts.id, payoutId), eq(hotelPayouts.status, "completed"))).returning();
     if (!payout) throw new FinanceError(409, "This payout has already been reversed");
+    if (!withinLimit(payout.amount)) throw new FinanceError(403, OVER_LIMIT);
     const entries = await tx.select().from(ledgerEntries).where(and(eq(ledgerEntries.sourceType, "hotel_payout"), eq(ledgerEntries.sourceId, payoutId), live()));
     await reverseEntries(tx, entries, reason, user.id);
     return { payout, property };
@@ -245,7 +249,7 @@ export async function getHotelReport(user: User, id: string, from: string, to: s
   const categories = categoriesOf(codes), days = rows.map(figures);
   const money = (month?: string) => {
     const of = (income: boolean) => fromKobo(payouts.filter((row) => (!month || row.month === month) && (row.kind === "income") === income).reduce((total, row) => total + toKobo(row.amount), ZERO));
-    return { paidOut: of(true), fees: of(false) };
+    return { paidOut: of(true), fees: sees("fees") ? of(false) : null };
   };
   const months: string[] = [];
   for (let month = `${from.slice(0, 7)}-01`; month <= to; month = addMonths(month, 1)) months.push(month.slice(0, 7));

@@ -7,6 +7,7 @@ import {
   leaseRenewals, leases, leaseSignatures, payments, properties, rentInstalments, rentReminders, units, users,
   type Lease, type LeaseRenewal, type Property, type User,
 } from "../shared/schema.js";
+import { managedBy, manages } from "./team-context.js";
 import { addDays, lagosDate, type Instalment } from "../shared/rent.js";
 import { daysUntil, longDate, REMIND_DAYS, renewalDocument, type RenewalDocument } from "../shared/renewal.js";
 
@@ -29,7 +30,7 @@ const placed = (q: Tx | typeof db) => q.select({
   .leftJoin(managers, eq(properties.managerId, managers.id));
 export type Placed = Awaited<ReturnType<typeof placed>>[number];
 
-const runs = (user: User, property: Property) => property.ownerId === user.id || property.managerId === user.id;
+const runs = (user: User, property: Property) => property.ownerId === user.id || manages(user.id, property);
 
 /** Locks the lease, so two people acting at once take turns. Managers and landlords only. */
 async function lockLease(tx: Tx, user: User, leaseId: string): Promise<Placed> {
@@ -189,7 +190,7 @@ const summary = ({ document, instalments, ...renewal }: LeaseRenewal, signatures
 
 /** Managers and landlords: every lease with an end date, soonest first, and past renewals. */
 export async function listForProperties(user: User) {
-  const mine = eq(user.role === "landlord" ? properties.ownerId : properties.managerId, user.id);
+  const mine = user.role === "landlord" ? eq(properties.ownerId, user.id) : managedBy(user.id);
   const [current, renewals] = await Promise.all([
     placed(db).where(and(mine, inArray(leases.status, [...CURRENT]), sql`${leases.endDate} IS NOT NULL`)).orderBy(asc(leases.endDate)),
     placed(db).where(and(mine, sql`${leases.id} IN (SELECT lease_id FROM lease_renewals)`)),

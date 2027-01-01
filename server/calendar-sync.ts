@@ -139,7 +139,7 @@ export async function syncFeed(feedId: string): Promise<{ error: string | null }
       ? [...result.changes.filter((change) => change.title === "Possible double booking").slice(0, 3), { title: "Shortlet calendar updated", message: `${result.changes.length} change${result.changes.length === 1 ? "" : "s"} from ${SOURCES[feed.source]} for unit ${place.unitNumber}, ${place.property.name}` }]
       : result.changes;
     for (const userId of Array.from(new Set([place.property.managerId ?? place.property.ownerId]))) {
-      for (const change of changes) await storage.createNotification({ userId, type: "shortlet", ...change, relatedId: feed.unitId, isRead: false });
+      for (const change of changes) await storage.createNotification({ userId, type: "shortlet", ...change, relatedId: feed.unitId, isRead: false }, { propertyId: place.property.id });
     }
   }
   return { error: null };

@@ -26,6 +26,10 @@ export default function TenantMessages() {
     queryKey: ["/api/dashboard/stats"],
   });
 
+  // The person looking after the property, or the company if nobody is named.
+  const { data: contacts = [] } = useQuery<{ id: string; name: string; about: string }[]>({ queryKey: ["/api/contacts"] });
+  const contact = contacts[0];
+
   const sendMessageMutation = useMutation({
     mutationFn: async (messageData: any) => {
       const response = await fetch("/api/messages", {
@@ -64,7 +68,7 @@ export default function TenantMessages() {
 
   const handleSendMessage = async () => {
     const property = stats?.property;
-    const receiverId = property?.managerId || property?.ownerId;
+    const receiverId = contact?.id || property?.managerId || property?.ownerId;
     if (!receiverId) {
       toast({
         title: "Error",
@@ -95,7 +99,8 @@ export default function TenantMessages() {
         {/* Compose Message */}
         <Card className="mb-4">
           <CardContent className="p-4">
-            <h2 className="text-lg font-semibold text-gray-900 mb-4">Send Message</h2>
+            <h2 className="text-lg font-semibold text-gray-900">Send Message</h2>
+            <p className="mb-4 text-sm text-gray-600">{contact ? `To ${contact.name}${contact.about ? `, ${contact.about}` : ""}` : "To your landlord or property manager"}</p>
             <div className="space-y-3">
               <Input
                 placeholder="Subject"
@@ -103,7 +108,7 @@ export default function TenantMessages() {
                 onChange={(e) => setSubject(e.target.value)}
               />
               <Textarea
-                placeholder="Type your message to property manager..."
+                placeholder="Type your message..."
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
                 rows={4}
@@ -145,7 +150,7 @@ export default function TenantMessages() {
                       <p className="text-sm text-gray-600 mb-2">{message.content}</p>
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-gray-500">
-                          {message.senderId === user?.id ? "You" : "Property Manager"}
+                          {message.senderId === user?.id ? `You, to ${message.receiverName}` : message.senderName}
                         </span>
                         {!message.isRead && message.receiverId === user?.id && (
                           <span className="px-2 py-1 bg-tenant text-white text-xs rounded-full">New</span>

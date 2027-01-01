@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { BedDouble, CalendarClock, FileText, FilePen, Handshake, Hotel, Scale, WalletCards } from "lucide-react";
+import { BedDouble, CalendarClock, ClipboardCheck, FileText, FilePen, Handshake, Hotel, Scale, WalletCards } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
+import { opens } from "@/lib/access";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
@@ -18,8 +19,9 @@ export const showDate = (date: string) =>
 
 export const selectClass = "flex h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm";
 
-const LINKS = [
+const LINKS: { href: string; label: string; icon: typeof Scale; company?: boolean }[] = [
   { href: "/financials", label: "Payments & expenses", icon: WalletCards },
+  { href: "/checks", label: "Money to check", icon: ClipboardCheck, company: true },
   { href: "/rent-schedule", label: "Rent due", icon: CalendarClock },
   { href: "/renewals", label: "Renewals", icon: FilePen },
   { href: "/shortlets", label: "Shortlets", icon: BedDouble },
@@ -30,9 +32,13 @@ const LINKS = [
 ];
 
 export function FinanceLinks({ current }: { current?: string }) {
+  const { user } = useAuth();
+  const access = useAccess();
+  const links = LINKS.filter(({ href, company }) => opens(access, href) && (!company || user?.role === "property_manager"));
+  if (!links.length) return null;
   return (
     <nav aria-label="Finance" className="mb-6 flex flex-wrap gap-2 print:hidden">
-      {LINKS.map(({ href, label, icon: Icon }) => (
+      {links.map(({ href, label, icon: Icon }) => (
         <Link
           key={href}
           href={href}
@@ -77,13 +83,14 @@ export function QueryState({ query, empty, children }: { query: { isLoading: boo
 }
 
 /** Send (POST unless told otherwise), then refresh everything money-related, since one action moves several totals. */
-export function useFinanceAction(options: { success: string; onSuccess?: (result: any) => void }) {
+export function useFinanceAction(options: { success: string | ((result: any) => string); onSuccess?: (result: any) => void }) {
   const { toast } = useToast();
   return useMutation({
     mutationFn: async ({ url, body, method = "POST" }: { url: string; body: unknown; method?: string }) => (await apiRequest(method, url, body)).json(),
     onSuccess: (result) => {
       queryClient.invalidateQueries();
-      toast({ title: options.success });
+      // Staff entries above their limit, or any an officer makes, wait for a check.
+      toast({ title: result?.status === "checking" ? "Saved. It counts once it has been checked" : typeof options.success === "string" ? options.success : options.success(result) });
       options.onSuccess?.(result);
     },
     onError: (error: Error) => toast({ title: "That didn't work", description: error.message, variant: "destructive" }),

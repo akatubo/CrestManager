@@ -7,6 +7,7 @@ import { Field, moneyInput } from "@/components/shortlets/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { useAccess } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import type { CalendarFeed, ShortletSettings } from "@shared/schema";
 import { SOURCES } from "@shared/shortlet";
@@ -84,18 +85,18 @@ function SiteCalendar({ unitId, source, feed }: { unitId: string; source: "airbn
 export default function ShortletUnit() {
   const { id } = useParams();
   const query = useQuery<UnitView>({ queryKey: [`/api/shortlets/units/${id}/settings`], staleTime: 0 });
-  const view = query.data;
+  const view = query.data, canChange = useAccess().can("shortlets");
   return (
     <FinancePage title={view ? `Unit ${view.unit.unitNumber}` : "Shortlet unit"} subtitle={view?.property.name ?? "Shortlets"} current="/shortlets">
       <QueryState query={query}>
-        {view && <div className="space-y-5">
+        {view && <fieldset disabled={!canChange} className="min-w-0 space-y-5">
           <Rates view={view} />
           <Card>
             <div className="p-5"><h2 className="font-semibold">Airbnb and Booking.com calendars</h2>
               <p className="mt-1 text-sm text-slate-600">Dates booked on one site are closed on the others. The sites check for changes on their own schedule, often every few hours, so a double booking is still possible in between. Prices, guest names and payouts aren't shared.</p></div>
             {(["airbnb", "booking_com"] as const).map((source) => <SiteCalendar key={source} unitId={view.unit.id} source={source} feed={view.feeds.find((row) => row.source === source)} />)}
           </Card>
-        </div>}
+        </fieldset>}
       </QueryState>
     </FinancePage>
   );

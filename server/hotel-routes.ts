@@ -33,8 +33,8 @@ const payoutSchema = z.object({
 
 const range = (query: unknown) => z.object({ from: calendarDateSchema, to: calendarDateSchema }).parse(query);
 const other = (user: User, property: Property) => (property.ownerId === user.id ? property.managerId : property.ownerId);
-const notify = (userId: string | null, title: string, message: string, relatedId: string) =>
-  userId ? storage.createNotification({ userId, type: "hotel", title, message, relatedId, isRead: false }) : undefined;
+const notify = (userId: string | null, title: string, message: string, relatedId: string /* always the property */) =>
+  userId ? storage.createNotification({ userId, type: "hotel", title, message, relatedId, isRead: false }, { propertyId: relatedId }) : undefined;
 
 export function registerHotelRoutes(app: Express) {
   const guard = forOwnersAndManagers;

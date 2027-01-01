@@ -1,9 +1,10 @@
 import { sql, relations } from "drizzle-orm";
-import { primaryKey, pgTable, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
+import { primaryKey, pgTable, pgView, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { CATEGORIES, type Category, type Ledgers, type Transaction } from "./hotel.js";
 import type { Instalment } from "./rent.js";
+import type { Permissions, Reports, TeamRole } from "./team.js";
 
 // Users table
 export const users = pgTable("users", {
@@ -11,7 +12,7 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   phone: text("phone"),
-  role: text("role", { enum: ["property_manager", "tenant", "maintenance_staff", "landlord"] }).notNull(),
+  role: text("role", { enum: ["property_manager", "tenant", "maintenance_staff", "landlord", "portfolio_staff"] }).notNull(),
   password: text("password").notNull(),
   profilePhotoUrl: text("profile_photo_url"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
@@ -263,6 +264,7 @@ export const payments = pgTable(
     reversedAt: timestamp("reversed_at"),
     reversedBy: varchar("reversed_by").references(() => users.id),
     reversalReason: text("reversal_reason"),
+    enteredBy: varchar("entered_by").references(() => users.id),
   },
   (table) => ({
     instalmentIdx: index("payments_instalment_idx").on(table.instalmentId),
@@ -312,6 +314,9 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   costApprovedAt: timestamp("cost_approved_at"),
   // Set on the cleaning job created when a shortlet guest leaves.
   bookingId: varchar("booking_id").references((): AnyPgColumn => bookings.id),
+  // The company is still checking an estimate a staff member entered. The landlord isn't asked until it has.
+  costChecking: boolean("cost_checking").default(false).notNull(),
+  costEnteredBy: varchar("cost_entered_by").references(() => users.id),
 });
 
 // Operating / maintenance expense records
@@ -337,10 +342,13 @@ export const expenses = pgTable("expenses", {
   isDemo: boolean("is_demo").default(false).notNull(),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   createdBy: varchar("created_by").references(() => users.id),
-  status: text("status", { enum: ["pending", "approved", "rejected", "voided"] }).default("pending").notNull(),
+  // "checking" waits for the company; "pending" waits for the landlord.
+  status: text("status", { enum: ["checking", "pending", "approved", "rejected", "voided"] }).default("pending").notNull(),
   paidFrom: text("paid_from", { enum: ["manager", "landlord"] }), // null on older records
   decidedAt: timestamp("decided_at"),
   decisionReason: text("decision_reason"),
+  enteredBy: varchar("entered_by").references(() => users.id), // the staff member who recorded it
+  checkedBy: varchar("checked_by").references(() => users.id), // who let a staff entry through to the landlord
 });
 
 /**
@@ -529,7 +537,7 @@ export const bookingMoney = pgTable("booking_money", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   bookingId: varchar("booking_id").references(() => bookings.id).notNull(),
   type: text("type", { enum: ["payment", "refund", "deposit", "deposit_return", "deposit_keep"] }).notNull(),
-  status: text("status", { enum: ["completed", "pending", "rejected", "reversed"] }).default("completed").notNull(),
+  status: text("status", { enum: ["checking", "completed", "pending", "rejected", "reversed"] }).default("completed").notNull(),
   amount: money("amount").notNull(),
   accommodation: money("accommodation").default("0").notNull(),
   cleaning: money("cleaning").default("0").notNull(),
@@ -543,6 +551,8 @@ export const bookingMoney = pgTable("booking_money", {
   decidedBy: varchar("decided_by").references(() => users.id),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
   decisionReason: text("decision_reason"),
+  enteredBy: varchar("entered_by").references(() => users.id),
+  checkedBy: varchar("checked_by").references(() => users.id),
 }, (table) => ({
   bookingIdx: index("booking_money_booking_idx").on(table.bookingId),
 }));
@@ -617,6 +627,77 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
 }, (table) => ({
   userIdx: index("push_subscriptions_user_idx").on(table.userId),
 }));
+
+// ------------------------------------------------------------
+// A company's staff
+// ------------------------------------------------------------
+
+/** Staff of a property manager's company. Their user role is portfolio_staff. */
+export const teamMembers = pgTable("team_members", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  companyId: varchar("company_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  role: text("role").$type<TeamRole>().notNull(),
+  permissions: jsonb("permissions").$type<Permissions>().notNull(),
+  reports: jsonb("reports").$type<Reports>().notNull(),
+  confirmLimit: decimal("confirm_limit", { precision: 14, scale: 2 }).default("0").notNull(),
+  status: text("status", { enum: ["active", "suspended"] }).default("active").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ companyIdx: index("team_members_company_idx").on(table.companyId) }));
+
+export const portfolios = pgTable("portfolios", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  companyId: varchar("company_id").references(() => users.id, { onDelete: "cascade" }).notNull(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ nameUnique: uniqueIndex("portfolios_name_uniq").on(table.companyId, sql`lower(${table.name})`) }));
+
+export const portfolioProperties = pgTable("portfolio_properties", {
+  portfolioId: varchar("portfolio_id").references(() => portfolios.id, { onDelete: "cascade" }).notNull(),
+  propertyId: varchar("property_id").references(() => properties.id, { onDelete: "cascade" }).notNull(),
+}, (table) => ({ pk: primaryKey({ columns: [table.portfolioId, table.propertyId] }) }));
+
+/** One portfolio or one property given to one person. */
+export const teamAssignments = pgTable("team_assignments", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => teamMembers.userId, { onDelete: "cascade" }).notNull(),
+  portfolioId: varchar("portfolio_id").references(() => portfolios.id, { onDelete: "cascade" }),
+  propertyId: varchar("property_id").references(() => properties.id, { onDelete: "cascade" }),
+}, (table) => ({
+  portfolioUnique: uniqueIndex("team_assignments_portfolio_uniq").on(table.userId, table.portfolioId).where(sql`${table.portfolioId} IS NOT NULL`),
+  propertyUnique: uniqueIndex("team_assignments_property_uniq").on(table.userId, table.propertyId).where(sql`${table.propertyId} IS NOT NULL`),
+}));
+
+/** Every property each active staff member can reach. Defined in the migration. */
+export const teamAccess = pgView("team_access", {
+  userId: varchar("user_id").notNull(),
+  companyId: varchar("company_id").notNull(),
+  propertyId: varchar("property_id").notNull(),
+}).existing();
+
+/** Who answers for a property. Only counts while they can still reach it. */
+export const propertyLeads = pgTable("property_leads", {
+  propertyId: varchar("property_id").primaryKey().references(() => properties.id, { onDelete: "cascade" }),
+  userId: varchar("user_id").references(() => teamMembers.userId, { onDelete: "cascade" }).notNull(),
+});
+
+export const companySettings = pgTable("company_settings", {
+  companyId: varchar("company_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  copyAlerts: boolean("copy_alerts").default(true).notNull(),
+});
+
+/** Append-only, by the same kind of trigger as the ledger. */
+export const activityLog = pgTable("activity_log", {
+  id: bigint("id", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+  companyId: varchar("company_id").references(() => users.id).notNull(),
+  actorId: varchar("actor_id").references(() => users.id).notNull(),
+  actorName: text("actor_name").notNull(),
+  propertyId: varchar("property_id").references(() => properties.id),
+  action: text("action").notNull(),
+  detail: text("detail"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => ({ companyIdx: index("activity_log_company_idx").on(table.companyId, table.id) }));
+
+export type TeamMember = typeof teamMembers.$inferSelect;
 
 /** Reminders already sent, so nobody is reminded twice. */
 export const rentReminders = pgTable("rent_reminders", {
@@ -955,6 +1036,8 @@ export const rentTermsSchema = z.object({
 export const updateLeaseSchema = insertLeaseSchema.partial();
 
 export const insertMaintenanceRequestSchema = createInsertSchema(maintenanceRequests).omit({
+  costChecking: true,
+  costEnteredBy: true,
   approvedCost: true,
   costApprovedBy: true,
   costApprovedAt: true,
@@ -993,6 +1076,7 @@ export const insertPaymentSchema = createInsertSchema(payments)
     reversedAt: true,
     reversedBy: true,
     reversalReason: true,
+    enteredBy: true,
     id: true,
     paymentDate: true,
     verifiedAt: true,
@@ -1031,6 +1115,8 @@ export const insertExpenseSchema = createInsertSchema(expenses)
     status: true,
     decidedAt: true,
     decisionReason: true,
+    enteredBy: true,
+    checkedBy: true,
     id: true,
     createdAt: true,
   })

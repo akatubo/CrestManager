@@ -1,4 +1,5 @@
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
+import { opens } from "@/lib/access";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
 import { Redirect, Route } from "wouter";
@@ -14,6 +15,7 @@ export function ProtectedRoute({
   allowedRoles?: User["role"][];
 }) {
   const { user, isLoading, error, retry } = useAuth();
+  const access = useAccess();
 
   const needsKyc =
     !!user &&
@@ -39,7 +41,7 @@ export function ProtectedRoute({
         <Redirect to="/auth" />
       ) : needsKyc ? (
         <Redirect to="/kyc-verification" />
-      ) : allowedRoles && !allowedRoles.includes(user.role) ? (
+      ) : (allowedRoles && !allowedRoles.includes(user.role)) || !opens(access, path) ? (
         <Redirect to="/" />
       ) : (
         <Component />

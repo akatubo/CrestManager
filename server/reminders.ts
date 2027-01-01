@@ -38,7 +38,7 @@ async function remind(row: ScheduleRow, stage: keyof typeof TITLES, managerId: s
     throw error;
   }
   if (stage === "overdue" && managerId) {
-    await storage.createNotification({ userId: managerId, type: "rent", title: "Tenant rent overdue", message: `${row.tenantName}: ${what} ${when}`, relatedId: row.leaseId, isRead: false });
+    await storage.createNotification({ userId: managerId, type: "rent", title: "Tenant rent overdue", message: `${row.tenantName}: ${what} ${when}`, relatedId: row.leaseId, isRead: false }, { propertyId: row.propertyId });
   }
   return true;
 }

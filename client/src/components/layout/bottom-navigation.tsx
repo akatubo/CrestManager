@@ -1,5 +1,7 @@
 import { Link, useLocation } from "wouter";
 import { cn } from "@/lib/utils";
+import { useAccess } from "@/hooks/use-auth";
+import { opens } from "@/lib/access";
 import { 
   Home, 
   Building, 
@@ -21,6 +23,7 @@ interface BottomNavigationProps {
 
 export function BottomNavigation({ role, active }: BottomNavigationProps) {
   const [location] = useLocation();
+  const access = useAccess();
 
   const getNavigationItems = () => {
     switch (role) {
@@ -77,7 +80,7 @@ export function BottomNavigation({ role, active }: BottomNavigationProps) {
     }
   };
 
-  const navigationItems = getNavigationItems();
+  const navigationItems = getNavigationItems().filter((item) => opens(access, item.href));
 
   if (navigationItems.length === 0) {
     return null;
