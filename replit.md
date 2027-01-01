@@ -138,6 +138,13 @@ The application implements comprehensive role-based access:
 - Airbnb and Booking.com calendars sync by iCal link: daily through `/api/cron/calendars` (needs `CRON_SECRET`), and when someone opens the shortlet calendar.
 - Needs migration `0009_shortlets.sql` (`npm run db:migrate`) before deploying.
 
+### Hotels
+- The hotel's own system (Opera Cloud) runs the hotel. CrestManager keeps one row of totals per hotel per day (`hotel_days`), for reporting only, and payouts (`hotel_payouts`), which post to the ledger with the management fee.
+- Report files are read in the browser (`client/src/lib/spreadsheet.ts`, `shared/hotel.ts`) and never uploaded. Excel and CSV work; XML and PDF don't.
+- `hotel_codes` says what each hotel's transaction codes mean. Reports are worked out from it each time.
+- Missing days are reported by the daily `/api/cron/rent-reminders` job.
+- Needs migration `0010_hotels.sql` (`npm run db:migrate`) before deploying.
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL

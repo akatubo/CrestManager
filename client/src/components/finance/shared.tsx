@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { BedDouble, CalendarClock, FileText, Handshake, Scale, WalletCards } from "lucide-react";
+import { BedDouble, CalendarClock, FileText, Handshake, Hotel, Scale, WalletCards } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Button } from "@/components/ui/button";
@@ -10,8 +10,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
-export const naira = (value: string | number) =>
-  `${Number(value) < 0 ? "−" : ""}₦${Math.abs(Number(value)).toLocaleString("en-NG", { maximumFractionDigits: 2 })}`;
+export { nairaText as naira } from "@shared/hotel";
 
 /** For YYYY-MM-DD dates, which must not shift with the viewer's time zone. */
 export const showDate = (date: string) =>
@@ -23,6 +22,7 @@ const LINKS = [
   { href: "/financials", label: "Payments & expenses", icon: WalletCards },
   { href: "/rent-schedule", label: "Rent due", icon: CalendarClock },
   { href: "/shortlets", label: "Shortlets", icon: BedDouble },
+  { href: "/hotels", label: "Hotels", icon: Hotel },
   { href: "/balances", label: "Who owes whom", icon: Scale },
   { href: "/statement", label: "Statement", icon: FileText },
   { href: "/agreements", label: "Management terms", icon: Handshake },

@@ -77,7 +77,7 @@ export default function Agreements() {
 
             <fieldset>
               <legend className="text-sm font-semibold">Management fees</legend>
-              <p className="mb-3 text-xs text-slate-600">The percentage is taken on money received, before expenses. A fixed fee is added once per rent instalment. Shortlet and hotel fees will apply when those features are added.</p>
+              <p className="mb-3 text-xs text-slate-600">The percentage is taken on money received, before expenses. A fixed fee is added once per rent instalment, shortlet booking or hotel payout. For hotels, the percentage is taken on what the hotel pays out after its deductions.</p>
               <div className="space-y-3">
                 {TYPES.map(([type, label]) => (
                   <div key={type} className="grid grid-cols-2 items-end gap-3 md:grid-cols-3">

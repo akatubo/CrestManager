@@ -1480,7 +1480,7 @@ export class DatabaseStorage implements IStorage {
       ]);
     }
 
-    // Shortlet income counts in the month it was received, as on the statement.
+    // Shortlet and hotel income counts in the month it was received, as on the statement.
     const lagosDay = (instant: Date) => isoDate(new Date(instant.getTime() + LAGOS_OFFSET_MS));
     const [shortletNow, shortletBefore] = await Promise.all([
       shortletMonth(propertyIds, lagosDay(currentStart), lagosDay(currentEnd)),

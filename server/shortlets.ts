@@ -514,12 +514,12 @@ export async function getReport(user: User, from: string, to: string) {
   };
 }
 
-/** For dashboards: shortlet income by property and month received, and units with guests. */
+/** For dashboards: shortlet and hotel income by property and month received, and units with guests. */
 export async function shortletMonth(propertyIds: string[], from: string, until: string) {
   if (!propertyIds.length) return { income: [], occupiedUnits: [] };
   const [income, stays] = await Promise.all([
     db.select({ propertyId: ledgerEntries.propertyId, total: sql<string>`SUM(${ledgerEntries.amount})::text` }).from(ledgerEntries)
-      .where(and(inArray(ledgerEntries.propertyId, propertyIds), eq(ledgerEntries.sourceType, "booking"), inArray(ledgerEntries.kind, ["income", "cleaning", "deposit_kept"]),
+      .where(and(inArray(ledgerEntries.propertyId, propertyIds), inArray(ledgerEntries.sourceType, ["booking", "hotel_payout"]), inArray(ledgerEntries.kind, ["income", "cleaning", "deposit_kept"]),
         gte(ledgerEntries.entryDate, from), lt(ledgerEntries.entryDate, until))).groupBy(ledgerEntries.propertyId),
     db.selectDistinct({ unitId: bookingNights.unitId }).from(bookingNights).innerJoin(bookings, eq(bookingNights.bookingId, bookings.id))
       .where(and(inArray(bookings.propertyId, propertyIds), eq(bookings.kind, "guest"), gte(bookingNights.night, from), lt(bookingNights.night, until))),
