@@ -45,7 +45,7 @@ async function checkForUpdate() {
 
 const REFRESH_AFTER_MS = 60 * 1000;
 
-/** Call once, before the app renders, so no browser event is missed. */
+/** Call once, before the app renders, so no browser event is missed. See also lib/freshness.ts. */
 export function startPwa(openNotifications: () => void) {
   addEventListener("online", () => { update({ online: true }); void queryClient.invalidateQueries(); });
   addEventListener("offline", () => update({ online: false }));

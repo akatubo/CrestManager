@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { LogOut } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Link } from "wouter";
+import { LogOut, MessageCircle } from "lucide-react";
 import { Field, Page, SaveError, Section } from "@/components/app/ui";
+import { TwoStep } from "@/components/app/two-step";
 import { PasswordInput } from "@/components/app/password-input";
 import { naira, useFinanceAction } from "@/components/finance/shared";
 import { Header } from "@/components/layout/header";
@@ -16,10 +18,9 @@ import { PERMISSIONS, PERMISSION_KEYS, TEAM_ROLES } from "@shared/team";
 
 const BLANK = { currentPassword: "", newPassword: "", again: "" };
 const ALERTS = [
-  ["emailNotifications", "Email", "Updates by email"],
-  ["smsNotifications", "Text messages", "Updates by SMS"],
-  ["maintenanceAlerts", "Repairs", "Alerts about urgent repairs"],
-  ["paymentReminders", "Rent reminders", "Reminders about rent that is due"],
+  ["emailNotifications", "Email", "Send alerts to your email as well as your phone"],
+  ["maintenanceAlerts", "Repairs", "New repair requests and how they are going"],
+  ["paymentReminders", "Rent", "Payments to check and rent that is overdue"],
 ] as const;
 
 function Details() {
@@ -52,12 +53,24 @@ function Alerts() {
   const save = useFinanceAction({ success: "Saved", quiet: true });
   const changing = save.isPending ? (save.variables?.body as Record<string, boolean>) : {};
   return (
-    <Section title="Alerts" flush>
+    <Section title="Alerts" note="Approvals, renewals and messages always reach you. Everything is also listed in Notifications." flush>
       <ul className="divide-y">{ALERTS.map(([key, label, note]) => <li key={key} className="flex min-h-14 items-center justify-between gap-4 px-4 py-3">
         <label htmlFor={key} className="flex-1 cursor-pointer"><span className="font-medium">{label}</span><span className="block text-sm text-muted-foreground">{note}</span></label>
         <Switch id={key} checked={changing[key] ?? user?.[key] ?? false} disabled={save.isPending} onCheckedChange={(on) => save.mutate({ method: "PATCH", url: "/api/user", body: { [key]: on } })} />
       </li>)}</ul>
       {save.error && <div className="p-4"><SaveError error={save.error} /></div>}
+    </Section>
+  );
+}
+
+/** Only people they can really write to. */
+function Help() {
+  const contacts = useQuery<{ id: string; name: string; about: string }[]>({ queryKey: ["/api/contacts"] });
+  if (!contacts.data?.length) return null;
+  return (
+    <Section title="Help" note="Write to whoever looks after your properties.">
+      <p className="mb-3 text-sm">{contacts.data.map((person) => person.name).join(", ")}</p>
+      <Button asChild variant="outline"><Link href="/landlord/messages"><MessageCircle aria-hidden />Send a message</Link></Button>
     </Section>
   );
 }
@@ -112,6 +125,8 @@ export default function Account() {
         <Details />
         {landlord && <Alerts />}
         <Password />
+        <TwoStep />
+        {landlord && <Help />}
         <Button variant="outline" disabled={logoutMutation.isPending} onClick={() => logoutMutation.mutate()}><LogOut aria-hidden />{logoutMutation.isPending ? "Signing out…" : "Sign out"}</Button>
       </Page>
     </div>

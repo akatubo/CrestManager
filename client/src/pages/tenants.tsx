@@ -12,11 +12,11 @@ import { rentState, stillOwed, total, useProperties, useRent, useTenants, type R
 type State = "owing" | "pending" | "clear" | "none";
 /** Where a tenant stands across all their rents. */
 export function standing(tenant: TenantRow, rents: RentRow[]): { id: State; label: string; tone: Tone; owed: number } {
-  const mine = rents.filter((row) => row.tenantId === tenant.id), overdue = mine.filter((row) => rentState(row).id === "overdue");
+  const mine = rents.filter((row) => row.tenantId === tenant.id && (!tenant.unitId || row.unitId === tenant.unitId)), overdue = mine.filter((row) => rentState(row).id === "overdue");
   const owed = total(overdue, stillOwed);
   if (owed > 0) return { id: "owing", label: "Overdue", tone: "bad", owed };
   if (mine.some((row) => Number(row.pending) > 0)) return { id: "pending", label: "Payment to check", tone: "due", owed };
-  if (!mine.length) return { id: "none", label: tenant.unitId ? "No rent set" : "No unit", tone: "quiet", owed };
+  if (!mine.length || !tenant.unitId) return { id: "none", label: tenant.unitId ? "No rent set" : "No unit", tone: "quiet", owed };
   return { id: "clear", label: "Up to date", tone: "good", owed };
 }
 
@@ -33,12 +33,12 @@ export default function Tenants() {
   const clear = () => { setSearch(""); setProperty(""); setShow("all"); };
   return (
     <div className="app-container">
-      <Header title="Tenants" subtitle={tenants.data && count(tenants.data.length, "tenant")} showBack action={canAdd && <Button asChild><Link href="/add-tenant" data-testid="button-add-tenant"><Plus aria-hidden />Add tenant</Link></Button>} />
+      <Header title="Tenants" subtitle={tenants.data && count(new Set(tenants.data.map((row) => row.id)).size, "tenant")} showBack action={canAdd && <Button asChild><Link href="/add-tenant" data-testid="button-add-tenant"><Plus aria-hidden />Add tenant</Link></Button>} />
       <Page>
         <div className="space-y-3"><div className="flex flex-wrap gap-3"><SearchBox label="Search name, phone or unit" value={search} onChange={setSearch} /><PropertyFilter properties={properties.data ?? []} value={property} onChange={setProperty} /></div>
           {seesRent && <Choices label="Payment status" value={show} onChange={setShow} options={([["all", "All"], ["owing", "Overdue"], ["pending", "To check"], ["clear", "Up to date"], ["none", "No rent or unit"]] as const).map(([id, label]) => [id, label, tenants.data && rent.data ? all.filter(({ state }) => id === "all" || state.id === id).length : undefined] as const)} />}</div>
         <Section flush><Loaded queries={seesRent ? [tenants, rent] : [tenants]} what="tenants" rows={6}>{list.length ? <ul className="divide-y">{list.map(({ tenant, state }) => (
-          <li key={tenant.id}><LinkRow href={`/tenants/${tenant.id}`}><div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
+          <li key={tenant.unitId ?? tenant.id}><LinkRow href={`/tenants/${tenant.id}`}><div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
             <div className="min-w-0 flex-1 basis-52"><p className="break-words font-semibold">{tenant.name}</p><p className="break-words text-sm text-muted-foreground">{tenant.unitId ? <>{tenant.propertyName}, unit {tenant.unitNumber}{tenant.rentAmount && <> · <span className="tabular-nums">{rentText(tenant.rentAmount, tenant.rentFrequency)}</span></>}{tenant.leaseEnd && ` · lease ends ${showDate(tenant.leaseEnd)}`}</> : "No unit yet"}</p></div>
             {seesRent ? <div className="flex items-center gap-3">{state.owed > 0 && <span className="font-semibold tabular-nums">{money(state.owed)}</span>}<Status tone={state.tone}>{state.label}</Status></div> : !tenant.unitId && <Status tone="quiet">No unit</Status>}
           </div></LinkRow></li>))}</ul>

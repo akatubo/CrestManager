@@ -66,6 +66,7 @@ const TeamActivity = page(() => import("./pages/team-oversight").then((file) => 
 const TeamWorkload = page(() => import("./pages/team-oversight").then((file) => ({ default: file.TeamWorkload })));
 const ForgotPassword = page(() => import("./pages/reset-password").then((file) => ({ default: file.ForgotPassword })));
 const ResetPassword = page(() => import("./pages/reset-password").then((file) => ({ default: file.ResetPassword })));
+const GiveUnit = page(() => import("./pages/give-unit"));
 const TenantPage = page(() => import("./pages/tenant"));
 const RepairPage = page(() => import("./pages/repair"));
 
@@ -87,6 +88,7 @@ function Router() {
       <ProtectedRoute path="/tenant/profile" component={TenantProfile} allowedRoles={["tenant"]} />
       <ProtectedRoute path="/landlord" component={LandlordDashboard} allowedRoles={["landlord"]} />
       <ProtectedRoute path="/landlord/reports" component={Reports} allowedRoles={["landlord"]} />
+      <ProtectedRoute path="/landlord/messages" component={PropertyManagerMessages} allowedRoles={["landlord"]} />
       <ProtectedRoute path="/landlord/settings" component={Account} allowedRoles={["landlord"]} />
       <ProtectedRoute path="/manager" component={ManagerDashboard} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/manager/messages" component={PropertyManagerMessages} allowedRoles={["property_manager"]} />
@@ -95,6 +97,7 @@ function Router() {
       <ProtectedRoute path="/reports" component={Reports} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/tenants" component={Tenants} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/tenants/:id" component={TenantPage} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/tenants/:id/unit" component={GiveUnit} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/maintenance/:id" component={RepairPage} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/work-orders" component={WorkOrders} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/map" component={Map} allowedRoles={["maintenance_staff"]} />

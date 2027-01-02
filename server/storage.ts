@@ -1,4 +1,4 @@
-import { pushToUser } from "./push.js";
+import { sendAlerts } from "./alerts.js";
 import {
   users,
   properties,
@@ -43,9 +43,9 @@ import {
 import { db } from "./db.js";
 import { shortletMonth } from "./shortlets.js";
 import { alertRecipients } from "./team.js";
-import { managedBy, shownToLandlord } from "./team-context.js";
+import { managedBy, shownToLandlord, staff } from "./team-context.js";
 import { lagosDate, type Instalment, type RentFrequency } from "../shared/rent.js";
-import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt, type SQL } from "drizzle-orm";
+import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt, or, exists, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
@@ -57,6 +57,8 @@ export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export type NamedMessage = Message & { senderName: string; receiverName: string };
 
+/** A repair as the person doing it sees it. */
+export type Job = MaintenanceRequest & { propertyName: string; propertyAddress: string; unitNumber: string };
 export type AssignedRequest = MaintenanceRequest & { assigneeName: string | null };
 
 export interface IStorage {
@@ -79,6 +81,8 @@ export interface IStorage {
   getTenantsByManager(managerId: string): Promise<any[]>;
   getTenantsByOwner(ownerId: string): Promise<any[]>;
   getTenantsInvitedBy(inviterId: string): Promise<any[]>;
+  /** Tenants who live nowhere now, but were invited by this person or let one of their units before. */
+  getTenantsWithoutUnit(userId: string, role: string): Promise<any[]>;
 
   // Property methods
   getProperties(): Promise<Property[]>;
@@ -134,7 +138,8 @@ export interface IStorage {
   getMaintenanceRequests(): Promise<MaintenanceRequest[]>;
   getMaintenanceRequestsByProperty(propertyId: string): Promise<MaintenanceRequest[]>;
   getMaintenanceRequestsByTenant(tenantId: string): Promise<MaintenanceRequest[]>;
-  getMaintenanceRequestsByAssignee(assigneeId: string): Promise<MaintenanceRequest[]>;
+  /** With where each job is, so the person doing it can get there. */
+  getMaintenanceRequestsByAssignee(assigneeId: string): Promise<Job[]>;
   getMaintenanceRequestsByManager(managerId: string): Promise<AssignedRequest[]>;
   getMaintenanceRequestsByOwner(ownerId: string): Promise<AssignedRequest[]>;
   getMaintenanceRequest(id: string): Promise<MaintenanceRequest | undefined>;
@@ -405,6 +410,19 @@ export class DatabaseStorage implements IStorage {
       .leftJoin(units, eq(users.id, units.currentTenantId))
       .leftJoin(properties, eq(units.propertyId, properties.id))
       .where(and(eq(users.role, "tenant"), eq(users.invitedBy, inviterId)))
+      .orderBy(desc(users.createdAt));
+  }
+
+  async getTenantsWithoutUnit(userId: string, role: string): Promise<any[]> {
+    const letHere = db.select({ id: leases.id }).from(leases).innerJoin(properties, eq(leases.propertyId, properties.id))
+      .where(and(eq(leases.tenantId, users.id), role === "landlord" ? eq(properties.ownerId, userId) : managedBy(userId)));
+    return await db
+      .select(this.tenantSelectShape())
+      .from(users)
+      .leftJoin(units, eq(users.id, units.currentTenantId))
+      .leftJoin(properties, eq(units.propertyId, properties.id))
+      // Staff only reach people who lived at their own properties, not everyone the company invited.
+      .where(and(eq(users.role, "tenant"), isNull(units.id), or(staff() ? undefined : eq(users.invitedBy, userId), exists(letHere))))
       .orderBy(desc(users.createdAt));
   }
 
@@ -859,12 +877,15 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(maintenanceRequests.createdAt));
   }
 
-  async getMaintenanceRequestsByAssignee(assigneeId: string): Promise<MaintenanceRequest[]> {
-    return await db
-      .select()
+  async getMaintenanceRequestsByAssignee(assigneeId: string): Promise<Job[]> {
+    const rows = await db
+      .select({ request: maintenanceRequests, propertyName: properties.name, address: properties.address, region: properties.region, unitNumber: units.unitNumber })
       .from(maintenanceRequests)
+      .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
+      .innerJoin(units, eq(maintenanceRequests.unitId, units.id))
       .where(eq(maintenanceRequests.assignedTo, assigneeId))
       .orderBy(desc(maintenanceRequests.createdAt));
+    return rows.map(({ request, address, region, ...place }) => ({ ...request, ...place, propertyAddress: `${address}, ${region}` }));
   }
 
   async getMaintenanceRequestsByManager(managerId: string): Promise<AssignedRequest[]> {
@@ -1157,7 +1178,7 @@ export class DatabaseStorage implements IStorage {
     if (!everyone.length) return;
     const saved = await db.insert(notifications).values(everyone.map((userId) => ({ ...notification, userId }))).returning();
     // Waited for: a serverless function can be paused as soon as it has replied.
-    await Promise.all(saved.map((row) => pushToUser(row.userId, row)));
+    await sendAlerts(saved);
   }
 
   async updateNotification(id: string, updates: Partial<Notification>): Promise<Notification> {
@@ -1201,11 +1222,20 @@ export class DatabaseStorage implements IStorage {
       }
 
       case "tenant": {
-        // Get unit for tenant
+        // Get active lease (notice_given still counts as occupying)
+        const [activeLease] = await db
+          .select()
+          .from(leases)
+          .where(and(eq(leases.tenantId, userId), inArray(leases.status, ["active", "notice_given"] as any)))
+          .orderBy(desc(leases.createdAt))
+          .limit(1);
+
+        // Get unit for tenant. Someone with two is shown the one their newest lease is for.
         const tenantUnits = await db
           .select()
           .from(units)
           .where(eq(units.currentTenantId, userId))
+          .orderBy(desc(eq(units.id, activeLease?.unitId ?? "")))
           .limit(1);
 
         if (tenantUnits.length === 0) return null;
@@ -1216,14 +1246,6 @@ export class DatabaseStorage implements IStorage {
           .select()
           .from(properties)
           .where(eq(properties.id, tenantUnit.propertyId))
-          .limit(1);
-
-        // Get active lease (notice_given still counts as occupying)
-        const [activeLease] = await db
-          .select()
-          .from(leases)
-          .where(and(eq(leases.tenantId, userId), inArray(leases.status, ["active", "notice_given"] as any)))
-          .orderBy(desc(leases.createdAt))
           .limit(1);
 
         // Get last payment

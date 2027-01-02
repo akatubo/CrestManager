@@ -47,6 +47,7 @@ export const RULES: Record<string, Rule> = {
   // Their own account
   "POST /api/logout": { need: "self" },
   "GET /api/user": { need: "self" }, "PATCH /api/user": { need: "self" }, "PATCH /api/user/password": { need: "self" },
+  "GET /api/two-factor": { need: "self" }, "POST /api/two-factor/setup": { need: "self" }, "POST /api/two-factor/confirm": { need: "self" }, "POST /api/two-factor/off": { need: "self" },
   "POST /api/login": { need: "self" }, "POST /api/register": { need: "self" }, "POST /api/forgot-password": { need: "self" }, "POST /api/reset-password": { need: "self" },
   "GET /api/messages": { need: "self" }, "POST /api/messages": { need: "self" }, "PATCH /api/messages/:_/read": { need: "self" }, "GET /api/contacts": { need: "self" },
   "GET /api/notifications": { need: "self" }, "PATCH /api/notifications/:_/read": { need: "self" },

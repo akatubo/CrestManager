@@ -632,6 +632,16 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
 // A company's staff
 // ------------------------------------------------------------
 
+/** An authenticator app used at sign-in. It counts once confirmedAt is set. See server/two-factor.ts. */
+export const twoFactor = pgTable("two_factor", {
+  userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  secret: text("secret").notNull(), // encrypted
+  confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+  lastStep: integer("last_step").default(0).notNull(), // so a code can't be used twice
+  recoveryCodes: jsonb("recovery_codes").$type<string[]>().default([]).notNull(), // hashed
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 /** Staff of a property manager's company. Their user role is portfolio_staff. */
 export const teamMembers = pgTable("team_members", {
   userId: varchar("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),

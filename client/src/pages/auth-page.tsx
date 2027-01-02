@@ -15,10 +15,20 @@ const EMAIL = "Enter your full email address.";
 function SignIn({ email, setEmail }: { email: string; setEmail: (email: string) => void }) {
   const { loginMutation } = useAuth();
   const [password, setPassword] = useState(""), [remember, setRemember] = useState(false), [tried, setTried] = useState(false);
+  const [asking, setAsking] = useState(false), [code, setCode] = useState(""), [recovery, setRecovery] = useState(false);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setTried(true);
-    if (isEmail(email) && password) loginMutation.mutate({ email: email.trim(), password, remember }); else showFirstProblem(event);
+    if (!isEmail(email) || !password || (asking && !code.trim())) return showFirstProblem(event);
+    loginMutation.mutate({ email: email.trim(), password, remember, ...(asking ? { code: code.trim() } : {}) }, { onSuccess: (result) => { if ("needsCode" in result) { setAsking(true); setTried(false); } } });
   };
+  if (asking) return (
+    <form noValidate onSubmit={submit} className="space-y-5">
+      <Field key={String(recovery)} label={recovery ? "Recovery code" : "6-digit code"} hint={recovery ? "One of the codes you saved when you set this up. Each works once." : "Open your authenticator app to see it."} error={tried && !code.trim() && "Enter the code."}>{(props) => <Input {...props} autoFocus autoComplete="one-time-code" inputMode={recovery ? "text" : "numeric"} autoCapitalize="none" maxLength={20} className="tabular-nums tracking-widest" value={code} onChange={(event) => setCode(event.target.value)} />}</Field>
+      <Problem error={loginMutation.error} />
+      <Button type="submit" className="w-full" disabled={loginMutation.isPending}>{loginMutation.isPending ? "Signing in…" : "Sign in"}</Button>
+      <div className="flex flex-wrap justify-between gap-x-4">{[[recovery ? "Use my app instead" : "Use a recovery code", () => { setRecovery(!recovery); setCode(""); setTried(false); loginMutation.reset(); }], ["Start again", () => { setAsking(false); setPassword(""); setCode(""); setTried(false); loginMutation.reset(); }]].map(([words, act]) => <button key={words as string} type="button" className="min-h-11 text-sm font-semibold text-primary underline-offset-4 hover:underline" onClick={act as () => void}>{words as string}</button>)}</div>
+    </form>
+  );
   return (
     <form noValidate onSubmit={submit} className="space-y-5">
       <Field label="Email" error={tried && !isEmail(email) && EMAIL}>{(props) => <Input {...props} type="email" autoComplete="username" autoCapitalize="none" value={email} onChange={(event) => setEmail(event.target.value)} />}</Field>

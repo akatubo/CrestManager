@@ -41,7 +41,7 @@ const MANAGER: Group[] = [
 ];
 const LANDLORD: Group[] = [
   { places: main("/landlord") }, LETTINGS, accounts("Your manager", "Who owes whom"),
-  { title: "More", places: [{ label: "Reports", icon: BarChart3, href: "/landlord/reports" }, IDS, ALERTS, { label: "Settings", icon: Settings, href: "/landlord/settings" }] },
+  { title: "More", places: [{ label: "Reports", icon: BarChart3, href: "/landlord/reports" }, { label: "Messages", icon: MessageCircle, href: "/landlord/messages" }, IDS, ALERTS, { label: "Settings", icon: Settings, href: "/landlord/settings" }] },
 ];
 
 /** What this person's menu holds, without anything they can't open. */

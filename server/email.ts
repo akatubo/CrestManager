@@ -63,6 +63,25 @@ export function appBaseUrl(): string | null {
   return null;
 }
 
+/** Email an alert that is also in the app. Never throws, for the same reason as invites. */
+export async function sendAlertEmail(input: { to: string; name: string; title: string; message: string }): Promise<void> {
+  if (!isEmailConfigured()) return;
+  const baseUrl = appBaseUrl();
+  const text = [
+    `Hi ${input.name},`,
+    "",
+    input.message,
+    "",
+    ...(baseUrl ? [`See it in CrestManager: ${baseUrl}/notifications`, ""] : []),
+    "To stop these emails, open Settings in CrestManager and turn off Email under Alerts.",
+  ].join("\n");
+  try {
+    await deliverEmail({ to: input.to, subject: input.title, text });
+  } catch (error) {
+    console.error("Failed to send alert email (Resend):", (error as Error).message);
+  }
+}
+
 /** Send a password reset link. Never throws, for the same reason as invites. */
 export async function sendPasswordResetEmail(input: { to: string; name: string; token: string }): Promise<{ sent: boolean }> {
   const baseUrl = appBaseUrl();

@@ -19,12 +19,13 @@ type AuthContextType = {
   isLoading: boolean;
   error: Error | null;
   retry: () => void;
-  loginMutation: UseMutationResult<SelectUser, Error, LoginData>;
+  /** Two-step sign-in answers with needsCode first, and signs nobody in until the code is sent too. */
+  loginMutation: UseMutationResult<SelectUser | { needsCode: true }, Error, LoginData>;
   logoutMutation: UseMutationResult<void, Error, void>;
   registerMutation: UseMutationResult<SelectUser, Error, InsertUser>;
 };
 
-type LoginData = { email: string; password: string; remember?: boolean };
+type LoginData = { email: string; password: string; remember?: boolean; code?: string };
 
 export const AuthContext = createContext<AuthContextType | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -42,9 +43,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginMutation = useMutation({
     mutationFn: async (credentials: LoginData) => {
       const res = await apiRequest("POST", "/api/login", credentials);
-      return await res.json();
+      return (await res.json()) as SelectUser | { needsCode: true };
     },
-    onSuccess: (user: SelectUser) => {
+    onSuccess: (user) => {
+      if ("needsCode" in user) return;
       queryClient.setQueryData(["/api/user"], user);
       // Invalidate all queries to refresh data with authenticated session
       queryClient.invalidateQueries();

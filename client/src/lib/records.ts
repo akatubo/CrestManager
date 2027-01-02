@@ -17,6 +17,8 @@ export type TenantRow = {
   propertyId: string | null; propertyName: string | null; propertyAddress: string | null;
 };
 export type Repair = MaintenanceRequest & { assigneeName?: string | null };
+/** A repair given to the person signed in, with where it is. */
+export type Job = MaintenanceRequest & { propertyName: string; propertyAddress: string; unitNumber: string };
 export type PaymentRow = {
   id: string; tenantId: string; unitId: string; amount: string; paidAmount: string | null; paymentMethod: string; status: "pending" | "completed" | "failed"; reference: string | null; period: string;
   paymentDate: string; instalmentId: string | null; isDemo: boolean; reversedAt: string | null; reversalReason: string | null;
@@ -27,6 +29,8 @@ export const useProperties = () => useQuery<Property[]>({ queryKey: ["/api/prope
 export const useTenants = () => useQuery<TenantRow[]>({ queryKey: ["/api/tenants"] });
 export const useRent = () => useQuery<RentRow[]>({ queryKey: ["/api/rent-schedule"], enabled: opens(useAccess(), "/rent-schedule") });
 export const useRepairs = () => useQuery<Repair[]>({ queryKey: ["/api/maintenance"], enabled: opens(useAccess(), "/maintenance") });
+/** The same address, for the person doing the work. */
+export const useJobs = () => useQuery<Job[]>({ queryKey: ["/api/maintenance"] });
 
 /** How a rent stands, in words. Money waiting to be checked doesn't count as paid yet. */
 export function rentState(row: RentRow): { id: "paid" | "overdue" | "pending" | "partial" | "due" | "ended"; label: string; tone: Tone } {

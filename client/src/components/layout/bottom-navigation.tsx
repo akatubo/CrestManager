@@ -1,5 +1,5 @@
 import { Link, useLocation } from "wouter";
-import { ClipboardList, CreditCard, History, House, Map, UserRound, Wrench } from "lucide-react";
+import { ClipboardList, CreditCard, History, House, MapPin, UserRound, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const ITEMS = {
@@ -12,7 +12,7 @@ const ITEMS = {
   maintenance_staff: [
     { id: "dashboard", label: "Home", icon: House, href: "/maintenance-staff" },
     { id: "work-orders", label: "Jobs", icon: ClipboardList, href: "/work-orders" },
-    { id: "map", label: "Map", icon: Map, href: "/map" },
+    { id: "map", label: "Places", icon: MapPin, href: "/map" },
     { id: "history", label: "History", icon: History, href: "/history" },
   ],
 };
