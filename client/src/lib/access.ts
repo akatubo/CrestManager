@@ -25,12 +25,13 @@ const money = ({ can }: Access) => can("record_money", "confirm_money");
 /** The pages staff can open. Anything missing is for the company's own account. */
 const STAFF_PAGES: Record<string, (access: Access) => boolean> = {
   "/": everyone, "/manager": everyone, "/notifications": everyone, "/account": everyone, "/manager/messages": everyone,
-  "/properties": everyone, "/properties/:id": everyone, "/tenants": everyone, "/reports": everyone,
+  "/properties": everyone, "/properties/:id": everyone, "/tenants": everyone, "/tenants/:id": everyone, "/reports": everyone,
   "/renewals": everyone, "/renewals/:id": everyone,
   "/renewals/new/:leaseId": ({ can }) => can("leases"),
   "/add-unit": ({ can }) => can("units"),
   "/add-tenant": ({ can }) => can("leases"),
   "/maintenance": ({ can, sees }) => can("maintenance") || sees("maintenance"),
+  "/maintenance/:id": ({ can, sees }) => can("maintenance") || sees("maintenance"),
   "/financials": (access) => money(access) || access.sees("rent", "income"),
   "/rent-schedule": (access) => money(access) || access.sees("rent"),
   "/checks": money,

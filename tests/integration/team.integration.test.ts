@@ -149,6 +149,15 @@ describe("the gate", () => {
       expect([key, (await viewer[method](url).send({})).status]).toEqual([key, 403]);
     }
   });
+  it("names who a repair was given to, but only on repairs someone can already see", async () => {
+    await pool.query("UPDATE maintenance_requests SET assigned_to = 'fixer' WHERE id IN ('mine-repair', 'other-repair', 'foreign-repair')");
+    const named = async (client: Client) => (await client.get("/api/maintenance").expect(200)).body.map((row: any) => `${row.id} ${row.assigneeName}`).sort();
+    expect(await named(viewer)).toEqual(["mine-repair Name fixer"]);
+    expect(await named(boss)).toEqual(["mine-repair Name fixer", "other-repair Name fixer"]);
+    expect(await named(landlord)).toEqual(["mine-repair Name fixer", "other-repair Name fixer"]);
+    await pool.query("UPDATE maintenance_requests SET assigned_to = NULL WHERE id = 'mine-repair'");
+    expect(await named(viewer)).toEqual(["mine-repair null"]);
+  });
   it("lists only what someone looks after", async () => {
     for (const client of [pm, officer, viewer]) {
       expect((await client.get("/api/properties").expect(200)).body.map((row: any) => row.id)).toEqual(["mine"]);

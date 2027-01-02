@@ -1,115 +1,36 @@
 import { Link, useLocation } from "wouter";
+import { ClipboardList, CreditCard, History, House, Map, UserRound, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useAccess } from "@/hooks/use-auth";
-import { opens } from "@/lib/access";
-import { 
-  Home, 
-  Building, 
-  Users, 
-  Wrench, 
-  BarChart3, 
-  CreditCard, 
-  MessageCircle, 
-  ClipboardList,
-  Map,
-  History,
-  Settings
-} from "lucide-react";
 
-interface BottomNavigationProps {
-  role: string;
-  active: string;
-}
+const ITEMS = {
+  tenant: [
+    { id: "home", label: "Home", icon: House, href: "/tenant" },
+    { id: "payments", label: "Payments", icon: CreditCard, href: "/tenant/payments" },
+    { id: "maintenance", label: "Repairs", icon: Wrench, href: "/submit-maintenance" },
+    { id: "profile", label: "Profile", icon: UserRound, href: "/tenant/profile" },
+  ],
+  maintenance_staff: [
+    { id: "dashboard", label: "Home", icon: House, href: "/maintenance-staff" },
+    { id: "work-orders", label: "Jobs", icon: ClipboardList, href: "/work-orders" },
+    { id: "map", label: "Map", icon: Map, href: "/map" },
+    { id: "history", label: "History", icon: History, href: "/history" },
+  ],
+};
 
-export function BottomNavigation({ role, active }: BottomNavigationProps) {
+/** The bottom bar for tenants and repair staff. Managers and landlords get theirs from the app shell. */
+export function BottomNavigation({ role, active }: { role: string; active: string }) {
   const [location] = useLocation();
-  const access = useAccess();
-
-  const getNavigationItems = () => {
-    switch (role) {
-      case "property_manager":
-        return [
-          { id: "dashboard", label: "Dashboard", icon: Home, href: "/" },
-          { id: "properties", label: "Properties", icon: Building, href: "/properties" },
-          { id: "tenants", label: "Tenants", icon: Users, href: "/tenants" },
-          { id: "maintenance", label: "Maintenance", icon: Wrench, href: "/maintenance" },
-          { id: "reports", label: "Reports", icon: BarChart3, href: "/reports" },
-        ];
-      
-      case "tenant":
-        return [
-          { id: "home", label: "Home", icon: Home, href: "/tenant" },
-          { id: "payments", label: "Payments", icon: CreditCard, href: "/tenant/payments" },
-          { id: "maintenance", label: "Maintenance", icon: Wrench, href: "/submit-maintenance" },
-          { id: "profile", label: "Profile", icon: Settings, href: "/tenant/profile" },
-        ];
-      
-      case "maintenance_staff":
-        return [
-          { id: "dashboard", label: "Dashboard", icon: Home, href: "/maintenance-staff" },
-          { id: "work-orders", label: "Work Orders", icon: ClipboardList, href: "/work-orders" },
-          { id: "map", label: "Map", icon: Map, href: "/map" },
-          { id: "history", label: "History", icon: History, href: "/history" },
-        ];
-      
-      case "landlord":
-        return [
-          { id: "dashboard", label: "Dashboard", icon: Home, href: "/landlord" },
-          { id: "properties", label: "Properties", icon: Building, href: "/properties" },
-          { id: "reports", label: "Reports", icon: BarChart3, href: "/landlord/reports" },
-          { id: "settings", label: "Settings", icon: Settings, href: "/landlord/settings" },
-        ];
-      
-      default:
-        return [];
-    }
-  };
-
-  const getRoleColor = () => {
-    switch (role) {
-      case "property_manager":
-        return "bg-manager";
-      case "tenant":
-        return "bg-tenant";
-      case "maintenance_staff":
-        return "bg-maintenance";
-      case "landlord":
-        return "bg-landlord";
-      default:
-        return "bg-primary";
-    }
-  };
-
-  const navigationItems = getNavigationItems().filter((item) => opens(access, item.href));
-
-  if (navigationItems.length === 0) {
-    return null;
-  }
-
+  const items = ITEMS[role as keyof typeof ITEMS];
+  if (!items) return null;
   return (
-    <nav className="fixed z-30 bottom-0 left-0 right-0 md:static md:mx-6 md:mb-6 md:rounded-2xl md:border md:border-gray-200 md:shadow-sm bg-white pb-[env(safe-area-inset-bottom)] md:pb-0 print:hidden">
-      <div className="flex md:justify-center md:gap-1 md:px-2">
-        {navigationItems.map((item) => {
-          const Icon = item.icon;
-          const isActive = active === item.id || location === item.href;
-          
-          return (
-            <Link key={item.id} href={item.href} className="flex-1">
-              <button
-                className={cn(
-                  "w-full md:w-auto md:min-w-[112px] flex-1 py-3 px-2 md:px-4 text-center transition-colors rounded-xl",
-                  isActive
-                    ? `${getRoleColor()} text-white`
-                    : "text-gray-600 hover:bg-gray-50"
-                )}
-              >
-                <Icon className="w-5 h-5 mx-auto mb-1" />
-                <span className="text-xs block">{item.label}</span>
-              </button>
-            </Link>
-          );
+    <nav aria-label="Main" className="fixed inset-x-0 bottom-0 z-30 border-t bg-card pb-[env(safe-area-inset-bottom)] print:hidden md:static md:mx-6 md:mb-6 md:rounded-xl md:border md:pb-0">
+      <ul className="flex md:justify-center md:gap-1 md:px-2">
+        {items.map(({ id, label, icon: Icon, href }) => {
+          const here = active === id || location === href;
+          return <li key={id} className="flex-1 md:flex-none"><Link href={href} aria-current={here ? "page" : undefined}
+            className={cn("flex min-h-14 flex-col items-center justify-center gap-1 rounded-md px-2 py-2 text-xs focus-visible:-outline-offset-2 md:min-w-28", here ? "font-semibold text-brand-700" : "text-slate-600 hover:bg-slate-50")}><Icon className="h-5 w-5" aria-hidden />{label}</Link></li>;
         })}
-      </div>
+      </ul>
     </nav>
   );
 }

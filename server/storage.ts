@@ -45,7 +45,7 @@ import { shortletMonth } from "./shortlets.js";
 import { alertRecipients } from "./team.js";
 import { managedBy, shownToLandlord } from "./team-context.js";
 import { lagosDate, type Instalment, type RentFrequency } from "../shared/rent.js";
-import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt } from "drizzle-orm";
+import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
@@ -56,6 +56,8 @@ const PostgresSessionStore = connectPg(session);
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 
 export type NamedMessage = Message & { senderName: string; receiverName: string };
+
+export type AssignedRequest = MaintenanceRequest & { assigneeName: string | null };
 
 export interface IStorage {
   // User methods
@@ -133,8 +135,8 @@ export interface IStorage {
   getMaintenanceRequestsByProperty(propertyId: string): Promise<MaintenanceRequest[]>;
   getMaintenanceRequestsByTenant(tenantId: string): Promise<MaintenanceRequest[]>;
   getMaintenanceRequestsByAssignee(assigneeId: string): Promise<MaintenanceRequest[]>;
-  getMaintenanceRequestsByManager(managerId: string): Promise<MaintenanceRequest[]>;
-  getMaintenanceRequestsByOwner(ownerId: string): Promise<MaintenanceRequest[]>;
+  getMaintenanceRequestsByManager(managerId: string): Promise<AssignedRequest[]>;
+  getMaintenanceRequestsByOwner(ownerId: string): Promise<AssignedRequest[]>;
   getMaintenanceRequest(id: string): Promise<MaintenanceRequest | undefined>;
   createMaintenanceRequest(request: InsertMaintenanceRequest): Promise<MaintenanceRequest>;
   updateMaintenanceRequest(id: string, updates: Partial<MaintenanceRequest>): Promise<MaintenanceRequest>;
@@ -865,24 +867,24 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(maintenanceRequests.createdAt));
   }
 
-  async getMaintenanceRequestsByManager(managerId: string): Promise<MaintenanceRequest[]> {
-    return await db
-      .select()
-      .from(maintenanceRequests)
-      .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
-      .where(managedBy(managerId))
-      .orderBy(desc(maintenanceRequests.createdAt))
-      .then((rows) => rows.map((r) => r.maintenance_requests));
+  async getMaintenanceRequestsByManager(managerId: string): Promise<AssignedRequest[]> {
+    return this.requestsWithAssignee(managedBy(managerId));
   }
 
-  async getMaintenanceRequestsByOwner(ownerId: string): Promise<MaintenanceRequest[]> {
-    return await db
-      .select()
+  async getMaintenanceRequestsByOwner(ownerId: string): Promise<AssignedRequest[]> {
+    return this.requestsWithAssignee(eq(properties.ownerId, ownerId));
+  }
+
+  /** Repairs at the matching properties, with the name of whoever each is assigned to. */
+  private async requestsWithAssignee(where: SQL | undefined): Promise<AssignedRequest[]> {
+    const rows = await db
+      .select({ request: maintenanceRequests, assigneeName: users.name })
       .from(maintenanceRequests)
       .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
-      .where(eq(properties.ownerId, ownerId))
-      .orderBy(desc(maintenanceRequests.createdAt))
-      .then((rows) => rows.map((r) => r.maintenance_requests));
+      .leftJoin(users, eq(maintenanceRequests.assignedTo, users.id))
+      .where(where)
+      .orderBy(desc(maintenanceRequests.createdAt));
+    return rows.map((row) => ({ ...row.request, assigneeName: row.assigneeName }));
   }
 
   async getMaintenanceRequest(id: string): Promise<MaintenanceRequest | undefined> {

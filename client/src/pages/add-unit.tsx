@@ -1,247 +1,48 @@
 import { useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation } from "wouter";
-import { useAuth } from "@/hooks/use-auth";
+import { useMutation } from "@tanstack/react-query";
+import { useLocation, useSearch } from "wouter";
+import { Field, Loaded, MoneyInput, Page, SaveError, Section, selectClass } from "@/components/app/ui";
 import { Header } from "@/components/layout/header";
-import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { queryClient, apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { insertUnitSchema } from "@shared/schema";
-import { z } from "zod";
-import type { Property } from "@shared/schema";
+import { showFirstProblem } from "@/lib/forms";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { useProperties } from "@/lib/records";
 
-const formSchema = insertUnitSchema;
-
-type FormData = z.infer<typeof formSchema>;
+const LET_AS: Record<string, string> = { hotel: "hotel", shortlet_apartment: "shortlet" };
 
 export default function AddUnit() {
-  const { user } = useAuth();
-  const [, setLocation] = useLocation();
-  const { toast } = useToast();
-
-  const { data: properties = [] } = useQuery<Property[]>({
-    queryKey: ["/api/properties"],
+  const [, go] = useLocation(), { toast } = useToast(), properties = useProperties();
+  const asked = new URLSearchParams(useSearch()).get("property") ?? "";
+  const [value, setValue] = useState({ propertyId: asked, rentalType: "", unitNumber: "", floor: "", type: "apartment", rentAmount: "" }), [tried, setTried] = useState(false);
+  const set = (part: Partial<typeof value>) => setValue({ ...value, ...part });
+  const list = properties.data ?? [], property = list.find((row) => row.id === value.propertyId) ?? (list.length === 1 ? list[0] : undefined);
+  // Follows the property until someone chooses otherwise.
+  const rentalType = value.rentalType || LET_AS[property?.propertyType ?? ""] || "tenancy";
+  const save = useMutation({
+    mutationFn: () => apiRequest("POST", `/api/properties/${property!.id}/units`, { ...value, propertyId: property!.id, rentalType, unitNumber: value.unitNumber.trim(), floor: value.floor.trim() }),
+    onSuccess: () => { queryClient.invalidateQueries(); toast({ title: `Unit ${value.unitNumber.trim()} added` }); go(`/properties/${property!.id}`, { replace: true }); },
   });
-
-  const form = useForm<FormData>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      propertyId: "",
-      unitNumber: "",
-      floor: "",
-      type: "apartment",
-      status: "vacant",
-      rentAmount: "",
-      rentalType: "tenancy",
-    },
-  });
-
-  const rentalType = form.watch("rentalType");
-
-  const createUnitMutation = useMutation({
-    mutationFn: async (data: FormData) => {
-      return apiRequest("POST", `/api/properties/${data.propertyId}/units`, data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/properties"] });
-      toast({
-        title: "Success",
-        description: "Unit has been created successfully.",
-      });
-      setLocation("/properties");
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to create unit.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const onSubmit = (data: FormData) => {
-    createUnitMutation.mutate(data);
-  };
-
+  const ready = !!property && !!value.unitNumber.trim() && Number(value.rentAmount) > 0;
   return (
     <div className="app-container">
-      <Header 
-        title="Add Unit" 
-        showBack={true}
-        bgColor={user?.role === "landlord" ? "bg-landlord" : "bg-manager"}
-      />
-      
-      <div className="p-4 pb-nav">
-        <Card>
-          <CardHeader>
-            <CardTitle>Unit Details</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                {/* Property Selection */}
-                <FormField
-                  control={form.control}
-                  name="propertyId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Property *</FormLabel>
-                      <Select onValueChange={(value) => {
-                        field.onChange(value);
-                        const type = properties.find((property) => property.id === value)?.propertyType;
-                        form.setValue("rentalType", type === "hotel" ? "hotel" : type === "shortlet_apartment" ? "shortlet" : "tenancy");
-                      }} defaultValue={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-property">
-                            <SelectValue placeholder="Select a property" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          {properties.map((property) => (
-                            <SelectItem key={property.id} value={property.id}>
-                              {property.name}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Rental Type */}
-                <FormField
-                  control={form.control}
-                  name="rentalType"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>How is this unit let? *</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-rental-type"><SelectValue /></SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="tenancy">Annual / long-term tenant</SelectItem>
-                          <SelectItem value="shortlet">Shortlet</SelectItem>
-                          <SelectItem value="hotel">Hotel</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Unit Number */}
-                <FormField
-                  control={form.control}
-                  name="unitNumber"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Unit Number *</FormLabel>
-                      <FormControl>
-                        <Input 
-                          placeholder="e.g., A101, B205"
-                          data-testid="input-unit-number"
-                          {...field}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Floor */}
-                <FormField
-                  control={form.control}
-                  name="floor"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Floor</FormLabel>
-                      <FormControl>
-                        <Input 
-                          placeholder="e.g., Ground Floor, 1st Floor"
-                          data-testid="input-floor"
-                          {...field} 
-                          value={field.value ?? ""}
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Unit Type */}
-                <FormField
-                  control={form.control}
-                  name="type"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Unit Type *</FormLabel>
-                      <Select onValueChange={field.onChange} defaultValue={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-unit-type">
-                            <SelectValue />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="apartment">Apartment</SelectItem>
-                          <SelectItem value="room">Room</SelectItem>
-                          <SelectItem value="house">House</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <p className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-sm text-blue-800">
-                  New units start vacant. Occupancy is updated automatically when an active lease is created.
-                </p>
-
-                {/* Rent Amount */}
-                <FormField
-                  control={form.control}
-                  name="rentAmount"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>{rentalType === "tenancy" ? "Usual monthly rent (₦) *" : "Usual nightly rate (₦) *"}</FormLabel>
-                      <FormControl>
-                        <Input 
-                          type="number"
-                          placeholder="e.g., 450000"
-                          data-testid="input-rent-amount"
-                          {...field} 
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {/* Submit Button */}
-                <Button
-                  type="submit"
-                  className="w-full bg-manager text-white"
-                  disabled={createUnitMutation.isPending}
-                  data-testid="button-create-unit"
-                >
-                  {createUnitMutation.isPending ? "Creating..." : "Create Unit"}
-                </Button>
-              </form>
-            </Form>
-          </CardContent>
-        </Card>
-      </div>
-
-      <BottomNavigation role={user?.role || "property_manager"} active="properties" />
+      <Header title="Add a unit" subtitle={property?.name} showBack />
+      <Page className="max-w-2xl"><Section><Loaded queries={[properties]} what="your properties">
+        <form noValidate className="space-y-5" onSubmit={(event) => { event.preventDefault(); setTried(true); if (ready) save.mutate(); else showFirstProblem(event); }}>
+          <Field label="Property" error={tried && !property && "Choose a property."}>{(props) => <select {...props} className={selectClass} value={property?.id ?? ""} onChange={(event) => set({ propertyId: event.target.value, rentalType: "" })}><option value="" disabled>Choose…</option>{list.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}</select>}</Field>
+          <div className="grid gap-5 sm:grid-cols-2">
+            <Field label="Unit number or name" error={tried && !value.unitNumber.trim() && "Enter a number or name."}>{(props) => <Input {...props} maxLength={100} placeholder="For example, A3" value={value.unitNumber} onChange={(event) => set({ unitNumber: event.target.value })} />}</Field>
+            <Field label="Floor" optional>{(props) => <Input {...props} maxLength={100} placeholder="For example, Ground floor" value={value.floor} onChange={(event) => set({ floor: event.target.value })} />}</Field>
+            <Field label="Kind of unit">{(props) => <select {...props} className={selectClass} value={value.type} onChange={(event) => set({ type: event.target.value })}><option value="apartment">Apartment</option><option value="room">Room</option><option value="house">House</option></select>}</Field>
+            <Field label="Let as">{(props) => <select {...props} className={selectClass} value={rentalType} onChange={(event) => set({ rentalType: event.target.value })}><option value="tenancy">Long-term let</option><option value="shortlet">Shortlet</option><option value="hotel">Hotel</option></select>}</Field>
+          </div>
+          <Field label={rentalType === "tenancy" ? "Usual rent" : "Usual price per night"} hint={rentalType === "tenancy" ? "What you normally ask, for a year or whichever period you use. Each lease sets its own rent and how often it is paid." : undefined} error={tried && !(Number(value.rentAmount) > 0) && "Enter an amount."}>{(props) => <MoneyInput {...props} value={value.rentAmount} onChange={(rentAmount) => set({ rentAmount })} />}</Field>
+          <p className="text-sm text-muted-foreground">The unit starts empty. {rentalType === "tenancy" ? "It shows as let once you add a tenant." : rentalType === "shortlet" ? "Set its cleaning fee and rules in Shortlets." : "Hotel rooms are counted from the hotel's daily figures."}</p>
+          <SaveError error={save.error} />
+          <Button type="submit" className="w-full sm:w-auto" disabled={save.isPending}>{save.isPending ? "Adding…" : "Add unit"}</Button>
+        </form>
+      </Loaded></Section></Page>
     </div>
   );
 }

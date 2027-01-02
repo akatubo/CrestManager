@@ -6,6 +6,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MapPin, Navigation, Clock, AlertTriangle } from "lucide-react";
+import { showDate } from "@/lib/format";
 import type { MaintenanceRequest } from "@shared/schema";
 
 export default function Map() {
@@ -104,7 +105,7 @@ export default function Map() {
                     
                     <div className="flex-1 min-w-0">
                       <div className="flex items-start justify-between mb-2">
-                        <div>
+                        <div className="min-w-0">
                           <h4 className="font-medium text-gray-900 truncate">
                             {request.title}
                           </h4>
@@ -127,7 +128,7 @@ export default function Map() {
                         
                         <div className="flex items-center text-xs text-gray-500">
                           <Clock className="w-3 h-3 mr-1" />
-                          {new Date(request.createdAt).toLocaleDateString()}
+                          {showDate(request.createdAt)}
                         </div>
                       </div>
                       

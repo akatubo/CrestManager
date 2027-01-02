@@ -4,9 +4,11 @@ import { useParams } from "wouter";
 import { CheckCircle2, Printer } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
-import { FinancePage, QueryState, useFinanceAction } from "@/components/finance/shared";
+import { FinancePage, QueryState, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { DocumentView } from "@/components/renewals/document";
 import type { RenewalSummary } from "@/pages/renewals";
+import type { Question } from "@/components/app/ui";
+import { rentText, showDate, showTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,7 +23,6 @@ type Detail = {
   signatures: { party: "landlord" | "tenant"; name: string; signedAt: string; matches: boolean }[];
   can: { decide: boolean; cancel: boolean; sign: boolean };
 };
-const signedOn = (value: string) => new Date(value).toLocaleString("en-GB", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "Africa/Lagos" });
 
 const statusText = ({ renewal, signatures, can }: Detail) => ({
   pending: can.decide ? "Waiting for you to approve." : "Waiting for the landlord to approve.",
@@ -31,26 +32,19 @@ const statusText = ({ renewal, signatures, can }: Detail) => ({
   cancelled: `Cancelled${renewal.reason ? `: ${renewal.reason}` : "."}`,
 })[renewal.status] + (["approved", "started"].includes(renewal.status) ? (signatures.length === 2 ? " Both sides have signed." : " It still applies if it isn't signed here, but both sides should sign.") : "");
 
-function Decide({ id }: { id: string }) {
-  const [refusing, setRefusing] = useState(false), [reason, setReason] = useState("");
-  const decide = useFinanceAction({ success: "Saved" });
-  const send = (approve: boolean) => decide.mutate({ url: `/api/renewals/${id}/decision`, body: { approve, reason } });
-  return <div className="space-y-3">
-    <div className="flex flex-wrap gap-2"><Button disabled={decide.isPending} onClick={() => send(true)}>Approve renewal</Button><Button variant="outline" aria-expanded={refusing} onClick={() => setRefusing(!refusing)}>Don't approve</Button></div>
-    {refusing && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); send(false); }}><Label htmlFor="refuse">Reason (optional)</Label><Input id="refuse" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /><Button type="submit" variant="outline" disabled={decide.isPending}>Send</Button></form>}
+const factsOf = ({ tenantName, propertyName, unitNumber, renewal }: Detail): Question["facts"] => [["Tenant", tenantName], ["Unit", `${propertyName}, unit ${unitNumber}`], ["New term", `${showDate(renewal.startDate)} to ${showDate(renewal.endDate)}`], ["Rent", rentText(renewal.rentAmount, renewal.rentFrequency)]];
+
+function Decide({ detail }: { detail: Detail }) {
+  const { ask, dialog } = useAsk(), url = `/api/renewals/${detail.renewal.id}/decision`, facts = factsOf(detail);
+  return <div className="flex flex-wrap gap-2">
+    <Button onClick={() => ask({ title: "Approve this renewal?", body: "The new term and rent take effect when the current lease ends. Both sides can then sign.", confirm: "Approve renewal", facts }, { url, body: { approve: true, reason: "" }, said: "Renewal approved" })}>Approve renewal</Button>
+    <Button variant="outline" onClick={() => ask({ title: "Turn down this renewal?", body: "The current lease carries on as it is.", confirm: "Don't approve", danger: true, facts, reason: { label: "Why not?", hint: "The manager will see this.", optional: true } }, { url, body: (reason?: string) => ({ approve: false, reason: reason ?? "" }), said: "Renewal not approved" })}>Don't approve</Button>{dialog}
   </div>;
 }
 
-function Cancel({ id }: { id: string }) {
-  const [open, setOpen] = useState(false), [reason, setReason] = useState("");
-  const cancel = useFinanceAction({ success: "Renewal cancelled" });
-  return <div className="space-y-3">
-    <Button variant="outline" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>Cancel this renewal</Button>
-    {open && <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); cancel.mutate({ url: `/api/renewals/${id}/cancel`, body: { reason } }); }}>
-      <p className="text-sm text-slate-600">The current lease carries on as it is.</p>
-      <Label htmlFor="cancel">Reason</Label><Input id="cancel" required minLength={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
-      <Button type="submit" variant="destructive" disabled={cancel.isPending}>{cancel.isPending ? "Cancelling…" : "Cancel renewal"}</Button></form>}
-  </div>;
+function Cancel({ detail }: { detail: Detail }) {
+  const { ask, dialog } = useAsk();
+  return <div><Button variant="outline" size="sm" onClick={() => ask({ title: "Cancel this renewal?", body: "The current lease carries on as it is.", confirm: "Cancel renewal", danger: true, facts: factsOf(detail), reason: { label: "Why is it being cancelled?" } }, { url: `/api/renewals/${detail.renewal.id}/cancel`, body: (reason?: string) => ({ reason }), said: "Renewal cancelled" })}>Cancel this renewal</Button>{dialog}</div>;
 }
 
 function Sign({ id }: { id: string }) {
@@ -85,9 +79,9 @@ export default function RenewalPage() {
         <Card className="print:hidden"><CardContent className="space-y-4 p-5">
           <div><p className="font-semibold">{detail.tenantName}</p><p className="text-sm text-slate-600">{detail.propertyName}, unit {detail.unitNumber}</p></div>
           <p role="status">{statusText(detail)}</p>
-          {change && <p className="text-sm text-slate-600">Rent compared with the current term: {change === "No change" ? "the same" : change}</p>}
-          {detail.can.decide && <Decide id={detail.renewal.id} />}
-          {detail.can.cancel && !detail.can.decide && <Cancel id={detail.renewal.id} />}
+          {change && <p className="text-sm text-slate-600">Rent compared with the current term: <span className="whitespace-nowrap">{change === "No change" ? "the same" : change}</span></p>}
+          {detail.can.decide && <Decide detail={detail} />}
+          {detail.can.cancel && !detail.can.decide && <Cancel detail={detail} />}
         </CardContent></Card>
         <Card className="print:border-0 print:shadow-none"><CardContent className="space-y-6 p-5">
           <DocumentView document={detail.document} />
@@ -95,7 +89,7 @@ export default function RenewalPage() {
             {(["landlord", "tenant"] as const).map((party) => {
               const signed = detail.signatures.find((row) => row.party === party);
               return <div key={party} className="mt-3"><p className="text-slate-600">{party === "landlord" ? "Landlord" : "Tenant"}</p>
-                {signed ? <p className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" /><span className="break-words"><strong>{signed.name}</strong>, signed in CrestManager on {signedOn(signed.signedAt)}{!signed.matches && ". The agreement has changed since."}</span></p> : <p>Not signed yet</p>}</div>;
+                {signed ? <p className="flex items-start gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-700" /><span className="break-words"><strong>{signed.name}</strong>, signed in CrestManager on {showTime(signed.signedAt)}{!signed.matches && ". The agreement has changed since."}</span></p> : <p>Not signed yet</p>}</div>;
             })}
             <p className="mt-4 break-all text-xs text-slate-500">Document fingerprint: {detail.fingerprint}</p></section>
         </CardContent></Card>

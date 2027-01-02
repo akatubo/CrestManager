@@ -5,62 +5,69 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { AuthProvider } from "@/hooks/use-auth";
 import { ProtectedRoute } from "./lib/protected-route";
-import { AppStatus } from "@/components/layout/app-status";
+import { AppShell } from "@/components/layout/app-shell";
+import { PageBoundary, page } from "@/components/app/page-loading";
 import NotFound from "@/pages/not-found";
-import AuthPage from "@/pages/auth-page";
-import Dashboard from "@/pages/dashboard";
-import Properties from "@/pages/properties";
-import AddProperty from "@/pages/add-property";
-import PropertyDetails from "@/pages/property-details";
-import Maintenance from "@/pages/maintenance";
-import TenantDashboard from "@/pages/tenant-dashboard";
-import PayRent from "@/pages/pay-rent";
-import SubmitMaintenance from "@/pages/submit-maintenance";
-import TenantPayments from "@/pages/tenant-payments";
-import TenantMessages from "@/pages/tenant-messages";
-import TenantLease from "@/pages/tenant-lease";
-import TenantProfile from "@/pages/tenant-profile";
-import LandlordDashboard from "@/pages/landlord-dashboard";
-import LandlordReports from "@/pages/landlord-reports";
-import LandlordSettings from "@/pages/landlord-settings";
-import ManagerDashboard from "@/pages/manager-dashboard";
-import PropertyManagerMessages from "@/pages/property-manager-messages";
-import MaintenanceStaffDashboard from "@/pages/maintenance-staff-dashboard";
-import Notifications from "@/pages/notifications";
-import Reports from "@/pages/reports";
-import Tenants from "@/pages/tenants";
-import WorkOrders from "@/pages/work-orders";
-import Map from "@/pages/map"; 
-import HistoryPage from "@/pages/history";
-import AddUnit from "@/pages/add-unit";
-import AddTenant from "@/pages/add-tenant";
-import Financials from "@/pages/financials";
-import KycVerification from "@/pages/kyc-verification";
-import KycReview from "@/pages/kyc-review";
-import Agreements from "@/pages/agreements";
-import RentSchedule from "@/pages/rent-schedule";
-import Balances from "@/pages/balances";
-import StatementPage, { FeeInvoicePage } from "@/pages/statement";
-import Shortlets from "@/pages/shortlets";
-import { BookingPage, NewBooking } from "@/pages/shortlet-booking";
-import ShortletUnit from "@/pages/shortlet-unit";
-import ShortletReports from "@/pages/shortlet-reports";
-import Hotels from "@/pages/hotels";
-import HotelPage from "@/pages/hotel";
-import HotelDay from "@/pages/hotel-day";
-import HotelPayoutPage from "@/pages/hotel-payout";
-import HotelReports from "@/pages/hotel-reports";
-import Renewals from "@/pages/renewals";
-import RenewLease from "@/pages/renew-lease";
-import RenewalPage from "@/pages/renewal";
-import Checks from "@/pages/checks";
-import Account from "@/pages/account";
-import TeamHome from "@/pages/team";
-import TeamMemberPage from "@/pages/team-member";
-import TeamPortfolios from "@/pages/team-portfolios";
-import TeamProperties from "@/pages/team-properties";
-import { TeamActivity, TeamWorkload } from "@/pages/team-oversight";
-import { ForgotPassword, ResetPassword } from "@/pages/reset-password";
+// Each page is fetched when it is first opened, so the app starts quickly on a
+// weak connection.
+const AuthPage = page(() => import("./pages/auth-page"));
+const Dashboard = page(() => import("./pages/dashboard"));
+const Properties = page(() => import("./pages/properties"));
+const AddProperty = page(() => import("./pages/add-property"));
+const PropertyDetails = page(() => import("./pages/property-details"));
+const Maintenance = page(() => import("./pages/maintenance"));
+const TenantDashboard = page(() => import("./pages/tenant-dashboard"));
+const PayRent = page(() => import("./pages/pay-rent"));
+const SubmitMaintenance = page(() => import("./pages/submit-maintenance"));
+const TenantPayments = page(() => import("./pages/tenant-payments"));
+const TenantMessages = page(() => import("./pages/tenant-messages"));
+const TenantLease = page(() => import("./pages/tenant-lease"));
+const TenantProfile = page(() => import("./pages/tenant-profile"));
+const LandlordDashboard = page(() => import("./pages/landlord-dashboard"));
+const ManagerDashboard = page(() => import("./pages/manager-dashboard"));
+const PropertyManagerMessages = page(() => import("./pages/property-manager-messages"));
+const MaintenanceStaffDashboard = page(() => import("./pages/maintenance-staff-dashboard"));
+const Notifications = page(() => import("./pages/notifications"));
+const Reports = page(() => import("./pages/reports"));
+const Tenants = page(() => import("./pages/tenants"));
+const WorkOrders = page(() => import("./pages/work-orders"));
+const Map = page(() => import("./pages/map"));
+const HistoryPage = page(() => import("./pages/history"));
+const AddUnit = page(() => import("./pages/add-unit"));
+const AddTenant = page(() => import("./pages/add-tenant"));
+const Financials = page(() => import("./pages/financials"));
+const KycVerification = page(() => import("./pages/kyc-verification"));
+const KycReview = page(() => import("./pages/kyc-review"));
+const Agreements = page(() => import("./pages/agreements"));
+const RentSchedule = page(() => import("./pages/rent-schedule"));
+const Balances = page(() => import("./pages/balances"));
+const StatementPage = page(() => import("./pages/statement"));
+const FeeInvoicePage = page(() => import("./pages/statement").then((file) => ({ default: file.FeeInvoicePage })));
+const Shortlets = page(() => import("./pages/shortlets"));
+const BookingPage = page(() => import("./pages/shortlet-booking").then((file) => ({ default: file.BookingPage })));
+const NewBooking = page(() => import("./pages/shortlet-booking").then((file) => ({ default: file.NewBooking })));
+const ShortletUnit = page(() => import("./pages/shortlet-unit"));
+const ShortletReports = page(() => import("./pages/shortlet-reports"));
+const Hotels = page(() => import("./pages/hotels"));
+const HotelPage = page(() => import("./pages/hotel"));
+const HotelDay = page(() => import("./pages/hotel-day"));
+const HotelPayoutPage = page(() => import("./pages/hotel-payout"));
+const HotelReports = page(() => import("./pages/hotel-reports"));
+const Renewals = page(() => import("./pages/renewals"));
+const RenewLease = page(() => import("./pages/renew-lease"));
+const RenewalPage = page(() => import("./pages/renewal"));
+const Checks = page(() => import("./pages/checks"));
+const Account = page(() => import("./pages/account"));
+const TeamHome = page(() => import("./pages/team"));
+const TeamMemberPage = page(() => import("./pages/team-member"));
+const TeamPortfolios = page(() => import("./pages/team-portfolios"));
+const TeamProperties = page(() => import("./pages/team-properties"));
+const TeamActivity = page(() => import("./pages/team-oversight").then((file) => ({ default: file.TeamActivity })));
+const TeamWorkload = page(() => import("./pages/team-oversight").then((file) => ({ default: file.TeamWorkload })));
+const ForgotPassword = page(() => import("./pages/reset-password").then((file) => ({ default: file.ForgotPassword })));
+const ResetPassword = page(() => import("./pages/reset-password").then((file) => ({ default: file.ResetPassword })));
+const TenantPage = page(() => import("./pages/tenant"));
+const RepairPage = page(() => import("./pages/repair"));
 
 function Router() {
   return (
@@ -79,14 +86,16 @@ function Router() {
       <ProtectedRoute path="/tenant/lease" component={TenantLease} allowedRoles={["tenant"]} />
       <ProtectedRoute path="/tenant/profile" component={TenantProfile} allowedRoles={["tenant"]} />
       <ProtectedRoute path="/landlord" component={LandlordDashboard} allowedRoles={["landlord"]} />
-      <ProtectedRoute path="/landlord/reports" component={LandlordReports} allowedRoles={["landlord"]} />
-      <ProtectedRoute path="/landlord/settings" component={LandlordSettings} allowedRoles={["landlord"]} />
+      <ProtectedRoute path="/landlord/reports" component={Reports} allowedRoles={["landlord"]} />
+      <ProtectedRoute path="/landlord/settings" component={Account} allowedRoles={["landlord"]} />
       <ProtectedRoute path="/manager" component={ManagerDashboard} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/manager/messages" component={PropertyManagerMessages} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/maintenance-staff" component={MaintenanceStaffDashboard} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/notifications" component={Notifications} />
       <ProtectedRoute path="/reports" component={Reports} allowedRoles={["property_manager"]} />
       <ProtectedRoute path="/tenants" component={Tenants} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/tenants/:id" component={TenantPage} allowedRoles={["property_manager", "landlord"]} />
+      <ProtectedRoute path="/maintenance/:id" component={RepairPage} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/work-orders" component={WorkOrders} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/map" component={Map} allowedRoles={["maintenance_staff"]} />
       <ProtectedRoute path="/history" component={HistoryPage} allowedRoles={["maintenance_staff"]} />
@@ -134,8 +143,7 @@ function App() {
       <AuthProvider>
         <TooltipProvider>
           <Toaster />
-          <AppStatus />
-          <Router />
+          <AppShell><PageBoundary><Router /></PageBoundary></AppShell>
         </TooltipProvider>
       </AuthProvider>
     </QueryClientProvider>

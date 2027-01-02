@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { QueryState, selectClass, useFinanceAction } from "@/components/finance/shared";
+import { QueryState, selectClass, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { TeamPage, reachOf, type Team } from "@/components/team/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -10,7 +10,7 @@ import { TEAM_ROLES } from "@shared/team";
 
 function PropertyRow({ property, team }: { property: Team["properties"][number]; team: Team }) {
   const { user } = useAuth();
-  const act = useFinanceAction({ success: "Saved" });
+  const act = useFinanceAction({ success: "Saved" }), { ask, dialog } = useAsk();
   const has = team.members.filter((member) => reachOf(member).includes(property.id));
   const others = team.members.filter((member) => member.status === "active" && !reachOf(member).includes(property.id));
   const lead = team.leads.find((row) => row.propertyId === property.id)?.userId ?? "";
@@ -23,7 +23,7 @@ function PropertyRow({ property, team }: { property: Team["properties"][number];
       {has.length > 0 && <ul className="space-y-2 text-sm">{has.map((member) => <li key={member.id} className="flex items-center justify-between gap-3">
         <span className="min-w-0 break-words">{member.name} <span className="text-slate-600">{TEAM_ROLES[member.role]}{member.status === "suspended" && ", paused"}</span></span>
         {member.viaPortfolio.includes(property.id) ? <span className="shrink-0 text-xs text-slate-600">{team.portfolios.find((set) => member.portfolioIds.includes(set.id) && set.propertyIds.includes(property.id))?.name ?? "Through a portfolio"}</span>
-          : <Button size="sm" variant="ghost" aria-label={`Remove ${member.name} from ${property.name}`} disabled={act.isPending} onClick={() => assign(member.id, false)}>Remove</Button>}</li>)}</ul>}
+          : <Button size="sm" variant="ghost" aria-label={`Remove ${member.name} from ${property.name}`} disabled={act.isPending} onClick={() => ask({ title: `Take ${member.name} off ${property.name}?`, body: "They will no longer see it, its tenants or its repairs.", confirm: "Remove", danger: true }, { url: "/api/team/assignments", body: { userId: member.id, propertyId: property.id, assigned: false }, said: `${member.name} removed` })}>Remove</Button>}</li>)}</ul>}
       {!has.length && !lead && <p className="text-sm text-slate-600">{team.owner ? "Only you look after this one." : "No officer yet."}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {others.length > 0 && <select aria-label={`Add someone to ${property.name}`} className={selectClass} value="" disabled={act.isPending} onChange={(event) => event.target.value && assign(event.target.value, true)}>
@@ -34,7 +34,7 @@ function PropertyRow({ property, team }: { property: Team["properties"][number];
             {unseen && <option value={unseen}>{unseen === user?.id ? "You" : "Another manager"}</option>}
             {!team.owner && user && unseen !== user.id && <option value={user.id}>You</option>}
             {has.filter((member) => member.status === "active").map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}</select></label>}
-      </div>
+      </div>{dialog}
     </CardContent></Card></li>
   );
 }

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { FinancePage, QueryState, naira, selectClass, showDate, useFinanceAction } from "@/components/finance/shared";
-import { Badge } from "@/components/ui/badge";
+import { FinancePage, QueryState, naira, selectClass, showDate, useAsk, useFinanceAction } from "@/components/finance/shared";
+import { Status } from "@/components/app/ui";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -18,6 +18,7 @@ type Person = { id: string; name: string };
 
 const TYPES = [["tenancy", "Annual / long-term rent"], ["shortlet", "Shortlets"], ["hotel", "Hotels"]] as const;
 const freshFees = () => Object.fromEntries(TYPES.flatMap(([type]) => [[`${type}FeePercent`, "5"], [`${type}FeeFixed`, "0"]])) as Record<string, string>;
+const feeText = (row: Agreement, type: (typeof TYPES)[number][0]) => `${Number(row[`${type}FeePercent`])}%${Number(row[`${type}FeeFixed`]) > 0 ? ` + ${naira(row[`${type}FeeFixed`])}` : ""}`;
 const collectorText = (collector: Collector) => (collector === "manager" ? "Manager receives" : "Landlord receives");
 
 function UnitPicker({ row, onChange }: { row: Exception; onChange: (unitId: string | null) => void }) {
@@ -43,19 +44,25 @@ export default function Agreements() {
   const [notes, setNotes] = useState("");
   const [exceptions, setExceptions] = useState<Exception[]>([]);
   const propose = useFinanceAction({ success: "Terms sent for confirmation", onSuccess: () => { setOpen(false); setExceptions([]); setNotes(""); } });
-  const decide = useFinanceAction({ success: "Answer saved" });
+  const { ask, dialog } = useAsk();
   const other = user?.role === "landlord" ? "manager" : "landlord";
   const shared = (properties.data ?? []).filter((property) => (user?.role === "landlord" ? property.managerId : property.ownerId) === counterpartyId);
   const change = (index: number, patch: Partial<Exception>) => setExceptions(exceptions.map((row, i) => (i === index ? { ...row, ...patch } : row)));
   const nameOf = (id: string) => properties.data?.find((property) => property.id === id)?.name ?? "Property";
 
+  const answer = (row: Agreement, confirm: boolean) => ask({
+    title: confirm ? `Agree these terms with ${row.counterpartyName}?` : row.awaitingMe ? "Decline these terms?" : "Withdraw these terms?", confirm: confirm ? "Confirm terms" : row.awaitingMe ? "Decline" : "Withdraw", danger: !confirm,
+    body: confirm ? "They apply to leases, bookings and payouts added from now on. Existing leases keep the terms they started with." : "Nothing changes until new terms are agreed.",
+    facts: [["Starts", showDate(row.startDate)], ["Payments", collectorText(row.defaultCollector)], ...TYPES.map(([type, label]) => [label, feeText(row, type)] as const)],
+  }, { url: `/api/agreements/${row.id}/decision`, body: { confirm }, said: confirm ? "Terms confirmed" : row.awaitingMe ? "Terms declined" : "Terms withdrawn" });
+
   return (
-    <FinancePage title="Management terms" subtitle="Fees, and who receives the rent" current="/agreements">
+    <FinancePage title="Management terms" subtitle="Fees, and who receives the rent" current="/agreements"
+      action={<Button onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Close" : "Propose terms"}</Button>}>
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <p className="max-w-xl text-sm text-slate-600">
           Terms start once your {other} confirms them. New terms apply to leases added afterwards; existing leases keep the terms they started with.
         </p>
-        <Button onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Close" : "Propose terms"}</Button>
       </div>
 
       {open && (
@@ -122,28 +129,28 @@ export default function Agreements() {
             <Card key={row.id}><CardContent className="p-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-semibold">{row.counterpartyName}</h2>
-                <Badge variant={row.inForce ? "default" : "outline"}>
+                <Status tone={row.inForce ? "good" : row.status === "proposed" ? "due" : row.status === "declined" ? "bad" : "quiet"}>
                   {row.inForce ? "In force" : row.status === "proposed" ? (row.awaitingMe ? "Needs your answer" : "Waiting for them") : row.status === "declined" ? "Declined" : row.startDate > lagosDate() ? "Starts later" : "Replaced"}
-                </Badge>
+                </Status>
               </div>
               <p className="mt-1 text-sm text-slate-600">From {showDate(row.startDate)} · {collectorText(row.defaultCollector)} payments</p>
               <dl className="mt-3 grid gap-2 text-sm sm:grid-cols-3">
                 {TYPES.map(([type, label]) => (
-                  <div key={type}><dt className="text-slate-600">{label}</dt><dd className="font-medium">{Number(row[`${type}FeePercent`])}%{Number(row[`${type}FeeFixed`]) > 0 && ` + ${naira(row[`${type}FeeFixed`])}`}</dd></div>
+                  <div key={type}><dt className="text-slate-600">{label}</dt><dd className="font-medium">{feeText(row, type)}</dd></div>
                 ))}
               </dl>
               {row.collectors.length > 0 && <ul className="mt-3 list-disc pl-5 text-sm text-slate-600">{row.collectors.map((entry, i) => <li key={i}>{nameOf(entry.propertyId)}{entry.unitId ? " (one unit)" : ""}: {collectorText(entry.collector).toLowerCase()}</li>)}</ul>}
               {row.notes && <p className="mt-3 whitespace-pre-wrap text-sm">{row.notes}</p>}
               {row.status === "proposed" && (
                 <div className="mt-4 flex gap-2">
-                  {row.awaitingMe && <Button size="sm" disabled={decide.isPending} onClick={() => decide.mutate({ url: `/api/agreements/${row.id}/decision`, body: { confirm: true } })}>Confirm terms</Button>}
-                  <Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ url: `/api/agreements/${row.id}/decision`, body: { confirm: false } })}>{row.awaitingMe ? "Decline" : "Withdraw"}</Button>
+                  {row.awaitingMe && <Button size="sm" onClick={() => answer(row, true)}>Confirm terms</Button>}
+                  <Button size="sm" variant="outline" onClick={() => answer(row, false)}>{row.awaitingMe ? "Decline" : "Withdraw"}</Button>
                 </div>
               )}
             </CardContent></Card>
           ))}
         </div>
-      </QueryState>
+      </QueryState>{dialog}
     </FinancePage>
   );
 }

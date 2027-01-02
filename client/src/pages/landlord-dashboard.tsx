@@ -1,38 +1,55 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { useAuth } from "@/hooks/use-auth";
+import { Building2, FilePen, ReceiptText, ShieldCheck, Wallet, Wrench } from "lucide-react";
+import { Activity } from "@/components/app/activity";
+import { Glance, Item, Part, SHOWN } from "@/components/app/attention";
+import { Empty, LinkRow, Loaded, LoadError, Page, RowsLoading, Section, TextLink } from "@/components/app/ui";
 import { Header } from "@/components/layout/header";
-import { BottomNavigation } from "@/components/layout/bottom-navigation";
-import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { FinanceLinks } from "@/components/finance/shared";
-import { Badge } from "@/components/ui/badge";
-import { ArrowUpRight, Building2, ChevronRight, CircleDollarSign, FileText, LayoutDashboard, Percent, ShieldCheck, WalletCards, Wrench, Activity } from "lucide-react";
-import type { Property, MaintenanceRequest } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
+import { count, daysSince, money, showDate } from "@/lib/format";
+import { isOpenRepair, rentState, stillOwed, total, useProperties, useRent, useRepairs } from "@/lib/records";
+import type { RenewalList } from "@/pages/renewals";
+import type { Expense, FinancialSummary } from "@shared/schema";
 
-type Summary = { source: string; period: { label: string }; totals: { collectedRent: number; expectedRent: number; outstandingBalance: number; operatingExpenses: number; maintenanceCosts: number; netOperatingIncome: number }; occupancy: { totalUnits: number; occupiedUnits: number; rate: number }; properties: Array<{ propertyId: string; propertyName: string; totalUnits: number; occupiedUnits: number; collectedRent: number; expectedRent: number; outstandingBalance: number; operatingExpenses: number; maintenanceCosts: number; netOperatingIncome: number }>; recentActivity: Array<{ id: number | string; type: string; title?: string; description?: string; amount?: number; date: string; isDemo: boolean }> };
-const money = (v = 0) => `₦${Math.round(Number(v)).toLocaleString("en-NG")}`;
 export default function LandlordDashboard() {
   const { user } = useAuth();
-  const properties = useQuery<Property[]>({ queryKey: ["/api/properties"] });
-  const maintenance = useQuery<MaintenanceRequest[]>({ queryKey: ["/api/maintenance"] });
-  const summary = useQuery<Summary>({ queryKey: ["/api/financial-summary"] });
-  const s = summary.data;
-  const recent = s?.recentActivity?.slice(0, 5) ?? [];
-  return <div className="app-container"><Header title={`Welcome back, ${user?.name?.split(" ")[0] || "Owner"}`} subtitle="Owner cockpit" showNotifications bgColor="bg-landlord" /><main className="mx-auto max-w-7xl px-4 py-6 pb-24 md:px-8 md:py-8 md:pb-2">
-    <section className="mb-7 flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><div className="mb-2 inline-flex items-center gap-2 rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-700"><LayoutDashboard className="h-3.5 w-3.5" /> Investor view</div><h2 className="text-2xl font-bold tracking-tight md:text-3xl">Know what your assets are doing.</h2><p className="mt-1 max-w-2xl text-sm text-slate-500">Collections, expenses, NOI, and activity grounded in the records available today.</p></div><div className="flex flex-wrap gap-2"><Link href="/properties"><Button variant="outline"><Building2 className="mr-2 h-4 w-4" /> Properties</Button></Link><Link href="/kyc-review"><Button variant="outline"><ShieldCheck className="mr-2 h-4 w-4" /> Verify accounts</Button></Link><Link href="/landlord/reports"><Button className="bg-slate-950 text-white">Open reports <ArrowUpRight className="ml-2 h-4 w-4" /></Button></Link></div></section>
-    {summary.isError && <div className="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">Financial summary unavailable<Button variant="outline" size="sm" onClick={() => summary.refetch()}>Retry</Button></div>}
-    {s && <div className="mb-5 flex flex-wrap items-center gap-2 text-xs text-slate-500"><Badge variant="outline" className="border-violet-200 bg-violet-50 text-violet-700">{s.source === "persisted" ? "Persisted records" : `Source: ${s.source}`}</Badge><span>{s.period.label}</span><span>•</span><span>{s.occupancy.occupiedUnits} of {s.occupancy.totalUnits} units occupied</span></div>}
-    <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-5">{([
-      ["Occupancy", s ? `${s.occupancy.rate.toFixed(1)}%` : "—", s ? `${s.occupancy.occupiedUnits} occupied units` : "No persisted unit coverage", Percent, "text-emerald-600 bg-emerald-50"],
-      ["Income received", s ? money(s.totals.collectedRent) : "—", "selected period", CircleDollarSign, "text-blue-600 bg-blue-50"],
-      ["Outstanding", s ? money(s.totals.outstandingBalance) : "—", "recorded balance", WalletCards, "text-amber-600 bg-amber-50"],
-      ["Operating expenses", s ? money(s.totals.operatingExpenses) : "—", "recorded operating costs", Wrench, "text-rose-600 bg-rose-50"],
-      ["Net operating income", s ? money(s.totals.netOperatingIncome) : "—", "after operating expenses", ShieldCheck, "text-violet-700 bg-violet-50"],
-    ] as const).map(([label, value, note, Icon, tone]) => <Card key={label} className="dashboard-card"><CardContent className="p-5"><div className={`mb-5 inline-flex rounded-xl p-2.5 ${tone}`}><Icon className="h-5 w-5" /></div><p className="text-2xl font-bold">{value}</p><p className="mt-1 text-sm font-medium text-slate-700">{label}</p><p className="mt-1 text-xs text-slate-500">{note}</p></CardContent></Card>)}</section>
-    <FinanceLinks />
-    <div className="dashboard-grid"><Card className="dashboard-card dashboard-span-8"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="font-semibold">Property comparison</h3><p className="mt-1 text-xs text-slate-500">A like-for-like view of recorded performance.</p></div><Link href="/landlord/reports" className="text-sm font-semibold text-violet-700">Full report</Link></div><CardContent className="p-5">{summary.isLoading ? <div className="h-28 animate-pulse rounded-xl bg-slate-100" /> : s?.properties.length ? <div className="space-y-3">{s.properties.map((p) => <Link key={p.propertyId} href={`/properties/${p.propertyId}`} className="group flex items-center gap-3 rounded-xl border border-slate-100 p-3 hover:border-violet-200 hover:bg-violet-50/40"><Building2 className="h-5 w-5 text-violet-600" /><div className="min-w-0 flex-1"><p className="truncate text-sm font-semibold">{p.propertyName}</p><p className="text-xs text-slate-500">{p.occupiedUnits}/{p.totalUnits} occupied · {money(p.netOperatingIncome)} NOI</p></div><Badge variant="outline" className="border-emerald-200 text-emerald-700">{p.totalUnits ? `${((p.occupiedUnits / p.totalUnits) * 100).toFixed(1)}%` : "—"}</Badge><ChevronRight className="h-4 w-4 text-slate-300" /></Link>)}</div> : <div className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-500">No persisted property summaries are available.</div>}</CardContent></Card>
-      <Card className="dashboard-card dashboard-span-4"><div className="border-b border-slate-100 px-5 py-4"><h3 className="font-semibold">Recent activity</h3><p className="mt-1 text-xs text-slate-500">Lease and maintenance signals.</p></div><CardContent className="p-5">{recent.length ? <div className="space-y-4">{recent.map((a) => <div key={a.id} className="flex gap-3"><div className="rounded-lg bg-violet-50 p-2 text-violet-700"><Activity className="h-4 w-4" /></div><div className="min-w-0"><p className="text-sm font-semibold">{a.title || "Portfolio activity"}</p><p className="mt-0.5 text-xs text-slate-500">{a.description || "Recorded portfolio update."}</p>{a.isDemo && <Badge variant="outline" className="mt-1 text-[10px]">Demo record</Badge>}</div></div>)}</div> : <div className="py-8 text-center text-sm text-slate-500">No lease or maintenance activity is recorded.</div>}</CardContent></Card>
-      <Card className="dashboard-card dashboard-span-8"><CardContent className="flex flex-col justify-between gap-4 p-5 md:flex-row md:items-center"><div><p className="text-sm font-semibold">A clearer owner brief</p><p className="mt-1 text-sm text-slate-500">Download the financial view when you need to share decisions with your team.</p></div><Link href="/landlord/reports"><Button className="bg-violet-600 text-white hover:bg-violet-700"><FileText className="mr-2 h-4 w-4" /> Review reports</Button></Link></CardContent></Card>
-    </div></main><BottomNavigation role="landlord" active="dashboard" /></div>;
+  const properties = useProperties(), rent = useRent(), repairs = useRepairs();
+  const summary = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"] }), expenses = useQuery<Expense[]>({ queryKey: ["/api/expenses"] }), renewals = useQuery<RenewalList>({ queryKey: ["/api/renewals"] });
+  const nameOf = (id: string) => properties.data?.find((row) => row.id === id)?.name ?? "";
+  const costs = (repairs.data ?? []).filter((row) => (row.status === "open" || row.status === "scheduled") && Number(row.estimatedCost ?? 0) > Number(row.approvedCost ?? 0));
+  const spending = (expenses.data ?? []).filter((row) => row.status === "pending" && !row.isDemo), leases = (renewals.data?.leases ?? []).filter((row) => row.renewal?.status === "pending");
+  const overdue = (rent.data ?? []).filter((row) => rentState(row).id === "overdue"), open = (repairs.data ?? []).filter(isOpenRepair), behind = Array.from(new Set(overdue.map((row) => row.leaseId)), (lease) => overdue.filter((row) => row.leaseId === lease).sort((a, b) => a.dueDate.localeCompare(b.dueDate))), urgent = open.filter((row) => row.priority === "high").length;
+  const figures = summary.data, asks = [repairs, expenses, renewals], broken = asks.filter((query) => query.isError), nothing = !costs.length && !spending.length && !leases.length;
+  const units = figures?.occupancy?.totalUnits ?? 0, occupied = figures?.occupancy?.occupiedUnits ?? 0;
+  const review = (href: string, label: string) => <Button asChild size="sm" variant="outline"><Link href={href} aria-label={label}>Review</Link></Button>;
+  return (
+    <div className="app-container">
+      <Header title="Overview" subtitle={user?.name} />
+      <Page>{properties.data?.length === 0 ? <Section flush><Empty icon={Building2} title="Add your first property" action={<Button asChild><Link href="/add-property">Add property</Link></Button>}>Then invite the manager who looks after it.</Empty></Section> : <>
+        <Glance items={[
+          { label: "Income this month", value: figures ? money(figures.totals.collectedRent) : "—", note: figures ? `${money(figures.totals.netOperatingIncome)} after costs` : "Not loaded", tone: "info", href: "/landlord/reports" },
+          { label: "Overdue rent", value: rent.data ? money(total(overdue, stillOwed)) : "—", note: rent.data ? (overdue.length ? count(new Set(overdue.map((row) => row.tenantId)).size, "tenant") : "Nobody owes") : "Not loaded", tone: overdue.length ? "bad" : rent.data ? "good" : "quiet", href: "/rent-schedule" },
+          { label: "Open repairs", value: repairs.data ? String(open.length) : "—", note: repairs.data ? (urgent ? `${urgent} urgent` : "None urgent") : "Not loaded", tone: urgent ? "bad" : open.length ? "due" : repairs.data ? "good" : "quiet", href: "/maintenance" },
+          { label: "Empty units", value: figures ? String(units - occupied) : "—", note: figures ? `of ${count(units, "unit")}` : "Not loaded", tone: "quiet", href: "/properties" },
+        ]} />
+        <Section title="Needs your decision" flush>
+          {broken.length > 0 && <div className="border-b"><LoadError queries={broken} what="everything waiting for you" /></div>}
+          {asks.some((query) => query.isLoading) ? <RowsLoading /> : nothing ? !broken.length && <Empty title="Nothing needs your decision">Repair costs, expenses and renewals your manager sends you show here.</Empty> : <>
+            {costs.length > 0 && <Part title="Repair costs to approve" number={costs.length} all="See all repairs" href="/maintenance">{costs.slice(0, SHOWN).map((row) => <Item key={row.id} icon={Wrench} tone={row.priority === "high" ? "bad" : "due"} title={row.title} detail={`${nameOf(row.propertyId)}. Work can't start until you approve.`} amount={money(row.estimatedCost)}>{review(`/maintenance/${row.id}`, `Review the cost of ${row.title}`)}</Item>)}</Part>}
+            {spending.length > 0 && <Part title="Expenses to approve" number={spending.length} all="See all expenses" href="/financials?show=expenses">{spending.slice(0, SHOWN).map((row) => <Item key={row.id} icon={ReceiptText} tone="due" title={row.description} detail={`${nameOf(row.propertyId)} · ${showDate(row.expenseDate)}`} amount={money(row.amount)}>{review("/financials?show=expenses", `Review ${row.description}`)}</Item>)}</Part>}
+            {leases.length > 0 && <Part title="Renewals to approve" number={leases.length} all="See all renewals" href="/renewals">{leases.slice(0, SHOWN).map((row) => <Item key={row.leaseId} icon={FilePen} tone="due" title={row.tenantName} detail={`${row.propertyName}, unit ${row.unitNumber} · lease ends ${showDate(row.endDate)}`} amount={money(row.renewal!.rentAmount)}>{review(`/renewals/${row.renewal!.id}`, `Review ${row.tenantName}'s renewal`)}</Item>)}</Part>}
+          </>}
+        </Section>
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          <Section title="Your properties" note={figures?.period.label} flush action={<TextLink href="/landlord/reports">Full report</TextLink>}><Loaded queries={[summary]} what="your properties">{figures?.properties.length ? <ul className="divide-y">{figures.properties.map((row) => <li key={row.propertyId}><LinkRow href={`/properties/${row.propertyId}`}><div className="flex items-center justify-between gap-4"><div className="min-w-0"><p className="break-words font-medium">{row.propertyName}</p><p className="text-sm tabular-nums text-muted-foreground">{row.totalUnits ? `${row.occupiedUnits} of ${row.totalUnits} let` : "No units"}</p></div><div className="text-right"><p className="font-semibold tabular-nums">{money(row.netOperatingIncome)}</p><p className="text-xs text-muted-foreground">after costs</p></div></div></LinkRow></li>)}</ul> : <Empty icon={Building2} title="Nothing to show yet" />}</Loaded></Section>
+          <div className="space-y-6">
+            {overdue.length > 0 && <Section title="Who is behind on rent" flush action={<TextLink href="/rent-schedule">All rent</TextLink>}><ul className="divide-y">{behind.slice(0, SHOWN).map((rows) => [rows[0], rows] as const).map(([row, rows]) => <Item key={row.key} icon={Wallet} tone="bad" title={row.tenantName} detail={`${row.propertyName}, unit ${row.unitNumber} · ${count(daysSince(row.dueDate), "day")} late`} amount={money(total(rows, stillOwed))}>{null}</Item>)}</ul></Section>}
+            <Section title="Recent activity" flush><Loaded queries={[summary]} what="recent activity">{figures?.recentActivity.length ? <Activity items={figures.recentActivity.slice(0, 6)} /> : <Empty title="Nothing recorded yet" />}</Loaded></Section>
+          </div>
+        </div>
+        <p className="text-sm"><Link href="/kyc-review" className="inline-flex min-h-11 items-center gap-2 font-semibold text-primary underline-offset-4 hover:underline"><ShieldCheck className="h-4 w-4" aria-hidden />Check people's ID</Link></p>
+      </>}</Page>
+    </div>
+  );
 }

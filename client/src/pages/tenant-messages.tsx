@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
+import { showTime } from "@/lib/format";
 import { MessageCircle, Send, User } from "lucide-react";
 
 export default function TenantMessages() {
@@ -103,12 +104,14 @@ export default function TenantMessages() {
             <p className="mb-4 text-sm text-gray-600">{contact ? `To ${contact.name}${contact.about ? `, ${contact.about}` : ""}` : "To your landlord or property manager"}</p>
             <div className="space-y-3">
               <Input
+                aria-label="Subject"
                 placeholder="Subject"
                 value={subject}
                 onChange={(e) => setSubject(e.target.value)}
               />
               <Textarea
-                placeholder="Type your message..."
+                aria-label="Message"
+                placeholder="Type your message…"
                 value={newMessage}
                 onChange={(e) => setNewMessage(e.target.value)}
                 rows={4}
@@ -144,7 +147,7 @@ export default function TenantMessages() {
                       <div className="flex items-center justify-between mb-1">
                         <h4 className="font-medium text-gray-900">{message.subject}</h4>
                         <span className="text-xs text-gray-500">
-                          {new Date(message.createdAt).toLocaleDateString()}
+                          {showTime(message.createdAt)}
                         </span>
                       </div>
                       <p className="text-sm text-gray-600 mb-2">{message.content}</p>

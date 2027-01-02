@@ -49,13 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Invalidate all queries to refresh data with authenticated session
       queryClient.invalidateQueries();
     },
-    onError: (error: Error) => {
-      toast({
-        title: "Login failed",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
+    // The sign-in page shows what went wrong beside the form.
   });
 
   const registerMutation = useMutation({
@@ -68,13 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Invalidate all queries to refresh data with authenticated session
       queryClient.invalidateQueries();
     },
-    onError: (error: Error) => {
-      toast({
-        title: "Registration failed",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
+    // The sign-in page shows what went wrong beside the form.
   });
 
   const logoutMutation = useMutation({
@@ -89,7 +77,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     },
     onError: (error: Error) => {
       toast({
-        title: "Logout failed",
+        title: "You're still signed in",
         description: error.message,
         variant: "destructive",
       });

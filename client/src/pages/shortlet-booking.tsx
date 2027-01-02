@@ -1,12 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useParams, useSearch } from "wouter";
-import { FinancePage, QueryState, naira, selectClass, showDate, useFinanceAction } from "@/components/finance/shared";
+import { FinancePage, QueryState, naira, selectClass, showDate, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { Field, MethodSelect, TONE, guestOf, moneyInput, type CalendarData } from "@/components/shortlets/shared";
+import type { Question } from "@/components/app/ui";
+import { phoneHref, showPhone, words } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useAccess, useAuth } from "@/hooks/use-auth";
 import type { Booking, BookingMoney, ShortletSettings } from "@shared/schema";
@@ -105,25 +106,25 @@ const MONEY: Record<BookingMoney["type"], string> = { payment: "Payment", refund
 const STATUS: Record<BookingMoney["status"], string> = { completed: "", checking: "Waiting to be checked", pending: "Waiting for the landlord", rejected: "Rejected", reversed: "Reversed" };
 
 /** Payment, refund and deposit forms share the date, method and reference. */
-function MoneyForm({ id, submit, build, children, done }: { id: string; submit: string; build: () => Record<string, unknown>; children: ReactNode; done: () => void }) {
+function MoneyForm({ id, guest, submit, question, build, children, done }: { id: string; guest: string; submit: string; question: Question; build: () => Record<string, unknown>; children: ReactNode; done: () => void }) {
   const [method, setMethod] = useState("bank_transfer");
   const [reference, setReference] = useState("");
   const [paidOn, setPaidOn] = useState(lagosDate());
-  const save = useFinanceAction({ success: "Saved", onSuccess: done });
+  const { ask, dialog } = useAsk(done);
   return (
-    <form className="grid gap-3 border-t p-4 sm:grid-cols-2" onSubmit={(event: FormEvent) => { event.preventDefault(); save.mutate({ url: `/api/shortlets/bookings/${id}/money`, body: { method, reference, paidOn, ...build() } }); }}>
+    <form className="grid gap-3 border-t p-4 sm:grid-cols-2" onSubmit={(event: FormEvent) => { event.preventDefault(); ask({ ...question, facts: [["Guest", guest], ...question.facts ?? [], ["Date", showDate(paidOn)], ["Method", words(method)], !!reference && ["Reference", reference]] }, { url: `/api/shortlets/bookings/${id}/money`, body: { method, reference, paidOn, ...build() } }); }}>
       {children}
       <Field id="money-date" label="Date" type="date" required max={lagosDate()} value={paidOn} onChange={(event) => setPaidOn(event.target.value)} />
       <Field id="money-method" label="Method"><MethodSelect id="money-method" value={method} onChange={setMethod} /></Field>
       <Field id="money-reference" label="Reference" maxLength={200} value={reference} onChange={(event) => setReference(event.target.value)} />
-      <div className="flex items-end"><Button type="submit" className="w-full sm:w-auto" disabled={save.isPending}>{save.isPending ? "Saving…" : submit}</Button></div>
+      <div className="flex items-end"><Button type="submit" className="w-full sm:w-auto">{submit}</Button></div>{dialog}
     </form>
   );
 }
 
 function PaymentForm({ view, done }: { view: BookingView; done: () => void }) {
   const [stay, setStay] = useState(stayLeft(view)), [deposit, setDeposit] = useState(depositLeft(view));
-  return <MoneyForm id={view.booking.id} submit="Save payment" done={done} build={() => ({ type: "payment", stay: stay || "0", deposit: deposit || "0" })}>
+  return <MoneyForm id={view.booking.id} guest={guestOf(view.booking)} question={{ title: "Record this payment?", confirm: `Record ${naira(Number(stay || 0) + Number(deposit || 0))}`, facts: [Number(stay) > 0 && ["Stay and cleaning", naira(stay)], Number(deposit) > 0 && ["Deposit", naira(deposit)]] }} submit="Save payment" done={done} build={() => ({ type: "payment", stay: stay || "0", deposit: deposit || "0" })}>
     {Number(stayLeft(view)) > 0 && <Field id="pay-stay" label="For the stay and cleaning (₦)" {...moneyInput} max={stayLeft(view)} value={stay} onChange={(event) => setStay(event.target.value)} />}
     {Number(depositLeft(view)) > 0 && <Field id="pay-deposit" label="For the deposit (₦)" {...moneyInput} max={depositLeft(view)} value={deposit} onChange={(event) => setDeposit(event.target.value)} />}
   </MoneyForm>;
@@ -131,7 +132,7 @@ function PaymentForm({ view, done }: { view: BookingView; done: () => void }) {
 
 function RefundForm({ view, done, landlord }: { view: BookingView; done: () => void; landlord: boolean }) {
   const [amount, setAmount] = useState(""), [reason, setReason] = useState("");
-  return <MoneyForm id={view.booking.id} submit={landlord ? "Record refund" : "Ask the landlord"} done={done} build={() => ({ type: "refund", amount, reason })}>
+  return <MoneyForm id={view.booking.id} guest={guestOf(view.booking)} question={{ title: landlord ? "Record this refund?" : "Ask the landlord to refund this?", body: landlord ? "It counts as money returned to the guest." : "It counts once the landlord approves.", confirm: landlord ? `Refund ${naira(amount || "0")}` : "Ask the landlord", facts: [["Refund", naira(amount || "0")], ["Reason", reason]] }} submit={landlord ? "Record refund" : "Ask the landlord"} done={done} build={() => ({ type: "refund", amount, reason })}>
     <Field id="refund-amount" label="Refund (₦)" required {...moneyInput} max={view.totals.refundable} value={amount} onChange={(event) => setAmount(event.target.value)} hint={`Up to ${naira(view.totals.refundable)}`} />
     <Field id="refund-reason" label="Reason" required minLength={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />
   </MoneyForm>;
@@ -140,7 +141,7 @@ function RefundForm({ view, done, landlord }: { view: BookingView; done: () => v
 function DepositForm({ view, done, landlord }: { view: BookingView; done: () => void; landlord: boolean }) {
   const [keep, setKeep] = useState("0"), [reason, setReason] = useState("");
   const keeping = Number(keep) > 0;
-  return <MoneyForm id={view.booking.id} submit={keeping && !landlord ? "Return the rest and ask the landlord" : "Save"} done={done} build={() => ({ type: "settle_deposit", keep: keep || "0", reason })}>
+  return <MoneyForm id={view.booking.id} guest={guestOf(view.booking)} question={{ title: keeping ? "Keep part of the deposit?" : "Return the whole deposit?", body: keeping && !landlord ? "The landlord has to approve what is kept." : undefined, confirm: keeping ? `Keep ${naira(keep)}` : `Return ${naira(view.totals.depositFree)}`, facts: [["Goes back to the guest", naira(Math.max(0, Number(view.totals.depositFree) - Number(keep || 0)))], keeping && ["Kept", naira(keep)], keeping && ["Reason", reason]] }} submit={keeping && !landlord ? "Return the rest and ask the landlord" : "Save"} done={done} build={() => ({ type: "settle_deposit", keep: keep || "0", reason })}>
     <Field id="keep" label="Amount to keep (₦)" {...moneyInput} max={view.totals.depositFree} value={keep} onChange={(event) => setKeep(event.target.value)} hint={`${naira(Math.max(0, Number(view.totals.depositFree) - Number(keep || 0)))} goes back to the guest`} />
     {keeping && <Field id="keep-reason" label="Why it is being kept" required minLength={3} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />}
   </MoneyForm>;
@@ -165,24 +166,25 @@ function EditForm({ view, done }: { view: BookingView; done: () => void }) {
   </form>;
 }
 
-function EndForm({ view, action, done }: { view: BookingView; action: "cancel" | "no_show" | "check_out"; done: () => void }) {
-  const [reason, setReason] = useState("");
-  const save = useFinanceAction({ success: "Saved", onSuccess: done });
-  const text = action === "check_out" ? `The guest is due to leave on ${showDate(view.booking.checkOut)}. Checking out now frees the nights that are left. The price doesn't change.`
-    : `The dates become free again.${Number(view.totals.refundable) > 0 ? " Money already paid stays recorded. Add a refund if any is going back." : ""}${view.booking.feedId ? ` Cancel it on ${SOURCES[view.booking.source]} too.` : ""}`;
-  return <form className="space-y-3 border-t p-4 text-sm" onSubmit={(event) => { event.preventDefault(); save.mutate({ url: `/api/shortlets/bookings/${view.booking.id}/status`, body: { action, reason } }); }}>
-    <p>{text}</p>
-    {action !== "check_out" && <Input aria-label="Reason" placeholder="Reason (optional)" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />}
-    <Button type="submit" variant={action === "check_out" ? "default" : "destructive"} disabled={save.isPending}>{action === "check_out" ? "Check out now" : action === "cancel" ? (view.booking.kind === "block" ? "Open these dates" : "Cancel booking") : "Record no-show"}</Button>
-  </form>;
+/** Ending a stay early, cancelling it, or recording that nobody came. */
+function endQuestion(view: BookingView, action: "cancel" | "no_show" | "check_out"): Question {
+  const { booking, totals, property, unit } = view, block = booking.kind === "block";
+  const facts: Question["facts"] = [["Guest", guestOf(booking)], ["Unit", `${property.name}, unit ${unit.unitNumber}`], ["Dates", `${showDate(booking.checkIn)} to ${showDate(booking.checkOut)}`]];
+  if (action === "check_out") return { title: "Check out early?", body: `The guest is due to leave on ${showDate(booking.checkOut)}. The nights that are left become free. The price doesn't change.`, confirm: "Check out now", facts };
+  return {
+    title: block ? "Open these dates?" : action === "cancel" ? "Cancel this booking?" : "Record that the guest didn't arrive?", facts: block ? facts.slice(1) : facts, danger: !block,
+    body: `The dates become free again.${Number(totals.refundable) > 0 ? " Money already paid stays recorded. Add a refund if any is going back." : ""}${booking.feedId ? ` Cancel it on ${SOURCES[booking.source]} too.` : ""}`,
+    confirm: block ? "Open dates" : action === "cancel" ? "Cancel booking" : "Record no-show", reason: { label: "Reason", optional: true },
+  };
 }
 
 function MoneyRow({ row, landlord, mine }: { row: BookingMoney; landlord: boolean; mine: boolean }) {
-  const [open, setOpen] = useState(false);
-  const [reason, setReason] = useState("");
   const { can, confirms } = useAccess();
-  const save = useFinanceAction({ success: "Saved", onSuccess: () => setOpen(false) });
-  const decide = (approve: boolean) => save.mutate({ url: `/api/shortlets/money/${row.id}/decision`, body: { approve } });
+  const { ask, dialog } = useAsk();
+  const facts: Question["facts"] = [["Entry", MONEY[row.type]], ["Amount", naira(row.amount)], ["Date", showDate(row.paidOn)], !!row.reason && ["Reason given", row.reason]];
+  const decide = (approve: boolean, withdraw = false) => ask(approve ? { title: `Approve ${naira(row.amount)}?`, confirm: "Approve", facts } : withdraw ? { title: "Withdraw this entry?", body: "It stops waiting and doesn't count.", confirm: "Withdraw", danger: true, facts } : { title: "Reject this request?", confirm: "Reject", danger: true, facts },
+    { url: `/api/shortlets/money/${row.id}/decision`, body: { approve }, said: approve ? "Approved" : withdraw ? "Withdrawn" : "Rejected" });
+  const reverse = () => ask({ title: "Reverse this entry?", body: "This can't be undone. It stays on record but no longer counts.", confirm: `Reverse ${naira(row.amount)}`, danger: true, facts, reason: { label: "What went wrong?" } }, { url: `/api/shortlets/money/${row.id}/reverse`, body: (reason?: string) => ({ reason }), said: "Entry reversed" });
   const out = row.type === "refund" || row.type === "deposit_return";
   const reversible = row.status === "completed" && confirms(row.amount) && (landlord || (row.type !== "refund" && row.type !== "deposit_keep"));
   return <li className="space-y-3 p-4 text-sm">
@@ -192,17 +194,16 @@ function MoneyRow({ row, landlord, mine }: { row: BookingMoney; landlord: boolea
       <p className={`font-semibold ${row.status === "reversed" || row.status === "rejected" ? "text-slate-500 line-through" : ""}`}>{naira(out ? -Number(row.amount) : row.amount)}</p>
     </div>
     <div className="flex flex-wrap gap-2 empty:hidden">
-      {row.status === "pending" && landlord && <><Button size="sm" disabled={save.isPending} onClick={() => decide(true)}>Approve</Button><Button size="sm" variant="outline" disabled={save.isPending} onClick={() => decide(false)}>Reject</Button></>}
+      {row.status === "pending" && landlord && <><Button size="sm" variant="outline" onClick={() => decide(true)}>Approve</Button><Button size="sm" variant="ghost" onClick={() => decide(false)}>Reject</Button></>}
       {row.status === "checking" && confirms(row.amount) && can("confirm_money") && <Button asChild size="sm"><Link href="/checks">Check it</Link></Button>}
-      {(row.status === "pending" || row.status === "checking") && !landlord && mine && <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => decide(false)}>Withdraw</Button>}
-      {reversible && <Button size="sm" variant="ghost" className="px-0 text-slate-600 underline" aria-expanded={open} onClick={() => setOpen(!open)}>Recorded by mistake?</Button>}
+      {(row.status === "pending" || row.status === "checking") && !landlord && mine && <Button size="sm" variant="outline" onClick={() => decide(false, true)}>Withdraw</Button>}
+      {reversible && <Button size="sm" variant="ghost" aria-label={`Reverse ${MONEY[row.type].toLowerCase()} of ${naira(row.amount)}`} onClick={reverse}>Reverse</Button>}
     </div>
-    {open && <form className="flex flex-wrap gap-2" onSubmit={(event) => { event.preventDefault(); save.mutate({ url: `/api/shortlets/money/${row.id}/reverse`, body: { reason } }); }}>
-      <Input aria-label="What went wrong" placeholder="What went wrong" required minLength={3} className="flex-1 basis-40" value={reason} onChange={(event) => setReason(event.target.value)} /><Button size="sm" type="submit" disabled={save.isPending}>Reverse it</Button></form>}
+    {dialog}
   </li>;
 }
 
-type Panel = "edit" | "cancel" | "no_show" | "check_out" | "payment" | "refund" | "deposit" | null;
+type Panel = "edit" | "payment" | "refund" | "deposit" | null;
 
 export function BookingPage() {
   const { id } = useParams();
@@ -211,9 +212,10 @@ export function BookingPage() {
   const { team, can, confirms } = useAccess();
   const query = useQuery<BookingView>({ queryKey: ["/api/shortlets/bookings", id], staleTime: 0 });
   const [panel, setPanel] = useState<Panel>(null);
-  const act = useFinanceAction({ success: "Saved" });
+  const act = useFinanceAction({ success: "Saved" }), end = useAsk();
   const view = query.data, done = () => setPanel(null);
   const toggle = (name: Panel, label: string, variant: "default" | "outline" = "outline") => <Button variant={variant} aria-expanded={panel === name} onClick={() => setPanel(panel === name ? null : name)}>{label}</Button>;
+  const finish = (action: "cancel" | "no_show" | "check_out", label: string, variant: "default" | "outline" = "outline") => <Button variant={variant} onClick={() => end.ask(endQuestion(view!, action), { url: `/api/shortlets/bookings/${id}/status`, body: (reason?: string) => ({ action, reason: reason ?? "" }) })}>{label}</Button>;
   const today = lagosDate();
   if (!view) return <FinancePage title="Booking" subtitle="Shortlets" current="/shortlets"><QueryState query={query}>{null}</QueryState></FinancePage>;
   const { booking, totals, unit, property, settings, money } = view;
@@ -225,7 +227,7 @@ export function BookingPage() {
         <Card>
           <CardContent className="space-y-4 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0"><h1 className="break-words text-xl font-bold">{guestOf(booking)}</h1><p className="text-sm text-slate-600">{property.name}, <Link href={`/shortlets/units/${unit.id}`} className="underline">unit {unit.unitNumber}</Link></p></div>
+              <div className="min-w-0"><h2 className="break-words text-xl font-semibold">{guestOf(booking)}</h2><p className="text-sm text-slate-600">{property.name}, <Link href={`/shortlets/units/${unit.id}`} className="underline">unit {unit.unitNumber}</Link></p></div>
               <Badge className={`${TONE[booking.status]} hover:${TONE[booking.status]}`}>{block && booking.status === "booked" ? "Closed" : block ? "Open again" : BOOKING_STATUS[booking.status]}</Badge>
             </div>
             <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-4 text-sm sm:grid-cols-[repeat(4,minmax(0,1fr))]">
@@ -234,21 +236,21 @@ export function BookingPage() {
               <div><dt className="text-slate-600">Length</dt><dd className="font-medium">{nightsLabel(booking.checkIn, booking.checkOut)}</dd></div>
               {!block && <><div><dt className="text-slate-600">Guests</dt><dd className="font-medium">{booking.guests}</dd></div>
                 <div><dt className="text-slate-600">Booked through</dt><dd className="break-words font-medium">{SOURCES[booking.source]}{booking.sourceReference && ` (${booking.sourceReference})`}</dd></div>
-                {booking.guestPhone && <div><dt className="text-slate-600">Phone</dt><dd><a className="break-words font-medium underline" href={`tel:${booking.guestPhone.replace(/[^+\d]/g, "")}`}>{booking.guestPhone}</a></dd></div>}
+                {booking.guestPhone && <div><dt className="text-slate-600">Phone</dt><dd><a className="break-words font-medium underline" href={phoneHref(booking.guestPhone)}>{showPhone(booking.guestPhone)}</a></dd></div>}
                 {booking.guestEmail && <div className="col-span-2"><dt className="text-slate-600">Email</dt><dd><a className="break-words font-medium underline" href={`mailto:${booking.guestEmail}`}>{booking.guestEmail}</a></dd></div>}</>}
             </dl>
             {booking.notes && <p className="whitespace-pre-wrap break-words text-sm">{booking.notes}</p>}
             {booking.cancelReason && <p className="text-sm text-slate-600">{booking.cancelReason}</p>}
             {can("shortlets") && (open || booking.status === "checked_out") && <div className="flex flex-wrap gap-2">
               {!block && booking.status === "booked" && booking.checkIn <= today && <Button disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${id}/status`, body: { action: "check_in" } })}>Check in</Button>}
-              {booking.status === "checked_in" && (booking.checkOut > today ? toggle("check_out", "Check out", "default") : <Button disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${id}/status`, body: { action: "check_out" } })}>Check out</Button>)}
+              {booking.status === "checked_in" && (booking.checkOut > today ? finish("check_out", "Check out", "default") : <Button disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${id}/status`, body: { action: "check_out" } })}>Check out</Button>)}
               {!(block && booking.feedId) && toggle("edit", "Edit")}
-              {booking.status === "booked" && toggle("cancel", block ? "Open these dates" : "Cancel booking")}
-              {!block && booking.status === "booked" && booking.checkIn <= today && toggle("no_show", "Guest didn't arrive")}
+              {booking.status === "booked" && finish("cancel", block ? "Open these dates" : "Cancel booking")}
+              {!block && booking.status === "booked" && booking.checkIn <= today && finish("no_show", "Guest didn't arrive")}
             </div>}
           </CardContent>
           {panel === "edit" && <EditForm key={String(booking.updatedAt)} view={view} done={done} />}
-          {(panel === "cancel" || panel === "no_show" || panel === "check_out") && <EndForm view={view} action={panel} done={done} />}
+          {end.dialog}
         </Card>
 
         {!block && <Card>

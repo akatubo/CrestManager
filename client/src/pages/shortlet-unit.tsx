@@ -2,11 +2,12 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useParams } from "wouter";
 import { Copy } from "lucide-react";
-import { FinancePage, QueryState, selectClass, showDate, useFinanceAction } from "@/components/finance/shared";
+import { FinancePage, QueryState, selectClass, showDate, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { Field, moneyInput } from "@/components/shortlets/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { showTime } from "@/lib/format";
 import { useAccess } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import type { CalendarFeed, ShortletSettings } from "@shared/schema";
@@ -55,9 +56,8 @@ const WHERE = {
 function SiteCalendar({ unitId, source, feed }: { unitId: string; source: "airbnb" | "booking_com"; feed?: CalendarFeed }) {
   const { toast } = useToast();
   const [link, setLink] = useState(feed?.importUrl ?? "");
-  const [removing, setRemoving] = useState(false);
   const save = useFinanceAction({ success: "Calendar link saved" });
-  const remove = useFinanceAction({ success: "Disconnected", onSuccess: () => { setRemoving(false); setLink(""); } });
+  const remove = useAsk(() => setLink(""));
   const url = `/api/shortlets/units/${unitId}/feeds`, name = SOURCES[source];
   const ours = feed && `${window.location.origin}/api/calendar/${feed.exportToken}.ics`;
   const copy = () => navigator.clipboard.writeText(ours!).then(() => toast({ title: "Link copied" }), () => toast({ title: "Couldn't copy. Select the link and copy it.", variant: "destructive" }));
@@ -65,8 +65,8 @@ function SiteCalendar({ unitId, source, feed }: { unitId: string; source: "airbn
     <div className="space-y-3 border-t p-5 text-sm">
       <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">{name}</h3>
         {!feed ? <Button size="sm" variant="outline" disabled={save.isPending} onClick={() => save.mutate({ url, body: { source, importUrl: null } })}>Connect</Button>
-          : <Button size="sm" variant="ghost" aria-expanded={removing} onClick={() => setRemoving(!removing)}>Disconnect</Button>}</div>
-      {removing && <div className="rounded-lg bg-slate-50 p-3"><p className="mb-2">Dates stop updating both ways. Bookings already here stay.</p><Button size="sm" variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate({ method: "DELETE", url: `/api/shortlets/feeds/${feed!.id}`, body: undefined })}>Disconnect {name}</Button></div>}
+          : <Button size="sm" variant="ghost" aria-label={`Disconnect ${name}`} onClick={() => remove.ask({ title: `Disconnect ${name}?`, body: "Dates stop updating both ways, so double bookings become possible. Bookings already here stay.", confirm: `Disconnect ${name}`, danger: true }, { method: "DELETE", url: `/api/shortlets/feeds/${feed.id}`, said: "Disconnected" })}>Disconnect</Button>}</div>
+      {remove.dialog}
       {feed && <>
         <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); save.mutate({ url, body: { source, importUrl: link } }); }}>
           <Field id={`in-${source}`} label={`1. ${name}'s link`} type="url" value={link} onChange={(event) => setLink(event.target.value)} placeholder="https://" hint={WHERE[source].copy} />
@@ -75,7 +75,7 @@ function SiteCalendar({ unitId, source, feed }: { unitId: string; source: "airbn
         <Field id={`out-${source}`} label="2. Your CrestManager link" hint={`${WHERE[source].paste} Keep it private: anyone with it can see which dates are taken.`}>
           <div className="flex gap-2"><Input id={`out-${source}`} readOnly value={ours} onFocus={(event) => event.target.select()} /><Button type="button" size="icon" variant="outline" aria-label={`Copy the link for ${name}`} onClick={copy}><Copy className="h-4 w-4" /></Button></div>
         </Field>
-        {feed.importUrl && <p className={feed.lastError ? "text-red-800" : "text-slate-600"}>{feed.lastError ? `Not updating: ${feed.lastError}` : feed.lastSyncedAt ? `Last updated ${new Date(feed.lastSyncedAt).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })}` : "Not updated yet"}</p>}
+        {feed.importUrl && <p className={feed.lastError ? "text-red-800" : "text-slate-600"}>{feed.lastError ? `Not updating: ${feed.lastError}` : feed.lastSyncedAt ? `Last updated ${showTime(feed.lastSyncedAt)}` : "Not updated yet"}</p>}
         {feed.conflicts.map((row) => <p key={row.uid} className="text-red-800">Possible double booking: {showDate(row.checkIn)} to {showDate(row.checkOut)} is also booked on {name}.</p>)}
       </>}
     </div>
