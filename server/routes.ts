@@ -43,6 +43,8 @@ import { teamGate } from "./team-access.js";
 import { canMessageStaff } from "./contacts.js";
 import { hiddenFromLandlord, keepContext, manages, may, sees, staffId, withinLimit } from "./team-context.js";
 import { z } from "zod";
+import { unitName } from "../shared/places.js";
+import { phoneField } from "../shared/property.js";
 
 // Uploads are buffered in memory so their real type can be checked from the
 // bytes (see uploads.ts) before anything is stored.
@@ -356,6 +358,24 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.sendStatus(403);
       }
 
+      // Checked first, so a mistake here never leaves an owner invited to nothing.
+      const parsed = insertPropertySchema.safeParse({
+        ...req.body, region: req.body.region ?? "", ownerId: req.user.id,
+        managerId: req.user.role === "property_manager" ? req.user.id : req.body.managerId,
+      });
+      if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
+      if (!parsed.data.state) return res.status(400).json({ error: "Choose the state" });
+      if (!parsed.data.city) return res.status(400).json({ error: "Enter the city or town" });
+      const ownerPhone = phoneField.safeParse(req.body.ownerPhone);
+      if (!ownerPhone.success) return res.status(400).json({ error: ownerPhone.error.issues });
+
+      if (parsed.data.managerId) {
+        const manager = await storage.getUser(parsed.data.managerId);
+        if (!manager || manager.role !== "property_manager") {
+          return res.status(400).json({ error: "managerId must identify a property manager" });
+        }
+      }
+
       let ownerId = req.user.id;
       let ownerTemporaryPassword: string | undefined;
       let invitedOwner: { name: string; email: string } | undefined;
@@ -382,34 +402,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
               error: "The property owner's name is required to invite a new owner account",
             });
           }
-          const invited = await createInvitedAccount("landlord", ownerName.data, ownerEmail.data, req.user.id);
+          const invited = await createInvitedAccount("landlord", ownerName.data, ownerEmail.data, req.user.id, ownerPhone.data ?? null);
           ownerId = invited.user.id;
           ownerTemporaryPassword = invited.temporaryPassword;
           invitedOwner = { name: ownerName.data, email: ownerEmail.data };
         }
       }
 
-      const parsed = insertPropertySchema.safeParse({
-        ...req.body,
-        ownerId,
-        managerId: req.user.role === "property_manager" ? req.user.id : req.body.managerId,
-      });
-
-      if (!parsed.success) {
-        return res.status(400).json({ error: parsed.error.issues });
-      }
-      const owner = await storage.getUser(parsed.data.ownerId);
-      if (!owner || owner.role !== "landlord") {
-        return res.status(400).json({ error: "ownerId must identify a property owner" });
-      }
-      if (parsed.data.managerId) {
-        const manager = await storage.getUser(parsed.data.managerId);
-        if (!manager || manager.role !== "property_manager") {
-          return res.status(400).json({ error: "managerId must identify a property manager" });
-        }
-      }
-
-      const property = await storage.createProperty(parsed.data);
+      const property = await storage.createProperty({ ...parsed.data, ownerId });
 
       let ownerInviteEmailSent = false;
       if (invitedOwner && ownerTemporaryPassword) {
@@ -450,6 +450,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Prevent managers from changing ownerId
       const updates: any = { ...parsed.data };
+      if (updates.state === null) return res.status(400).json({ error: "Choose the state" });
+      if (updates.city === null) return res.status(400).json({ error: "Enter the city or town" });
+      const ownerPhone = phoneField.safeParse(req.body.ownerPhone);
+      if (!ownerPhone.success) return res.status(400).json({ error: ownerPhone.error.issues });
       if (req.user.role === "property_manager") delete updates.ownerId;
       if (updates.ownerId) {
         const owner = await storage.getUser(updates.ownerId);
@@ -465,6 +469,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const updated = await storage.updateProperty(req.params.id, updates);
+      // A manager can fill in a number that is missing. One that is there belongs to the owner, who changes it themselves.
+      if (ownerPhone.data && req.user.role === "property_manager") {
+        await storage.fillPhone(property.ownerId, ownerPhone.data);
+      }
       res.json(updated);
     } catch (error) {
       next(error);
@@ -695,7 +703,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const place = await storage.getProperty(activated.propertyId);
         await storage.createNotification({
           userId: activated.tenantId, type: "lease", relatedId: activated.id, isRead: false,
-          title: "You have a new lease", message: `Unit ${unit.unitNumber}, ${place?.name}. Open Lease to see the dates and rent.`,
+          title: "You have a new lease", message: `${unitName(unit.unitNumber, true)}, ${place?.name}. Open Lease to see the dates and rent.`,
         });
         return res.status(201).json(activated);
       }
@@ -1490,13 +1498,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         for (const userId of Array.from(reviewers)) {
           await storage.createNotification({
             userId, type: "payment", title: "Rent payment to check",
-            message: `${req.user.name} says they paid ₦${Number(payment.amount).toLocaleString("en-NG")} for unit ${unit.unitNumber}, ${property?.name}`,
+            message: `${req.user.name} says they paid ₦${Number(payment.amount).toLocaleString("en-NG")} for ${unitName(unit.unitNumber)}, ${property?.name}`,
             relatedId: payment.id, isRead: false,
           }, { propertyId: unit.propertyId });
         }
       } else if (payment.status === "pending" && payment.enteredBy && payment.verifiedAt === null && paymentStatus === "completed") {
         const property = await storage.getProperty(unit.propertyId);
-        await askForCheck(req.user.id, unit.propertyId, payment.paidAmount ?? payment.amount, "Rent payment", `₦${Number(payment.paidAmount ?? payment.amount).toLocaleString("en-NG")} for unit ${unit.unitNumber}, ${property?.name}`, payment.id);
+        await askForCheck(req.user.id, unit.propertyId, payment.paidAmount ?? payment.amount, "Rent payment", `₦${Number(payment.paidAmount ?? payment.amount).toLocaleString("en-NG")} for ${unitName(unit.unitNumber)}, ${property?.name}`, payment.id);
       } else if (payment.status === "completed") {
         await notifyTenantOfPayment(payment);
       }

@@ -33,7 +33,7 @@ export function FinancePage({ title, subtitle, current, action, children }: { ti
   return (
     <div className="app-container">
       <Header title={title} subtitle={subtitle} showBack action={action} />
-      <Page className="max-w-5xl print:p-0">{payments && <PaymentTabs />}<div>{children}</div></Page>
+      <Page>{payments && <PaymentTabs />}<div>{children}</div></Page>
     </div>
   );
 }

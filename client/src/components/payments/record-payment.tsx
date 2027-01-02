@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { useAccess } from "@/hooks/use-auth";
 import { money, showDate, showMonth, thisMonth, words } from "@/lib/format";
 import { canRecord, stillOwed, useRent, useTenants, type RentRow } from "@/lib/records";
+import { unitName } from "@shared/places";
 
 const METHODS = ["bank_transfer", "cash", "other"];
 
@@ -41,7 +42,7 @@ export function RecordPayment({ target, tenantId, onClose }: { target: RentRow |
   } });
 
   const owed = row ? stillOwed(row) : 0;
-  const who = row?.tenantName ?? tenant?.name ?? "", place = row ? `${row.propertyName}, unit ${row.unitNumber}` : tenant ? `${tenant.propertyName}, unit ${tenant.unitNumber}` : "", period = row?.period ?? month;
+  const who = row?.tenantName ?? tenant?.name ?? "", place = row ? `${row.propertyName}, ${unitName(row.unitNumber)}` : tenant ? `${tenant.propertyName}, ${unitName(tenant.unitNumber)}` : "", period = row?.period ?? month;
   const value = Number(amount), left = owed - value;
   const errors = {
     who: !row && !tenant && (other ? "Choose who paid." : "Choose the rent that was paid."),
@@ -66,14 +67,14 @@ export function RecordPayment({ target, tenantId, onClose }: { target: RentRow |
           <Field label="Which rent was paid?" error={tried && errors.who} hint={!choices.length && "No rent is waiting to be paid."}>{(props) => (
             <select {...props} className={selectClass} value={key} onChange={(event) => pick(choices.find((item) => item.key === event.target.value))}>
               <option value="">Choose a tenant and month</option>
-              {choices.map((item) => <option key={item.key} value={item.key}>{item.tenantName}, unit {item.unitNumber} · {showMonth(item.period)} · {money(stillOwed(item))}</option>)}
+              {choices.map((item) => <option key={item.key} value={item.key}>{item.tenantName}, {unitName(item.unitNumber)} · {showMonth(item.period)} · {money(stillOwed(item))}</option>)}
             </select>)}</Field>
         </Loaded>}
         {other && <>
           <Field label="Who paid?" error={tried && errors.who}>{(props) => (
             <select {...props} className={selectClass} value={person} onChange={(event) => { setPerson(event.target.value); setAmount(String(Number(tenants.data?.find((item) => item.id === event.target.value)?.rentAmount ?? 0) || "")); }}>
               <option value="">Choose a tenant</option>
-              {tenants.data?.filter((item) => item.unitId).map((item) => <option key={item.id} value={item.id}>{item.name}, {item.propertyName}, unit {item.unitNumber}</option>)}
+              {tenants.data?.filter((item) => item.unitId).map((item) => <option key={item.id} value={item.id}>{item.name}, {item.propertyName}, {unitName(item.unitNumber)}</option>)}
             </select>)}</Field>
           <Field label="Rent for" error={tried && errors.month}>{(props) => <Input {...props} type="month" value={month} onChange={(event) => setMonth(event.target.value)} />}</Field>
         </>}
@@ -85,7 +86,7 @@ export function RecordPayment({ target, tenantId, onClose }: { target: RentRow |
         <Field label="Reference" optional hint="For example, the bank transfer reference.">{(props) => <Input {...props} value={reference} onChange={(event) => setReference(event.target.value)} />}</Field>
       </form>}
       {step === "check" && <div className="space-y-4">
-        <p className="text-center font-display text-[28px] font-semibold tabular-nums">{money(amount)}</p>
+        <p className="text-center text-[28px] font-bold tabular-nums">{money(amount)}</p>
         <Facts items={[["From", who], ["For", place], ["Rent due", row ? showDate(row.dueDate) : showMonth(period)], ["Method", words(method)], !!reference && ["Reference", reference], !!row && ["Left to pay after this", money(Math.max(0, left))]]} />
         <SaveError error={save.error} />
       </div>}

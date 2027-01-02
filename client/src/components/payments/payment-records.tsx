@@ -9,6 +9,7 @@ import { useAccess, useAuth } from "@/hooks/use-auth";
 import { money, showDate, showMonth, words } from "@/lib/format";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useRent, useTenants, type PaymentRow } from "@/lib/records";
+import { unitName } from "@shared/places";
 
 const received = (row: PaymentRow) => row.paidAmount ?? row.amount;
 const stateOf = (row: PaymentRow) => row.reversedAt ? { label: "Reversed", tone: "bad" as const } : { completed: { label: "Paid", tone: "good" as const }, pending: { label: "To check", tone: "due" as const }, failed: { label: "Not received", tone: "bad" as const } }[row.status];
@@ -17,8 +18,8 @@ const stateOf = (row: PaymentRow) => row.reversedAt ? { label: "Reversed", tone:
 export function usePaymentNames() {
   const tenants = useTenants(), rent = useRent();
   const names = new Map<string, string>(), places = new Map<string, { place: string; propertyId: string }>();
-  for (const row of tenants.data ?? []) { names.set(row.id, row.name); if (row.unitId) places.set(row.unitId, { place: `${row.propertyName}, unit ${row.unitNumber}`, propertyId: row.propertyId! }); }
-  for (const row of rent.data ?? []) { names.set(row.tenantId, row.tenantName); places.set(row.unitId, { place: `${row.propertyName}, unit ${row.unitNumber}`, propertyId: row.propertyId }); }
+  for (const row of tenants.data ?? []) { names.set(row.id, row.name); if (row.unitId) places.set(row.unitId, { place: `${row.propertyName}, ${unitName(row.unitNumber)}`, propertyId: row.propertyId! }); }
+  for (const row of rent.data ?? []) { names.set(row.tenantId, row.tenantName); places.set(row.unitId, { place: `${row.propertyName}, ${unitName(row.unitNumber)}`, propertyId: row.propertyId }); }
   return { nameOf: (row: PaymentRow) => names.get(row.tenantId) ?? "A past tenant", placeOf: (row: PaymentRow) => places.get(row.unitId)?.place ?? "", propertyOf: (row: PaymentRow) => places.get(row.unitId)?.propertyId };
 }
 

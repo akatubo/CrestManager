@@ -1,5 +1,6 @@
 import { nairaText } from "./hotel.js";
 import { addDays, addMonths, frequencyLabel, type Instalment, type RentFrequency } from "./rent.js";
+import { unitName } from "./places.js";
 
 export const REMIND_DAYS = [90, 60, 30] as const;
 /** How close to the end a lease is listed as ending soon. */
@@ -44,7 +45,7 @@ export function renewalDocument(input: {
     title: "Tenancy renewal agreement",
     sections: [
       { heading: "Who this is between", lines: [`Landlord: ${input.landlord}`, `Tenant: ${input.tenant}`, ...(input.manager ? [`Property manager: ${input.manager}`] : [])] },
-      { heading: "The property", lines: [`Unit ${input.unit}, ${input.property}, ${input.address}`] },
+      { heading: "The property", lines: [`${unitName(input.unit, true)}, ${input.property}, ${input.address}`] },
       { heading: "The new term", lines: [`The current tenancy ends on ${longDate(input.previousEnd)}. It is renewed from ${longDate(input.startDate)} to ${longDate(input.endDate)}.`] },
       { heading: "Rent", lines: [rent, ...input.instalments.map((row) => `${nairaText(row.amount)} due on ${longDate(row.dueDate)}`)] },
       ...(Number(input.depositAmount) > 0 ? [{ heading: "Deposit", lines: [`The refundable deposit is ${nairaText(input.depositAmount!)}. Anything already paid towards it under the current tenancy counts.`] }] : []),

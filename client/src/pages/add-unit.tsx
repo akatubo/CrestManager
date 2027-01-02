@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import { showFirstProblem } from "@/lib/forms";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useProperties } from "@/lib/records";
+import { unitName } from "@shared/places";
 
 const LET_AS: Record<string, string> = { hotel: "hotel", shortlet_apartment: "shortlet" };
 
@@ -22,7 +23,7 @@ export default function AddUnit() {
   const rentalType = value.rentalType || LET_AS[property?.propertyType ?? ""] || "tenancy";
   const save = useMutation({
     mutationFn: () => apiRequest("POST", `/api/properties/${property!.id}/units`, { ...value, propertyId: property!.id, rentalType, unitNumber: value.unitNumber.trim(), floor: value.floor.trim() }),
-    onSuccess: () => { queryClient.invalidateQueries(); toast({ title: `Unit ${value.unitNumber.trim()} added` }); go(`/properties/${property!.id}`, { replace: true }); },
+    onSuccess: () => { queryClient.invalidateQueries(); toast({ title: `${unitName(value.unitNumber.trim(), true)} added` }); go(`/properties/${property!.id}`, { replace: true }); },
   });
   const ready = !!property && !!value.unitNumber.trim() && Number(value.rentAmount) > 0;
   return (

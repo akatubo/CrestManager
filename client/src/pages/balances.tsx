@@ -66,7 +66,7 @@ export default function Balances() {
             return <li key={row.counterpartyId} className="space-y-3 p-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">{row.managerOwes === null ? <><p className="break-words font-semibold">{row.name}</p><p className="text-sm text-muted-foreground">You don't see this balance, because it covers fees or other properties.</p></>
-                  : <><p className="break-words text-sm text-muted-foreground">{who(row, owed)}</p><p className="font-display text-[22px] font-semibold tabular-nums">{owed ? money(Math.abs(owed)) : "Nothing owed"}</p></>}</div>
+                  : <><p className="break-words text-sm text-muted-foreground">{who(row, owed)}</p><p className="text-[22px] font-bold tabular-nums">{owed ? money(Math.abs(owed)) : "Nothing owed"}</p></>}</div>
                 <div className="flex flex-wrap gap-2">
                   {owner && <Button size="sm" variant="outline" aria-label={`Record a payment with ${row.name}`} onClick={() => setDraft({ counterpartyId: row.counterpartyId, name: row.name, paidBy: owed >= 0 ? me : me === "manager" ? "landlord" : "manager", amount: owed ? String(Math.abs(owed)) : "", paidOn: lagosDate(), reference: "" })}>Record a payment</Button>}
                   <Button asChild size="sm" variant="ghost"><Link href={`/statement?with=${row.counterpartyId}`} aria-label={`Statement for ${row.name}`}>Statement</Link></Button>

@@ -32,8 +32,12 @@ export { Ban as CancelledIcon };
 // Page pieces
 // ------------------------------------------------------------
 
+/** The header uses this too, so a page's title always lines up with what is under it. */
+export const pageWidth = "mx-auto w-full max-w-[1240px] px-4 md:px-6 lg:px-8";
+
+/** `className` can narrow what is inside, such as a form. It stays lined up on the left. */
 export const Page = ({ children, className }: { children: ReactNode; className?: string }) =>
-  <main className={cn("mx-auto w-full max-w-6xl space-y-6 px-4 py-4 pb-nav md:px-6 lg:px-8 lg:py-6", className)}>{children}</main>;
+  <main className={cn(pageWidth, "py-5 pb-nav lg:pt-2 print:p-0")}><div className={cn("space-y-6", className)}>{children}</div></main>;
 
 /** A titled white panel. Rows inside it are divided by lines, not boxes. */
 export function Section({ title, note, action, children, className, flush }: { title?: ReactNode; note?: ReactNode; action?: ReactNode; children: ReactNode; className?: string; flush?: boolean }) {
@@ -41,7 +45,7 @@ export function Section({ title, note, action, children, className, flush }: { t
   return (
     <section aria-labelledby={title ? id : undefined} className={cn("min-w-0 overflow-hidden rounded-xl border bg-card", className)}>
       {title && <div className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b px-4 py-2.5">
-        <div className="min-w-0"><h2 id={id} className="text-base font-semibold">{title}</h2>{note && <p className="text-sm text-muted-foreground">{note}</p>}</div>
+        <div className="min-w-0"><h2 id={id} className="text-[17px] leading-snug">{title}</h2>{note && <p className="text-sm text-muted-foreground">{note}</p>}</div>
         {action}
       </div>}
       {flush ? children : <div className="p-4">{children}</div>}
@@ -225,7 +229,7 @@ export function Panel({ open, onClose, title, description, children, footer, cla
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent side="bottom" {...focus} {...(description ? {} : { "aria-describedby": undefined })}
         className={cn("flex max-h-[92dvh] flex-col gap-0 rounded-t-2xl bg-card p-0 [&>button]:right-2 [&>button]:top-2 [&>button]:grid [&>button]:h-11 [&>button]:w-11 [&>button]:place-items-center sm:inset-y-0 sm:left-auto sm:right-0 sm:h-full sm:max-h-none sm:w-[440px] sm:rounded-l-2xl sm:rounded-tr-none sm:border-l sm:border-t-0 sm:data-[state=closed]:slide-out-to-right sm:data-[state=open]:slide-in-from-right", className)}>
-        <div className="border-b py-4 pl-5 pr-14"><SheetTitle className="font-display text-lg font-semibold">{title}</SheetTitle>{description && <SheetDescription className="mt-0.5 text-sm text-muted-foreground">{description}</SheetDescription>}</div>
+        <div className="border-b py-4 pl-5 pr-14"><SheetTitle className="text-lg font-bold">{title}</SheetTitle>{description && <SheetDescription className="mt-0.5 text-sm text-muted-foreground">{description}</SheetDescription>}</div>
         <div className="min-h-0 flex-1 overflow-y-auto p-5">{children}</div>
         {footer && <div className="flex flex-wrap gap-2 border-t p-4 pb-[max(1rem,env(safe-area-inset-bottom))] print:hidden [&>*]:flex-1">{footer}</div>}
       </SheetContent>
@@ -260,7 +264,7 @@ export function Confirm({ question, pending, error, onClose, run }: { question: 
     <AlertDialog open={!!question} onOpenChange={(next) => !next && !pending && onClose()}>
       <AlertDialogContent {...focus} className="max-h-[92dvh] w-[calc(100%-2rem)] max-w-md overflow-y-auto rounded-xl bg-card p-5">
         {shown && <form onSubmit={submit} className="space-y-4">
-          <div><AlertDialogTitle className="font-display text-lg font-semibold">{shown.title}</AlertDialogTitle>
+          <div><AlertDialogTitle className="text-lg font-bold">{shown.title}</AlertDialogTitle>
             <AlertDialogDescription className={shown.body ? "mt-1 text-sm text-muted-foreground" : "sr-only"}>{shown.body ?? "Check the details, then confirm or go back."}</AlertDialogDescription></div>
           {shown.facts && <Facts items={shown.facts} className="rounded-lg bg-slate-100 px-3" />}
           {shown.reason && <Field label={shown.reason.label} optional={shown.reason.optional} hint={shown.reason.hint} error={tried && missing && `Write a few words to explain${shown.reason.min ? `, at least ${shown.reason.min} characters` : ""}.`}>{(props) => <Textarea {...props} maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} />}</Field>}

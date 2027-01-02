@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { money, showDate, showTime } from "@/lib/format";
 import { showFirstProblem } from "@/lib/forms";
 import { isOpenRepair, PRIORITY, REPAIR_STATUS, type Job } from "@/lib/records";
+import { unitName } from "@shared/places";
 
 /** Opens the phone's map app, or Google Maps in a browser. Only the address is passed on. */
 export const Directions = ({ address, name }: { address: string; name: string }) => (
@@ -39,7 +40,7 @@ export function MaintenanceCard({ request: row }: { request: Job }) {
   return (
     <article className="space-y-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap gap-2">{open && <Status tone={PRIORITY[row.priority].tone}>{PRIORITY[row.priority].label}</Status>}<Status tone={REPAIR_STATUS[row.status].tone}>{REPAIR_STATUS[row.status].label}</Status></div>
-      <div><h3 className="break-words font-semibold">{row.title}</h3><p className="text-sm text-muted-foreground">{row.propertyName}, unit {row.unitNumber}</p><p className="mt-2 break-words text-sm">{row.description}</p></div>
+      <div><h3 className="break-words font-semibold">{row.title}</h3><p className="text-sm text-muted-foreground">{row.propertyName}, {unitName(row.unitNumber)}</p><p className="mt-2 break-words text-sm">{row.description}</p></div>
       <Facts className="border-t" items={[["Address", row.propertyAddress], !!row.location && ["Where", row.location], ["Reported", showDate(row.createdAt)], open && !!row.scheduledDate && ["Planned", showTime(row.scheduledDate)], !open && ["Finished", showDate(row.completedAt ?? row.closedAt ?? row.createdAt)],
         !!row.estimatedCost && ["Estimate", money(row.estimatedCost)], !!row.actualCost && ["Cost", money(row.actualCost)]]} />
       {row.completionNotes && <p className="break-words text-sm"><span className="font-semibold">What was done:</span> {row.completionNotes}</p>}
@@ -51,7 +52,7 @@ export function MaintenanceCard({ request: row }: { request: Job }) {
         {row.status === "in_progress" && <Button aria-label={`Finish job: ${row.title}`} onClick={() => setFinishing(true)}>Finish job</Button>}
         <Directions address={row.propertyAddress} name={row.propertyName} />
       </div>}
-      <Panel open={finishing} onClose={() => setFinishing(false)} title={`Finish: ${row.title}`} description={`${row.propertyName}, unit ${row.unitNumber}`}>{finishing && <Finish job={row} done={() => setFinishing(false)} />}</Panel>
+      <Panel open={finishing} onClose={() => setFinishing(false)} title={`Finish: ${row.title}`} description={`${row.propertyName}, ${unitName(row.unitNumber)}`}>{finishing && <Finish job={row} done={() => setFinishing(false)} />}</Panel>
     </article>
   );
 }

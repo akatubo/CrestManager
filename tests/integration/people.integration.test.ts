@@ -7,6 +7,7 @@ import { createApp } from "../../server/index";
 import { sendRentReminders } from "../../server/reminders";
 import { codeFor } from "../../server/two-factor";
 import { addDays, lagosDate } from "../../shared/rent";
+import { areaOf, placeOf, shortUnit, STATES, unitName } from "../../shared/places";
 import { ROLE_DEFAULTS } from "../../shared/team";
 import { leases, maintenanceRequests, notifications, properties, propertyLeads, propertyStaffAssignments, rentInstalments, teamAssignments, teamMembers, twoFactor, units, users, type User } from "../../shared/schema";
 
@@ -219,4 +220,72 @@ describe("two-step sign-in", () => {
     await officer.post("/api/two-factor/setup").send({ password: PASSWORD }).expect(200);
     expect((await db.select().from(twoFactor)).map((row) => row.userId)).toEqual(["officer"]);
   });
+});
+
+describe("property details", () => {
+  const details = {
+    name: " Palm Court ", address: "14 Awolowo Avenue", region: "Bodija", city: "Ibadan", state: "Oyo", landmark: "", buildingType: "flats", floors: "4", yearBuilt: "2016",
+    facilities: ["generator", "gated", "gated"], caretakerName: "Sunday", caretakerPhone: "0803 000 0099", description: "",
+  };
+  const invite = { ownerEmail: email("newcomer"), ownerName: "New Owner", ownerPhone: "0803 000 0001" };
+
+  it("keeps everything entered, and the phone number of a new owner", async () => {
+    const boss = await signIn("boss");
+    const { body } = await boss.post("/api/properties").send({ ...details, ...invite }).expect(201);
+    const saved = (await boss.get(`/api/properties/${body.id}`).expect(200)).body;
+    expect(saved).toMatchObject({ name: "Palm Court", city: "Ibadan", state: "Oyo", region: "Bodija", landmark: null, buildingType: "flats", floors: 4, yearBuilt: 2016, facilities: ["generator", "gated"], caretakerPhone: "0803 000 0099", description: null });
+    expect((await boss.get(`/api/properties/${body.id}/owner`).expect(200)).body).toEqual({ id: saved.ownerId, name: "New Owner", email: email("newcomer"), phone: "0803 000 0001" });
+  });
+
+  it("needs a state and a town, refuses anything not on the lists, and invites nobody by mistake", async () => {
+    const boss = await signIn("boss");
+    for (const wrong of [{ state: "" }, { state: "Ghana" }, { city: " " }, { address: "" }, { name: "" }, { floors: "0" }, { floors: "2.5" }, { yearBuilt: "16" }, { buildingType: "castle" }, { facilities: ["pool"] }, { caretakerPhone: "abc" }, { ownerPhone: "12" }]) {
+      await boss.post("/api/properties").send({ ...details, ...invite, ...wrong }).expect(400);
+    }
+    expect(await db.select().from(users).where(eq(users.email, invite.ownerEmail))).toEqual([]);
+    expect(sendMock).not.toHaveBeenCalled();
+    // The area is the one part of the address that can be left out.
+    await boss.post("/api/properties").send({ ...details, ...invite, region: undefined }).expect(201);
+  });
+
+  it("changes only what is sent, and can clear what is optional", async () => {
+    const landlord = await signIn("landlord");
+    await landlord.patch("/api/properties/mine").send({ state: "Lagos", city: "Ikeja", floors: "3", facilities: ["lift"] }).expect(200);
+    const { body } = await landlord.patch("/api/properties/mine").send({ floors: "", landmark: "Near the market" }).expect(200);
+    expect(body).toMatchObject({ name: "House mine", region: "Lagos", city: "Ikeja", state: "Lagos", floors: null, facilities: ["lift"], landmark: "Near the market" });
+    await landlord.patch("/api/properties/mine").send({ state: "" }).expect(400);
+    await landlord.patch("/api/properties/mine").send({ city: "" }).expect(400);
+  });
+
+  it("lets a manager add an owner's missing phone number but never replace one", async () => {
+    const boss = await signIn("boss"), phone = async () => (await boss.get("/api/properties/mine/owner").expect(200)).body.phone;
+    await boss.patch("/api/properties/mine").send({ ownerPhone: "0803 000 0002" }).expect(200);
+    expect(await phone()).toBe("0803 000 0002");
+    await boss.patch("/api/properties/mine").send({ ownerPhone: "0803 000 0003" }).expect(200);
+    expect(await phone()).toBe("0803 000 0002");
+  });
+
+  it("shows the owner's contact details to the company and its allowed staff only", async () => {
+    await (await signIn("living")).get("/api/properties/mine/owner").expect(403);
+    await (await signIn("rival")).get("/api/properties/mine/owner").expect(404);
+    const officer = await signIn("officer");
+    await officer.get("/api/properties/other/owner").expect(200);
+    expect((await officer.get("/api/properties/mine/owner")).status).toBeGreaterThanOrEqual(403);
+    await db.update(teamMembers).set({ permissions: { ...ROLE_DEFAULTS.officer.permissions, message_landlords: false } });
+    await officer.get("/api/properties/other/owner").expect(403);
+    const [home] = (await (await signIn("living")).get("/api/properties").expect(200)).body;
+    expect(JSON.stringify(home)).not.toContain(email("landlord"));
+  });
+});
+
+describe("how places and units are written", () => {
+  it("never repeats itself", () => {
+    expect(placeOf({ address: "14 Awolowo Avenue", region: "Bodija", city: "Ibadan", state: "Oyo" })).toBe("14 Awolowo Avenue, Bodija, Ibadan, Oyo");
+    expect(placeOf({ address: "15 Adeola Odeku Street, Victoria Island, Lagos", region: "Lagos", city: null, state: null })).toBe("15 Adeola Odeku Street, Victoria Island, Lagos");
+    expect(placeOf({ address: "1 Palm Road", region: "", city: "Lagos", state: "Lagos" })).toBe("1 Palm Road, Lagos");
+    expect(areaOf({ region: "Bodija", city: "Ibadan", state: "Oyo" })).toBe("Bodija, Ibadan");
+    expect(areaOf({ region: "", city: "Ibadan", state: "Oyo" })).toBe("Ibadan, Oyo");
+    expect([unitName("4"), unitName("A1", true), unitName("Flat 2"), unitName("flats-3"), shortUnit("Flat 2"), shortUnit("B4")]).toEqual(["unit 4", "Unit A1", "Flat 2", "unit flats-3", "2", "B4"]);
+  });
+  it("covers every state and the capital", () => expect(STATES).toHaveLength(37));
 });

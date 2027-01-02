@@ -10,6 +10,7 @@ import {
 import { managedBy, manages } from "./team-context.js";
 import { addDays, lagosDate, type Instalment } from "../shared/rent.js";
 import { daysUntil, longDate, REMIND_DAYS, renewalDocument, type RenewalDocument } from "../shared/renewal.js";
+import { placeOf, unitName } from "../shared/places.js";
 
 const OPEN = ["pending", "approved"] as const;
 const CURRENT = ["active", "notice_given"] as const;
@@ -78,7 +79,7 @@ export async function propose(user: User, leaseId: string, input: RenewalInput) 
     if (input.endDate < lagosDate()) throw new FinanceError(400, "The new term must end in the future");
     const terms = rentTerms(input, { startDate: midnight(startDate), endDate: midnight(input.endDate), rentAmount: input.rentAmount });
     const document = JSON.stringify(renewalDocument({
-      landlord: place.landlordName, tenant: place.tenantName, manager: place.managerName, unit: place.unitNumber, property: property.name, address: property.address,
+      landlord: place.landlordName, tenant: place.tenantName, manager: place.managerName, unit: place.unitNumber, property: property.name, address: placeOf(property),
       previousEnd, startDate, endDate: input.endDate, ...terms, depositAmount: input.depositAmount, extraTerms: input.extraTerms,
     }));
     const [renewal] = await tx.insert(leaseRenewals).values({
@@ -206,7 +207,7 @@ export async function listForProperties(user: User) {
       return {
         ...names(place), startDate: lagosDate(place.lease.startDate), endDate, daysLeft: daysUntil(today, endDate), ending: place.lease.status === "notice_given",
         rentAmount: place.lease.rentAmount, rentFrequency: place.lease.rentFrequency, depositAmount: place.lease.depositAmount,
-        landlordName: place.landlordName, managerName: place.managerName, address: place.property.address,
+        landlordName: place.landlordName, managerName: place.managerName, address: placeOf(place.property),
         renewal: latest && latest.status !== "started" ? summary(latest, signatures) : null,
       };
     }),
@@ -289,7 +290,7 @@ export async function claimEnding(today = lagosDate()) {
     // Earlier ones are claimed too, so a lease added late gets one reminder, not three.
     const claimed = await db.insert(rentReminders).values(reached.map((days) => ({ key: `renewal:${place.lease.id}:${endDate}:${days}` }))).onConflictDoNothing().returning();
     if (!claimed.some((row) => row.key.endsWith(`:${reached[reached.length - 1]}`))) continue;
-    found.push({ place, message: `${place.tenantName}, unit ${place.unitNumber}, ${place.property.name}: ends ${left === 0 ? "today" : `in ${left} day${left === 1 ? "" : "s"}, on ${longDate(endDate)}`}` });
+    found.push({ place, message: `${place.tenantName}, ${unitName(place.unitNumber)}, ${place.property.name}: ends ${left === 0 ? "today" : `in ${left} day${left === 1 ? "" : "s"}, on ${longDate(endDate)}`}` });
   }
   return found;
 }

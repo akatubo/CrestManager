@@ -79,3 +79,9 @@ export const PRIORITY: Record<MaintenanceRequest["priority"], { label: string; t
 export const REPAIR_STATUS: Record<MaintenanceRequest["status"], { label: string; tone: Tone }> = {
   open: { label: "New", tone: "due" }, scheduled: { label: "Scheduled", tone: "info" }, in_progress: { label: "In progress", tone: "info" }, completed: { label: "Done", tone: "good" }, closed: { label: "Closed", tone: "quiet" },
 };
+/** Overdue rents put together by lease, the longest overdue first. */
+export const overdueByLease = (rows: RentRow[]) => {
+  const leases = new Map<string, RentRow[]>();
+  for (const row of rows.filter((item) => rentState(item).id === "overdue").sort((a, b) => a.dueDate.localeCompare(b.dueDate))) leases.set(row.leaseId, [...(leases.get(row.leaseId) ?? []), row]);
+  return Array.from(leases.values());
+};

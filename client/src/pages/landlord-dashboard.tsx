@@ -1,53 +1,79 @@
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Building2, FilePen, ReceiptText, ShieldCheck, Wallet, Wrench } from "lucide-react";
+import { Building2, DoorOpen, FilePen, ReceiptText, ShieldCheck, Wallet, Wrench } from "lucide-react";
 import { Activity } from "@/components/app/activity";
-import { Glance, Item, Part, SHOWN } from "@/components/app/attention";
-import { Empty, LinkRow, Loaded, LoadError, Page, RowsLoading, Section, TextLink } from "@/components/app/ui";
+import { Block, FactStrip, Figure, isLet, MAX_BOARDS, MonthRent, Tasks, TasksLoading, UnitMap, useBoards, type Kind } from "@/components/app/overview";
+import { RentTrend } from "@/components/app/trend";
+import { Empty, Loaded, LoadError, Page, Section, TextLink } from "@/components/app/ui";
 import { Updated } from "@/components/app/updated";
 import { Header } from "@/components/layout/header";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { count, daysSince, money, showDate } from "@/lib/format";
-import { isOpenRepair, rentState, stillOwed, total, useProperties, useRent, useRepairs } from "@/lib/records";
+import { count, daysSince, money, showDate, showMonth, thisMonth } from "@/lib/format";
+import { isOpenRepair, overdueByLease, stillOwed, total, useProperties, useRent, useRepairs } from "@/lib/records";
 import type { RenewalList } from "@/pages/renewals";
+import { unitName } from "@shared/places";
 import type { Expense, FinancialSummary } from "@shared/schema";
 
+const SOON = 90;
+
 export default function LandlordDashboard() {
-  const { user } = useAuth();
+  const { user } = useAuth(), [month, setMonth] = useState(thisMonth());
   const properties = useProperties(), rent = useRent(), repairs = useRepairs();
   const summary = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"] }), expenses = useQuery<Expense[]>({ queryKey: ["/api/expenses"] }), renewals = useQuery<RenewalList>({ queryKey: ["/api/renewals"] });
-  const nameOf = (id: string) => properties.data?.find((row) => row.id === id)?.name ?? "";
+  const places = properties.data ?? [], figures = summary.data, nameOf = (id: string) => places.find((row) => row.id === id)?.name ?? "";
   const costs = (repairs.data ?? []).filter((row) => (row.status === "open" || row.status === "scheduled") && Number(row.estimatedCost ?? 0) > Number(row.approvedCost ?? 0));
   const spending = (expenses.data ?? []).filter((row) => row.status === "pending" && !row.isDemo), leases = (renewals.data?.leases ?? []).filter((row) => row.renewal?.status === "pending");
-  const overdue = (rent.data ?? []).filter((row) => rentState(row).id === "overdue"), open = (repairs.data ?? []).filter(isOpenRepair), behind = Array.from(new Set(overdue.map((row) => row.leaseId)), (lease) => overdue.filter((row) => row.leaseId === lease).sort((a, b) => a.dueDate.localeCompare(b.dueDate))), urgent = open.filter((row) => row.priority === "high").length;
-  const figures = summary.data, asks = [repairs, expenses, renewals], broken = asks.filter((query) => query.isError), nothing = !costs.length && !spending.length && !leases.length;
-  const units = figures?.occupancy?.totalUnits ?? 0, occupied = figures?.occupancy?.occupiedUnits ?? 0;
-  const review = (href: string, label: string) => <Button asChild size="sm" variant="outline"><Link href={href} aria-label={label}>Review</Link></Button>;
+  const debts = overdueByLease(rent.data ?? []), owing = total(debts.flat(), stillOwed), debtors = new Set(debts.map(([row]) => row.tenantId)).size;
+  const open = (repairs.data ?? []).filter(isOpenRepair), urgent = open.filter((row) => row.priority === "high").length;
+  const ending = (renewals.data?.leases ?? []).filter((row) => row.daysLeft <= SOON && !row.ending && !["pending", "approved"].includes(row.renewal?.status ?? ""));
+  const boards = useBoards({ properties: places, rent: rent.data, repairs: repairs.data, ending });
+  const all = places.length <= MAX_BOARDS, units = boards.flatMap((board) => board.units), held = units.filter((unit) => unit.look === "held").length;
+  const unitTotal = all ? units.length : figures?.occupancy?.totalUnits ?? 0, letTotal = all ? units.filter(isLet).length : figures?.occupancy?.occupiedUnits ?? 0, counted = all ? !boards.some((board) => board.loading || board.failed) && !!properties.data : !!figures;
+
+  const where = (row: { propertyName: string; unitNumber: string }) => `${row.propertyName}, ${unitName(row.unitNumber)}`, review = { label: "Review", short: "Review" };
+  const kinds: Kind[] = [
+    { all: "repair costs", href: "/maintenance", tasks: costs.map((row) => ({ key: row.id, icon: Wrench, urgent: row.priority === "high", title: `${row.title}: ${money(row.estimatedCost)}`, detail: `${nameOf(row.propertyId)}. Work can't start until you approve.`, ...review, about: `Review the cost of ${row.title}`, go: `/maintenance/${row.id}` })) },
+    { all: "expenses", href: "/financials?show=expenses", tasks: spending.map((row) => ({ key: row.id, icon: ReceiptText, title: `${row.description}: ${money(row.amount)}`, detail: `${nameOf(row.propertyId)}. ${showDate(row.expenseDate)}`, ...review, about: `Review ${row.description}`, go: "/financials?show=expenses" })) },
+    { all: "renewals", href: "/renewals", tasks: leases.map((row) => ({ key: row.leaseId, icon: FilePen, title: `Renew ${row.tenantName} at ${money(row.renewal!.rentAmount)}`, detail: `${where(row)}. Lease ends ${showDate(row.endDate)}`, ...review, about: `Review ${row.tenantName}'s renewal`, go: `/renewals/${row.renewal!.id}` })) },
+  ];
+  const decisions = costs.length + spending.length + leases.length, asks = [repairs, expenses, renewals], broken = asks.filter((query) => query.isError);
+  const behind: Kind = { all: "who owe rent", href: "/rent-schedule", tasks: debts.map((rows) => ({ key: rows[0].leaseId, icon: Wallet, urgent: true, title: `${rows[0].tenantName} owes ${money(total(rows, stillOwed))}`, detail: `${where(rows[0])}. ${count(daysSince(rows[0].dueDate), "day")} late`, label: "View tenant", short: "View", about: `View ${rows[0].tenantName}`, go: `/tenants/${rows[0].tenantId}` })) };
+  const trend = (className: string) => rent.data && <RentTrend rows={rent.data} month={month} className={className} />;
   return (
     <div className="app-container">
-      <Header title="Overview" subtitle={user?.name} />
-      <Page>{properties.data?.length === 0 ? <Section flush><Empty icon={Building2} title="Add your first property" action={<Button asChild><Link href="/add-property">Add property</Link></Button>}>Then invite the manager who looks after it.</Empty></Section> : <>
-        <Updated className="-my-2 justify-end" />
-        <Glance items={[
-          { label: "Income this month", value: figures ? money(figures.totals.collectedRent) : "—", note: figures ? `${money(figures.totals.netOperatingIncome)} after costs` : "Not loaded", tone: "info", href: "/landlord/reports" },
-          { label: "Overdue rent", value: rent.data ? money(total(overdue, stillOwed)) : "—", note: rent.data ? (overdue.length ? count(new Set(overdue.map((row) => row.tenantId)).size, "tenant") : "Nobody owes") : "Not loaded", tone: overdue.length ? "bad" : rent.data ? "good" : "quiet", href: "/rent-schedule" },
-          { label: "Open repairs", value: repairs.data ? String(open.length) : "—", note: repairs.data ? (urgent ? `${urgent} urgent` : "None urgent") : "Not loaded", tone: urgent ? "bad" : open.length ? "due" : repairs.data ? "good" : "quiet", href: "/maintenance" },
-          { label: "Empty units", value: figures ? String(units - occupied) : "—", note: figures ? `of ${count(units, "unit")}` : "Not loaded", tone: "quiet", href: "/properties" },
+      <Header title="Overview" subtitle={user?.name} action={<Updated className="hidden lg:flex" />} />
+      <Page className="space-y-7">{properties.data?.length === 0 ? <Section flush><Empty icon={Building2} title="Add your first property" action={<Button asChild><Link href="/add-property">Add property</Link></Button>}>Then invite the manager who looks after it.</Empty></Section> : <>
+        <Updated className="-my-2 justify-end lg:hidden" />
+        <div className="grid gap-x-11 gap-y-6 md:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
+          <div className="flex min-w-0 flex-col justify-between gap-5">
+            {summary.isError ? <LoadError queries={[summary]} what="your income" /> : <Figure label={`Received in ${showMonth(thisMonth()).split(" ")[0]}`} amount={figures?.totals.collectedRent}>{money(figures?.totals.netOperatingIncome)} left after costs. <TextLink href="/landlord/reports" className="lg:!min-h-0">Full report</TextLink></Figure>}
+            {rent.isError ? <LoadError queries={[rent]} what="rent" /> : rent.data && <MonthRent month={month} onMonth={setMonth} rows={rent.data}>
+              <p className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 border-t pt-3">{owing ? <><span><span className="font-semibold text-red-700">{money(owing)} overdue</span> <span className="text-sm text-muted-foreground">from {count(debtors, "tenant")}</span></span><TextLink href="/rent-schedule" className="lg:!min-h-0">All rent</TextLink></> : <span className="text-muted-foreground">Nobody owes rent.</span>}</p>
+            </MonthRent>}
+          </div>
+          {trend("hidden md:flex")}
+        </div>
+
+        <FactStrip items={[
+          { icon: Wrench, number: repairs.data && open.length, one: "open repair", many: "open repairs", note: urgent ? `${urgent} urgent` : "None urgent", href: "/maintenance" },
+          { icon: FilePen, number: renewals.data && ending.length, one: "lease ending", many: "leases ending", note: `Within ${SOON} days`, href: "/renewals" },
+          { icon: DoorOpen, number: counted ? unitTotal - letTotal - (all ? held : 0) : undefined, one: "empty unit", many: "empty units", note: held ? `${held} held for ${held === 1 ? "an applicant" : "applicants"}` : `Of ${count(unitTotal, "unit")}`, href: "/properties" },
         ]} />
-        <Section title="Needs your decision" flush>
-          {broken.length > 0 && <div className="border-b"><LoadError queries={broken} what="everything waiting for you" /></div>}
-          {asks.some((query) => query.isLoading) ? <RowsLoading /> : nothing ? !broken.length && <Empty title="Nothing needs your decision">Repair costs, expenses and renewals your manager sends you show here.</Empty> : <>
-            {costs.length > 0 && <Part title="Repair costs to approve" number={costs.length} all="See all repairs" href="/maintenance">{costs.slice(0, SHOWN).map((row) => <Item key={row.id} icon={Wrench} tone={row.priority === "high" ? "bad" : "due"} title={row.title} detail={`${nameOf(row.propertyId)}. Work can't start until you approve.`} amount={money(row.estimatedCost)}>{review(`/maintenance/${row.id}`, `Review the cost of ${row.title}`)}</Item>)}</Part>}
-            {spending.length > 0 && <Part title="Expenses to approve" number={spending.length} all="See all expenses" href="/financials?show=expenses">{spending.slice(0, SHOWN).map((row) => <Item key={row.id} icon={ReceiptText} tone="due" title={row.description} detail={`${nameOf(row.propertyId)} · ${showDate(row.expenseDate)}`} amount={money(row.amount)}>{review("/financials?show=expenses", `Review ${row.description}`)}</Item>)}</Part>}
-            {leases.length > 0 && <Part title="Renewals to approve" number={leases.length} all="See all renewals" href="/renewals">{leases.slice(0, SHOWN).map((row) => <Item key={row.leaseId} icon={FilePen} tone="due" title={row.tenantName} detail={`${row.propertyName}, unit ${row.unitNumber} · lease ends ${showDate(row.endDate)}`} amount={money(row.renewal!.rentAmount)}>{review(`/renewals/${row.renewal!.id}`, `Review ${row.tenantName}'s renewal`)}</Item>)}</Part>}
-          </>}
-        </Section>
-        <div className="grid items-start gap-6 lg:grid-cols-2">
-          <Section title="Your properties" note={figures?.period.label} flush action={<TextLink href="/landlord/reports">Full report</TextLink>}><Loaded queries={[summary]} what="your properties">{figures?.properties.length ? <ul className="divide-y">{figures.properties.map((row) => <li key={row.propertyId}><LinkRow href={`/properties/${row.propertyId}`}><div className="flex items-center justify-between gap-4"><div className="min-w-0"><p className="break-words font-medium">{row.propertyName}</p><p className="text-sm tabular-nums text-muted-foreground">{row.totalUnits ? `${row.occupiedUnits} of ${row.totalUnits} let` : "No units"}</p></div><div className="text-right"><p className="font-semibold tabular-nums">{money(row.netOperatingIncome)}</p><p className="text-xs text-muted-foreground">after costs</p></div></div></LinkRow></li>)}</ul> : <Empty icon={Building2} title="Nothing to show yet" />}</Loaded></Section>
-          <div className="space-y-6">
-            {overdue.length > 0 && <Section title="Who is behind on rent" flush action={<TextLink href="/rent-schedule">All rent</TextLink>}><ul className="divide-y">{behind.slice(0, SHOWN).map((rows) => [rows[0], rows] as const).map(([row, rows]) => <Item key={row.key} icon={Wallet} tone="bad" title={row.tenantName} detail={`${row.propertyName}, unit ${row.unitNumber} · ${count(daysSince(row.dueDate), "day")} late`} amount={money(total(rows, stillOwed))}>{null}</Item>)}</ul></Section>}
-            <Section title="Recent activity" flush><Loaded queries={[summary]} what="recent activity">{figures?.recentActivity.length ? <Activity items={figures.recentActivity.slice(0, 6)} /> : <Empty title="Nothing recorded yet" />}</Loaded></Section>
+
+        <div className="grid items-start gap-x-11 gap-y-8 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
+          <div className="min-w-0 space-y-8">
+            <Block title="Needs your decision" note={decisions > 1 ? `${decisions} things` : undefined}>
+              {broken.length > 0 && <LoadError queries={broken} what="everything waiting for you" />}
+              {asks.some((query) => query.isLoading) ? <TasksLoading /> : decisions ? <Tasks kinds={kinds} /> : !broken.length && <Empty title="Nothing needs your decision">Repair costs, expenses and renewals your manager sends you show here.</Empty>}
+            </Block>
+            {debts.length > 0 && <Block title="Behind on rent" note={`${money(owing)} overdue`}><Tasks kinds={[behind]} /></Block>}
+          </div>
+          <div className="min-w-0 space-y-8">
+            <Block title="Your properties" note={counted && unitTotal > 0 ? `${letTotal} of ${unitTotal} units let` : undefined}><Loaded queries={[properties]} what="your properties"><UnitMap boards={boards} total={places.length} note={(property) => { const row = figures?.properties.find((item) => item.propertyId === property.id); return row && `${money(row.netOperatingIncome)} after costs`; }} /></Loaded></Block>
+            {trend("md:hidden")}
+            <Block title="Recent activity"><Loaded queries={[summary]} what="recent activity">{figures?.recentActivity.length ? <div className="[&_li]:px-0"><Activity items={figures.recentActivity.slice(0, 5)} /></div> : <Empty title="Nothing recorded yet" />}</Loaded></Block>
           </div>
         </div>
         <p className="text-sm"><Link href="/kyc-review" className="inline-flex min-h-11 items-center gap-2 font-semibold text-primary underline-offset-4 hover:underline"><ShieldCheck className="h-4 w-4" aria-hidden />Check people's ID</Link></p>

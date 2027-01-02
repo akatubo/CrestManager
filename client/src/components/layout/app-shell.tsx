@@ -29,16 +29,16 @@ function useCounts(): Counts {
 }
 
 const Badge = ({ number, kind, className }: { number: number; kind: keyof Counts; className?: string }) => number > 0 && (
-  <span className={cn("grid h-5 min-w-5 place-items-center rounded-full bg-amber-100 px-1.5 text-xs font-semibold tabular-nums text-amber-700", className)}>
+  <span className={cn("grid h-5 min-w-5 place-items-center rounded-full bg-amber-200 px-1.5 text-xs font-bold tabular-nums text-amber-950", className)}>
     {number > 99 ? "99+" : number}<span className="sr-only"> {BADGE_WORDS[kind]}</span>
   </span>
 );
 
-function MenuLink({ place, counts, path, narrow, onClick }: { place: Place; counts: Counts; path: string; narrow?: boolean; onClick?: () => void }) {
+function MenuLink({ place, counts, path, narrow, dark, onClick }: { place: Place; counts: Counts; path: string; narrow?: boolean; dark?: boolean; onClick?: () => void }) {
   const here = isAt(place, path), Icon = place.icon;
   const link = (
     <Link href={place.href} onClick={onClick} aria-current={here ? "page" : undefined}
-      className={cn("relative flex h-11 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors lg:h-10", narrow && "justify-center px-0", here ? "bg-brand-100 font-semibold text-brand-800" : "text-slate-700 hover:bg-slate-100")}>
+      className={cn("relative flex h-11 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors lg:h-10", narrow && "justify-center px-0", dark ? cn("focus-visible:outline-white", here ? "bg-primary font-semibold text-white" : "text-brand-100 hover:bg-white/10") : here ? "bg-brand-100 font-semibold text-brand-800" : "text-slate-700 hover:bg-slate-100")}>
       <Icon className="h-5 w-5 shrink-0" aria-hidden />
       <span className={narrow ? "sr-only" : "min-w-0 flex-1 truncate"}>{place.label}</span>
       {place.badge && <Badge number={counts[place.badge]} kind={place.badge} className={narrow ? "absolute right-0.5 top-0 h-4 min-w-4 px-1" : undefined} />}
@@ -47,10 +47,10 @@ function MenuLink({ place, counts, path, narrow, onClick }: { place: Place; coun
   return narrow ? <Tooltip><TooltipTrigger asChild>{link}</TooltipTrigger><TooltipContent side="right">{place.label}</TooltipContent></Tooltip> : link;
 }
 
-const Menu = ({ groups, ...rest }: { groups: Group[]; counts: Counts; path: string; narrow?: boolean; onClick?: () => void }) => (
+const Menu = ({ groups, ...rest }: { groups: Group[]; counts: Counts; path: string; narrow?: boolean; dark?: boolean; onClick?: () => void }) => (
   <div className="space-y-5">{groups.map((group, index) => (
     <div key={group.title ?? index}>
-      {group.title && (rest.narrow ? <hr className="mx-3 mb-3" /> : <p className="mb-1 px-3 text-xs font-semibold text-muted-foreground">{group.title}</p>)}
+      {group.title && (rest.narrow ? <hr className={cn("mx-3 mb-3", rest.dark && "border-white/20")} /> : <p className={cn("mb-1 px-3 text-[13px]", rest.dark ? "text-brand-300" : "font-semibold text-muted-foreground")}>{group.title}</p>)}
       <ul className="space-y-0.5">{group.places.map((place) => <li key={place.label}><MenuLink place={place} {...rest} /></li>)}</ul>
     </div>
   ))}</div>
@@ -84,16 +84,16 @@ function Shell({ role, children }: { role: string; children: ReactNode }) {
   const rest = [{ ...groups[0], places: groups[0].places.filter((place) => place.label === "Maintenance") }, ...groups.slice(1)].filter((group) => group.places.length);
   const inMore = !tabs.some((place) => isAt(place, path));
   return (
-    <div className="min-h-dvh">
+    <div className="shell min-h-dvh">
       <a href="#content" className="sr-only z-50 rounded-md bg-primary px-4 py-3 text-sm font-semibold text-white focus:not-sr-only focus:fixed focus:left-3 focus:top-3">Skip to content</a>
 
-      <aside className={cn("fixed inset-y-0 left-0 z-20 hidden flex-col border-r bg-card lg:flex print:!hidden", narrow ? "w-[72px]" : "w-[248px]")}>
-        <div className={cn("flex h-16 shrink-0 items-center gap-3 border-b px-4", narrow && "justify-center px-0")}>
-          <img src={CowrisLogo} alt="" className="h-9 w-9 rounded-lg" />{!narrow && <span className="font-display text-lg font-semibold">CrestManager</span>}
+      <aside className={cn("fixed inset-y-0 left-0 z-20 hidden flex-col bg-brand-900 text-white lg:flex print:!hidden", narrow ? "w-[72px]" : "w-[248px]")}>
+        <div className={cn("flex h-[76px] shrink-0 items-center gap-3 px-5", narrow && "justify-center px-0")}>
+          <img src={CowrisLogo} alt="" className="h-9 w-9 rounded-lg" />{!narrow && <span className="text-[19px] font-bold tracking-tight">CrestManager</span>}
         </div>
-        <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto p-3"><Menu groups={groups} counts={counts} path={path} narrow={narrow} /></nav>
-        <div className="border-t p-3">
-          <button type="button" onClick={toggle} aria-expanded={!narrow} className={cn("flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-slate-600 hover:bg-slate-100", narrow && "justify-center px-0")}>
+        <nav aria-label="Main" className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-1"><Menu groups={groups} counts={counts} path={path} narrow={narrow} dark /></nav>
+        <div className="border-t border-white/15 p-3">
+          <button type="button" onClick={toggle} aria-expanded={!narrow} className={cn("flex h-10 w-full items-center gap-3 rounded-md px-3 text-sm font-medium text-brand-100 hover:bg-white/10 focus-visible:outline-white", narrow && "justify-center px-0")}>
             {narrow ? <PanelLeftOpen className="h-5 w-5" aria-hidden /> : <PanelLeftClose className="h-5 w-5" aria-hidden />}<span className={narrow ? "sr-only" : ""}>{narrow ? "Widen menu" : "Narrow menu"}</span>
           </button>
         </div>

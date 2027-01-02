@@ -3,6 +3,7 @@ import { db } from "./db.js";
 import { bookingMoney, bookings, expenses, maintenanceRequests, payments, properties, units, users } from "../shared/schema.js";
 import { lagosDate } from "../shared/rent.js";
 import { managedBy, withinLimit } from "./team-context.js";
+import { unitName } from "../shared/places.js";
 
 const MONEY_NAMES = { payment: "Guest payment", deposit: "Guest deposit", refund: "Guest refund", deposit_return: "Deposit return", deposit_keep: "Deposit kept" } as const;
 
@@ -26,11 +27,11 @@ export async function getChecks(companyId: string) {
   return [
     ...rent.map(({ row, unit, property, tenant }) => {
       const taken = Number(row.paidAmount ?? 0) > Number(row.amount) ? row.paidAmount! : row.amount;
-      return item("rent", row.id, `Rent from ${tenant}`, `Unit ${unit}, ${property}`, taken, row.enteredBy, row.paymentDate, { fallback: row.recordedBy === row.tenantId ? tenant : undefined });
+      return item("rent", row.id, `Rent from ${tenant}`, `${unitName(unit, true)}, ${property}`, taken, row.enteredBy, row.paymentDate, { fallback: row.recordedBy === row.tenantId ? tenant : undefined });
     }),
     ...costs.map(({ row, property }) => item("expense", row.id, row.description, property, row.amount, row.enteredBy, row.createdAt, { toLandlord: true })),
     ...repairs.map(({ row, property }) => item("repair", row.id, `Repair estimate: ${row.title}`, property, row.estimatedCost ?? "0", row.costEnteredBy, row.updatedAt ?? row.createdAt, { toLandlord: true })),
-    ...guests.map(({ row, guest, unit, property }) => item("guest", row.id, `${MONEY_NAMES[row.type]}${guest ? `, ${guest}` : ""}`, `Unit ${unit}, ${property}`, row.amount, row.enteredBy, row.createdAt,
+    ...guests.map(({ row, guest, unit, property }) => item("guest", row.id, `${MONEY_NAMES[row.type]}${guest ? `, ${guest}` : ""}`, `${unitName(unit, true)}, ${property}`, row.amount, row.enteredBy, row.createdAt,
       { link: `/shortlets/bookings/${row.bookingId}`, toLandlord: row.type === "refund" || row.type === "deposit_keep" })),
   ].sort((a, b) => a.at - b.at).map(({ at, ...row }) => row);
 }

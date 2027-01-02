@@ -22,7 +22,6 @@ export default {
       },
       fontFamily: {
         sans: ['"Public Sans"', "system-ui", "sans-serif"],
-        display: ['"Bricolage Grotesque"', '"Public Sans"', "system-ui", "sans-serif"],
       },
       colors: {
         brand: teal, teal, blue: teal, indigo: teal, violet: teal, purple: teal,

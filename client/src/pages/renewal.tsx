@@ -7,7 +7,7 @@ import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { FinancePage, QueryState, useAsk, useFinanceAction } from "@/components/finance/shared";
 import { DocumentView } from "@/components/renewals/document";
 import type { RenewalSummary } from "@/pages/renewals";
-import type { Question } from "@/components/app/ui";
+import { Page as Frame, type Question } from "@/components/app/ui";
 import { rentText, showDate, showTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/use-auth";
 import type { RentFrequency } from "@shared/rent";
 import { longDate, rentChange, type RenewalDocument } from "@shared/renewal";
+import { unitName } from "@shared/places";
 
 type Detail = {
   renewal: Omit<RenewalSummary, "signedBy">; document: RenewalDocument; fingerprint: string; tenantName: string; landlordName: string; propertyName: string; unitNumber: string;
@@ -32,7 +33,7 @@ const statusText = ({ renewal, signatures, can }: Detail) => ({
   cancelled: `Cancelled${renewal.reason ? `: ${renewal.reason}` : "."}`,
 })[renewal.status] + (["approved", "started"].includes(renewal.status) ? (signatures.length === 2 ? " Both sides have signed." : " It still applies if it isn't signed here, but both sides should sign.") : "");
 
-const factsOf = ({ tenantName, propertyName, unitNumber, renewal }: Detail): Question["facts"] => [["Tenant", tenantName], ["Unit", `${propertyName}, unit ${unitNumber}`], ["New term", `${showDate(renewal.startDate)} to ${showDate(renewal.endDate)}`], ["Rent", rentText(renewal.rentAmount, renewal.rentFrequency)]];
+const factsOf = ({ tenantName, propertyName, unitNumber, renewal }: Detail): Question["facts"] => [["Tenant", tenantName], ["Unit", `${propertyName}, ${unitName(unitNumber)}`], ["New term", `${showDate(renewal.startDate)} to ${showDate(renewal.endDate)}`], ["Rent", rentText(renewal.rentAmount, renewal.rentFrequency)]];
 
 function Decide({ detail }: { detail: Detail }) {
   const { ask, dialog } = useAsk(), url = `/api/renewals/${detail.renewal.id}/decision`, facts = factsOf(detail);
@@ -63,7 +64,7 @@ function Page({ children }: { children: ReactNode }) {
   if (user?.role !== "tenant") return <FinancePage title="Lease renewal" subtitle="Agreement and signatures" current="/renewals">{children}</FinancePage>;
   return <div className="app-container">
     <div className="print:hidden"><Header title="Lease renewal" subtitle="Agreement and signatures" showBack bgColor="bg-tenant" /></div>
-    <main className="mx-auto max-w-3xl p-4 pb-nav sm:p-6 print:p-0">{children}</main>
+    <Frame className="max-w-3xl">{children}</Frame>
     <div className="print:hidden"><BottomNavigation role="tenant" active="profile" /></div>
   </div>;
 }
@@ -77,7 +78,7 @@ export default function RenewalPage() {
     <Page><QueryState query={query}>
       {detail && <div className="space-y-5">
         <Card className="print:hidden"><CardContent className="space-y-4 p-5">
-          <div><p className="font-semibold">{detail.tenantName}</p><p className="text-sm text-slate-600">{detail.propertyName}, unit {detail.unitNumber}</p></div>
+          <div><p className="font-semibold">{detail.tenantName}</p><p className="text-sm text-slate-600">{detail.propertyName}, {unitName(detail.unitNumber)}</p></div>
           <p role="status">{statusText(detail)}</p>
           {change && <p className="text-sm text-slate-600">Rent compared with the current term: <span className="whitespace-nowrap">{change === "No change" ? "the same" : change}</span></p>}
           {detail.can.decide && <Decide detail={detail} />}

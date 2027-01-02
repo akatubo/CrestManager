@@ -13,6 +13,7 @@ import { errorMessage, queryClient } from "@/lib/queryClient";
 import { shrinkImage } from "@/lib/shrink-image";
 import type { RentFrequency } from "@shared/rent";
 import { aboutSchema, consentPoints, FILE_KINDS, guarantorSchema, hasGuarantor, ID_FILES, MAX_FILE_BYTES, needsGuarantor, problems, unfinished, workSchema, type Answers, type ApplicationStatus, type FileKind } from "@shared/application";
+import { unitName } from "@shared/places";
 
 type Form = {
   status: ApplicationStatus; name: string; company: string; propertyName: string; address: string; unitNumber: string; startDate: string; endDate: string | null; rentAmount: string; rentFrequency: RentFrequency; depositAmount: string | null;
@@ -41,7 +42,7 @@ const Frame = ({ title, note, children }: { title: string; note?: ReactNode; chi
   useEffect(() => { document.title = `${title} · CrestManager`; }, [title]);
   return (
     <main id="content" className="mx-auto min-h-dvh w-full max-w-2xl space-y-5 px-4 py-6 sm:py-10">
-      <div className="flex items-center gap-3"><img src={CowrisLogo} alt="" className="h-10 w-10 rounded-lg" /><p className="font-display text-base font-semibold leading-tight">CrestManager</p></div>
+      <div className="flex items-center gap-3"><img src={CowrisLogo} alt="" className="h-10 w-10 rounded-lg" /><p className="text-base font-bold leading-tight">CrestManager</p></div>
       <div><h1 className="text-balance text-[22px] font-semibold leading-tight sm:text-[28px]">{title}</h1>{note && <p className="mt-1 break-words text-sm text-muted-foreground">{note}</p>}</div>
       {children}
     </main>
@@ -114,7 +115,7 @@ function Steps({ token, form, cameBack, onForm, onGone }: { token: string; form:
     <SaveError error={save.error} />
     <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-between"><Button type="button" variant="outline" disabled={save.isPending} onClick={() => save.mutate(ORDER[number - 2])}>Back</Button><Button type="submit" disabled={save.isPending}>{save.isPending ? "Saving…" : label}</Button></div></>;
 
-  const offer = <Section title="Your offer"><Facts className="-my-2.5" items={[["Home", `Unit ${form.unitNumber}, ${form.propertyName}`], ["Address", form.address], ["Rent", rentText(form.rentAmount, form.rentFrequency)], ["Lease", form.endDate ? `${showDate(form.startDate)} to ${showDate(form.endDate)}` : `From ${showDate(form.startDate)}`], !!form.depositAmount && Number(form.depositAmount) > 0 && ["Refundable deposit", money(form.depositAmount)]]} /></Section>;
+  const offer = <Section title="Your offer"><Facts className="-my-2.5" items={[["Home", `${unitName(form.unitNumber, true)}, ${form.propertyName}`], ["Address", form.address], ["Rent", rentText(form.rentAmount, form.rentFrequency)], ["Lease", form.endDate ? `${showDate(form.startDate)} to ${showDate(form.endDate)}` : `From ${showDate(form.startDate)}`], !!form.depositAmount && Number(form.depositAmount) > 0 && ["Refundable deposit", money(form.depositAmount)]]} /></Section>;
   const content: Record<Step, () => ReactNode> = {
     start: () => <form className="space-y-5" onSubmit={(event) => { event.preventDefault(); setTried(true); if (agree) consent.mutate(); else showFirstProblem(event); }}>
       {offer}
@@ -172,11 +173,11 @@ function Steps({ token, form, cameBack, onForm, onGone }: { token: string; form:
     </div>,
   };
   return (
-    <Frame title={STEPS[step]} note={`Your application to ${form.company} for unit ${form.unitNumber}, ${form.propertyName}`}>
+    <Frame title={STEPS[step]} note={`Your application to ${form.company} for ${unitName(form.unitNumber)}, ${form.propertyName}`}>
       <div ref={top} tabIndex={-1} className="!outline-none"><p className="text-sm font-medium">Step {number} of {ORDER.length}<span className="sr-only">: {STEPS[step]}</span></p><div aria-hidden className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200"><div className="h-full rounded-full bg-primary" style={{ width: `${(number / ORDER.length) * 100}%` }} /></div></div>
       {form.requestNote && <Note><strong>{form.company} asked for a change: </strong>{form.requestNote}</Note>}
       {content[step]()}
-      <div className="border-t pt-3"><Withdraw token={token} home={`unit ${form.unitNumber}, ${form.propertyName}`} onGone={onGone} /></div>
+      <div className="border-t pt-3"><Withdraw token={token} home={`${unitName(form.unitNumber)}, ${form.propertyName}`} onGone={onGone} /></div>
     </Frame>
   );
 }
@@ -200,7 +201,7 @@ export default function Apply() {
   if (!token) return <Frame title="Open your link again"><Section><p className="text-sm">Open the link in the email you were sent. What you saved is still there. If you can't find the email, ask your property manager to send it again.</p></Section></Frame>;
   if (!form) return query.isError ? <Frame title={/link/i.test(query.error.message) ? "This link doesn't work" : "Your application"}><Section flush>{/link/i.test(query.error.message) ? <p role="alert" className="p-4 text-sm">{query.error.message}</p> : <LoadError queries={[query]} what="your application" />}</Section></Frame> : <Frame title="Your application"><Section flush><RowsLoading rows={4} /></Section></Frame>;
 
-  const home = `unit ${form.unitNumber}, ${form.propertyName}`;
+  const home = `${unitName(form.unitNumber)}, ${form.propertyName}`;
   if (form.status === "invited" || form.status === "changes") return <Steps key={form.status} token={token} form={form} cameBack={cameBack && form.status === "invited"} onForm={set} onGone={() => setGone(true)} />;
   const [title, text] = {
     submitted: ["Application sent", `${form.company} is checking your details for ${home}. They'll email you when they've decided, or if they need anything else. They may call your employer and guarantor.`],

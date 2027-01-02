@@ -14,6 +14,7 @@ import { ageText, count, money, phoneHref, rentText, showDate, showPhone } from 
 import { isOpenRepair, PRIORITY, REPAIR_STATUS, rentState, total, useRent, useRepairs, useTenants, type PaymentRow, type RentRow, type TenantRow } from "@/lib/records";
 import type { RenewalList } from "@/pages/renewals";
 import { standing } from "@/pages/tenants";
+import { unitName } from "@shared/places";
 
 const KEEP = 6;
 
@@ -39,20 +40,20 @@ export default function TenantPage() {
 
   return (
     <div className="app-container">
-      <Header title={name} subtitle={home.length ? home.map((row) => `${row.propertyName}, unit ${row.unitNumber}`).join(" · ") : left ? "Moved out" : found ? "No unit yet" : undefined} showBack action={canPay && <span className="hidden sm:block"><Button onClick={() => setPaying(overdue[0] ?? "choose")}><Plus aria-hidden />Record payment</Button></span>} />
+      <Header title={name} subtitle={home.length ? home.map((row) => `${row.propertyName}, ${unitName(row.unitNumber)}`).join(" · ") : left ? "Moved out" : found ? "No unit yet" : undefined} showBack action={canPay && <span className="hidden sm:block"><Button onClick={() => setPaying(overdue[0] ?? "choose")}><Plus aria-hidden />Record payment</Button></span>} />
       <Page>
         {tenants.isLoading || tenants.isError || (!found && seesRent && (rent.isLoading || rent.isError)) ? <Section flush><Loaded queries={seesRent ? [tenants, rent] : [tenants]} what="this tenant" rows={5}>{null}</Loaded></Section>
           : !found && !left ? <Section flush><Empty icon={SearchX} title="Tenant not found" action={<Button asChild variant="outline"><Link href="/tenants">See all tenants</Link></Button>}>They may have moved out, or live at a property you can't open.</Empty></Section> : <>
           <div className="grid items-start gap-6 lg:grid-cols-2">
             {seesRent && <Section title="Balance" action={state && <Status tone={state.tone}>{state.label}</Status>}><Loaded queries={[rent]} what="the balance" rows={2}>
-              <p className="font-display text-[28px] font-semibold tabular-nums leading-tight">{money(total(overdue, (row) => row.remaining))}</p><p className="text-sm text-muted-foreground">{overdue.length ? `overdue across ${count(overdue.length, "rent")}` : "overdue"}</p>
+              <p className="text-[28px] font-bold tabular-nums leading-tight">{money(total(overdue, (row) => row.remaining))}</p><p className="text-sm text-muted-foreground">{overdue.length ? `overdue across ${count(overdue.length, "rent")}` : "overdue"}</p>
               <Facts className="mt-3 border-t" items={[next ? ["Next rent", `${money(next.remaining)} on ${showDate(next.dueDate)}`] : ["Next rent", "None scheduled"], ["Paid so far", money(total(rents, (row) => row.paid))], total(rents, (row) => row.pending) > 0 && ["Waiting to be checked", money(total(rents, (row) => row.pending))]]} />
               {canPay && <Button className="mt-3 w-full sm:hidden" onClick={() => setPaying(overdue[0] ?? "choose")}>Record payment</Button>}
             </Loaded></Section>}
             <div className="space-y-6">
               {found && <Section title="Contact"><div className="flex flex-wrap gap-2">{found.phone && <Button asChild variant="outline"><a href={phoneHref(found.phone)}><Phone aria-hidden />Call</a></Button>}<Button asChild variant="outline"><a href={`mailto:${found.email}`}><Mail aria-hidden />Email</a></Button></div>
                 <Facts className="mt-3 border-t" items={[["Phone", found.phone ? showPhone(found.phone) : "Not given"], ["Email", <span className="break-all">{found.email}</span>]]} /></Section>}
-              {home.map((found) => { const lease = leaseOf(found); return <Section key={found.unitId} title={home.length > 1 ? `Lease, unit ${found.unitNumber}` : "Lease"} action={lease && (lease.renewal && ["pending", "approved"].includes(lease.renewal.status) ? <TextLink href={`/renewals/${lease.renewal.id}`}>View renewal</TextLink> : access.can("leases") && <TextLink href={`/renewals/new/${lease.leaseId}`}>Renew</TextLink>)}>
+              {home.map((found) => { const lease = leaseOf(found); return <Section key={found.unitId} title={home.length > 1 ? `Lease, ${unitName(found.unitNumber)}` : "Lease"} action={lease && (lease.renewal && ["pending", "approved"].includes(lease.renewal.status) ? <TextLink href={`/renewals/${lease.renewal.id}`}>View renewal</TextLink> : access.can("leases") && <TextLink href={`/renewals/new/${lease.leaseId}`}>Renew</TextLink>)}>
                 <Facts className="-my-2.5" items={[["Unit", <Link className="text-primary underline-offset-4 hover:underline" href={`/properties/${found.propertyId}`}>{found.propertyName}, {found.unitNumber}</Link>], ["Rent", rentText(found.rentAmount, found.rentFrequency)], ["Started", found.leaseStart ? showDate(found.leaseStart) : "—"], ["Ends", found.leaseEnd ? `${showDate(found.leaseEnd)}${lease && lease.daysLeft >= 0 && lease.daysLeft <= 90 ? `, in ${count(lease.daysLeft, "day")}` : ""}` : "No end date"], lease?.depositAmount ? ["Deposit", money(lease.depositAmount)] : null]} /></Section>; })}
               {canLet && (home.length ? <Button asChild variant="outline"><Link href={`/tenants/${id}/unit`}><Plus aria-hidden />Add another unit</Link></Button>
                 : <Section title="Lease"><p className="mb-3 text-sm text-muted-foreground">{left ? "They don't live in one of your units now." : "They don't have a unit yet."}</p><Button asChild variant="outline"><Link href={`/tenants/${id}/unit`}><Plus aria-hidden />Give them a unit</Link></Button></Section>)}
