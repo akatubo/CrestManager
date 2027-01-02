@@ -1,7 +1,7 @@
 import type { Request, RequestHandler, Response } from "express";
 import { eq } from "drizzle-orm";
 import { db } from "./db.js";
-import { activityLog, bookingMoney, bookings, calendarFeeds, expenses, hotelPayouts, leaseRenewals, leases, maintenanceRequests, payments, properties, rentInstalments, units } from "../shared/schema.js";
+import { activityLog, bookingMoney, bookings, calendarFeeds, expenses, hotelPayouts, leaseRenewals, leases, maintenanceRequests, payments, properties, rentInstalments, tenantApplications, units } from "../shared/schema.js";
 import type { Permission, Report } from "../shared/team.js";
 import { loadStaff } from "./team.js";
 import { asStaff } from "./team-context.js";
@@ -16,6 +16,7 @@ const PLACES = {
   payment: async (id: string) => (await db.select({ id: units.propertyId }).from(payments).innerJoin(units, eq(units.id, payments.unitId)).where(eq(payments.id, id)))[0]?.id,
   instalment: async (id: string) => (await db.select({ id: leases.propertyId }).from(rentInstalments).innerJoin(leases, eq(leases.id, rentInstalments.leaseId)).where(eq(rentInstalments.id, id)))[0]?.id,
   renewal: async (id: string) => (await db.select({ id: leases.propertyId }).from(leaseRenewals).innerJoin(leases, eq(leases.id, leaseRenewals.leaseId)).where(eq(leaseRenewals.id, id)))[0]?.id,
+  application: async (id: string) => (await db.select({ id: tenantApplications.propertyId }).from(tenantApplications).where(eq(tenantApplications.id, id)))[0]?.id,
   payout: async (id: string) => (await db.select({ id: hotelPayouts.propertyId }).from(hotelPayouts).where(eq(hotelPayouts.id, id)))[0]?.id,
   booking: async (id: string) => (await db.select({ id: bookings.propertyId }).from(bookings).where(eq(bookings.id, id)))[0]?.id,
   money: async (id: string) => (await db.select({ id: bookings.propertyId }).from(bookingMoney).innerJoin(bookings, eq(bookings.id, bookingMoney.bookingId)).where(eq(bookingMoney.id, id)))[0]?.id,
@@ -28,6 +29,8 @@ type Rule = {
   need: "self" | "owner" | "any" | { can?: Permission[]; sees?: Report[] };
   /** Shown in the activity log. */
   log?: string;
+  /** Leave out what was sent. The log can't be changed, and these details have to be deleted in time. */
+  quiet?: boolean;
   /** Records named in the body, which must also be on a property they look after. */
   body?: Record<string, Place>;
   /** At least one of the body's records must be given. */
@@ -64,7 +67,6 @@ export const RULES: Record<string, Rule> = {
   "POST /api/properties/:property/units": { need: can("units"), log: "Added a unit" },
   "PATCH /api/units/:unit": { need: can("units"), log: "Changed a unit" },
   "GET /api/tenants": { need: "any" }, "GET /api/leases": { need: "any" }, "GET /api/leases/:lease": { need: "any" },
-  "POST /api/tenants": { need: can("leases"), log: "Added a tenant", body: { unitId: "unit" }, required: "Choose the tenant's unit" },
   "POST /api/leases": { need: can("leases"), log: "Added a lease", body: { propertyId: "property", unitId: "unit" }, required: "Choose a unit" },
   "PATCH /api/leases/:lease": { need: can("leases"), log: "Changed a lease" },
   "GET /api/renewals": { need: "any" }, "GET /api/renewals/:renewal": { need: "any" }, "GET /api/my-renewals": { need: "owner" },
@@ -73,6 +75,21 @@ export const RULES: Record<string, Rule> = {
   "POST /api/renewals/:renewal/decision": { need: "owner", log: "Decided a lease renewal" },
   "POST /api/renewals/:renewal/sign": { need: "owner", log: "Signed a lease renewal" },
   "POST /api/leases/:lease/not-renewing": { need: can("leases"), log: "Changed whether a lease will be renewed" },
+
+  // Checking possible tenants. Identity documents and the decision stay with the owner.
+  "GET /api/applications": { need: can("leases") }, "GET /api/applications/:application": { need: can("leases") }, "GET /api/applications/:application/files/:_": { need: can("leases") },
+  "POST /api/applications": { need: can("leases"), log: "Invited a possible tenant", quiet: true, body: { unitId: "unit" }, required: "Choose a unit" },
+  "POST /api/applications/:application/link": { need: can("leases"), log: "Sent an applicant their link again", quiet: true },
+  "POST /api/applications/:application/checks": { need: can("leases"), log: "Recorded an applicant check", quiet: true },
+  "POST /api/applications/:application/cancel": { need: can("leases"), log: "Cancelled an application", quiet: true },
+  "POST /api/applications/:application/more": { need: "owner", log: "Asked an applicant for more", quiet: true },
+  "POST /api/applications/:application/approve": { need: "owner", log: "Approved an applicant", quiet: true },
+  "POST /api/applications/:application/reject": { need: "owner", log: "Turned down an applicant", quiet: true },
+  "POST /api/applications/:application/reopen": { need: "owner", log: "Looked at an application again", quiet: true },
+  // The applicant's own form. Their link is what lets them in, not an account.
+  "GET /api/apply": { need: "self" }, "PUT /api/apply": { need: "self" }, "POST /api/apply/consent": { need: "self" }, "POST /api/apply/files": { need: "self" }, "DELETE /api/apply/files/:_": { need: "self" },
+  "POST /api/apply/identity": { need: "self" }, "POST /api/apply/submit": { need: "self" }, "POST /api/apply/withdraw": { need: "self" }, "POST /api/apply/review": { need: "self" },
+  "POST /api/didit/webhook": { need: "self" },
 
   // Repairs
   "GET /api/maintenance": { need: { can: ["maintenance"], sees: ["maintenance"] } },
@@ -189,14 +206,14 @@ function describe(sent: Record<string, unknown>, result: unknown) {
 }
 
 /** Writes the log before answering: a serverless function can be paused as soon as it has replied. */
-function record(req: Request, res: Response, action: string, who: { companyId: string; id: string; name: string }, propertyId?: string) {
+function record(req: Request, res: Response, action: string, who: { companyId: string; id: string; name: string }, propertyId?: string, quiet?: boolean) {
   const answer = res.json.bind(res);
   res.json = (body: unknown) => {
     res.json = answer;
     if (res.statusCode >= 400 || (body as { saved?: boolean } | null)?.saved === false) return answer(body);
     const place = propertyId ?? (body as { propertyId?: unknown } | null)?.propertyId;
     db.insert(activityLog).values({
-      companyId: who.companyId, actorId: who.id, actorName: who.name, action, detail: describe({ ...req.body }, body), propertyId: typeof place === "string" ? place : null,
+      companyId: who.companyId, actorId: who.id, actorName: who.name, action, detail: quiet ? null : describe({ ...req.body }, body), propertyId: typeof place === "string" ? place : null,
     }).catch((error) => console.error("Activity log failed:", (error as Error).message)).finally(() => answer(body));
     return res;
   };
@@ -219,7 +236,7 @@ export const teamGate: RequestHandler = async (req, res, next) => {
       if (!found?.rule.log) return next();
       const [first] = [...found.records, ...Object.entries(found.rule.body ?? {}).flatMap(([field, place]) => { const id = text(req.body?.[field]); return id ? [{ place, id }] : []; })];
       const propertyId = first && await PLACES[first.place](first.id);
-      record(req, res, found.rule.log, { companyId: user.id, id: user.id, name: user.name }, propertyId);
+      record(req, res, found.rule.log, { companyId: user.id, id: user.id, name: user.name }, propertyId, found.rule.quiet);
       return next();
     }
 
@@ -247,7 +264,7 @@ export const teamGate: RequestHandler = async (req, res, next) => {
     // The same answer whether it doesn't exist or isn't theirs.
     if (places.some((id) => !id || !context.propertyIds.includes(id))) return res.status(404).json({ error: "Not found" });
 
-    if (rule.log) record(req, res, rule.log, { companyId: company.id, ...context.actor }, places[0]);
+    if (rule.log) record(req, res, rule.log, { companyId: company.id, ...context.actor }, places[0], rule.quiet);
     req.user = company;
     asStaff(context, next);
   } catch (error) {

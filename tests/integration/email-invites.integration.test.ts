@@ -81,27 +81,12 @@ describe("invite emails", () => {
     expect(call.subject).toMatch(/maintenance staff/i);
   });
 
-  it("emails a newly created tenant", async () => {
-    const manager = await agent(`${ids.managerA}@integration.invalid`);
-    const res = await manager.post("/api/tenants").send({
-      name: "New Tenant",
-      email: "new-tenant@integration.invalid",
-    }).expect(201);
-
-    expect(res.body.temporaryPassword).toBeTruthy();
-    expect(res.body.inviteEmailSent).toBe(true);
-    expect(sendMock).toHaveBeenCalledTimes(1);
-    const call = sendMock.mock.calls[0][0];
-    expect(call.to).toBe("new-tenant@integration.invalid");
-    expect(call.subject).toMatch(/tenant/i);
-  });
-
   it("still returns the temporary password when the email fails to send", async () => {
     sendMock.mockRejectedValueOnce(new Error("Email service unavailable"));
     const manager = await agent(`${ids.managerA}@integration.invalid`);
-    const res = await manager.post("/api/tenants").send({
-      name: "Fallback Tenant",
-      email: "fallback-tenant@integration.invalid",
+    const res = await manager.post(`/api/properties/${ids.propertyA}/maintenance-staff`).send({
+      name: "Fallback Staff",
+      email: "fallback-staff@integration.invalid",
     }).expect(201);
 
     expect(res.body.inviteEmailSent).toBe(false);

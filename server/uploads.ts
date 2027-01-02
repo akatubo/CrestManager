@@ -29,6 +29,8 @@ export function detectImage(buffer: Buffer): ImageType | null {
   return null;
 }
 
+export const isPdf = (buffer: Buffer) => buffer.subarray(0, 5).toString("latin1") === "%PDF-";
+
 export const NOT_AN_IMAGE = "Only JPG, PNG, GIF or WebP images are allowed";
 
 /**

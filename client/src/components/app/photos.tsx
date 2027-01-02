@@ -10,11 +10,11 @@ function Picture({ src, alt, className }: { src: string; alt: string; className:
 }
 
 /** Small pictures that open large. With `onRemove`, each has its own button to take it away. */
-export function Photos({ urls, of, onRemove }: { urls: string[]; of: string; onRemove?: (url: string) => void }) {
+export function Photos({ urls, of, onRemove, single }: { urls: string[]; of: string; onRemove?: (url: string) => void; /** One picture that fills its space. */ single?: boolean }) {
   const [at, setAt] = useState<number | null>(null);
   const move = (by: number) => setAt((now) => now === null ? null : (now + by + urls.length) % urls.length);
   return <>
-    <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <ul className={single ? "grid" : "grid grid-cols-2 gap-3 sm:grid-cols-4"}>
       {urls.map((url, index) => <li key={url} className="relative">
         <button type="button" aria-label={`Open photo ${index + 1} of ${of}`} onClick={() => setAt(index)} className="block w-full overflow-hidden rounded-lg border"><Picture src={url} alt={`${of}, photo ${index + 1}`} className="aspect-[4/3] w-full object-cover" /></button>
         {onRemove && <button type="button" aria-label={`Remove photo ${index + 1}`} onClick={() => onRemove(url)} className="absolute right-1 top-1 grid h-11 w-11 place-items-center rounded-full border bg-card text-slate-700 hover:bg-red-100 hover:text-red-700"><X className="h-4 w-4" aria-hidden /></button>}

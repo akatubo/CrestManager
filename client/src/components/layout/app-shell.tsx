@@ -128,6 +128,6 @@ function Shell({ role, children }: { role: string; children: ReactNode }) {
 export function AppShell({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const [path] = useLocation();
-  const outside = ["/auth", "/forgot-password", "/reset-password"].includes(path);
+  const outside = ["/auth", "/forgot-password", "/reset-password", "/apply"].includes(path);
   return user && usesShell(user.role) && !outside ? <Shell role={user.role}>{children}</Shell> : <><AppStatus />{children}</>;
 }

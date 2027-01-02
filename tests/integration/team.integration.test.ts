@@ -10,7 +10,7 @@ import { ROLE_DEFAULTS, type Permissions, type Reports, type TeamRole } from "..
 import { addDays, lagosDate } from "../../shared/rent";
 import {
   activityLog, bookingMoney, bookings, calendarFeeds, companySettings, expenses, hotelPayouts, leaseRenewals, leases, ledgerEntries, maintenanceRequests, managementAgreements,
-  notifications, payments, portfolioProperties, portfolios, properties, propertyLeads, propertyStaffAssignments, rentInstalments, teamAssignments, teamMembers, units, users, type User,
+  notifications, payments, portfolioProperties, portfolios, properties, propertyLeads, propertyStaffAssignments, rentInstalments, teamAssignments, teamMembers, tenantApplications, units, users, type User,
 } from "../../shared/schema";
 
 vi.mock("../../server/mailer", () => ({ isEmailConfigured: () => true, deliverEmail: vi.fn().mockResolvedValue(undefined) }));
@@ -52,6 +52,7 @@ async function furnish(p: string, tenantId: string) {
   await db.insert(calendarFeeds).values({ id: `${p}-feed`, unitId: `${p}-short`, source: "airbnb", exportToken: `${p}-token` });
   await db.insert(hotelPayouts).values({ id: `${p}-payout`, propertyId: p, periodFrom: day(-5), periodTo: day(-4), paidOn: day(-3), revenue: "60000", deductions: "0", amount: "60000", recordedBy: "boss" });
   await db.insert(leaseRenewals).values({ id: `${p}-renewal`, leaseId: `${p}-lease`, startDate: day(61), endDate: day(400), rentAmount: "120000", rentFrequency: "annual", instalments: [{ dueDate: day(61), periodEnd: day(400), amount: "120000" }], document: "{}", proposedBy: "boss" });
+  await db.insert(tenantApplications).values({ id: `${p}-applicant`, propertyId: p, unitId: `${p}-empty`, name: "Ngozi", email: `${p}@applicant.invalid`, startDate: today, rentAmount: "100000", rentFrequency: "monthly", linkExpiresAt: at(day(5)) });
 }
 
 beforeAll(async () => {
@@ -80,7 +81,7 @@ beforeEach(async () => {
 afterAll(() => pool.end());
 
 const everyRoute = () => (app._router.stack as any[]).filter((layer) => layer.route).flatMap(({ route }) => Object.keys(route.methods).map((method) => [method.toUpperCase(), String(route.path)] as const));
-const own = (place: string) => ({ property: "", unit: "-flat", lease: "-lease", expense: "-cost", repair: "-repair", payment: "-pay", instalment: "-due", renewal: "-renewal", payout: "-payout", booking: "-stay", money: "-money", feed: "-feed" } as Record<string, string>)[place];
+const own = (place: string) => ({ property: "", unit: "-flat", lease: "-lease", expense: "-cost", repair: "-repair", payment: "-pay", instalment: "-due", renewal: "-renewal", application: "-applicant", payout: "-payout", booking: "-stay", money: "-money", feed: "-feed" } as Record<string, string>)[place];
 /** An address from the rules, pointed at one property's records. */
 const addressOf = (key: string, p: string) => {
   const [method, path] = key.split(" ");
@@ -126,7 +127,7 @@ describe("the gate", () => {
     await officer.post("/api/payments").send({ unitId: ["mine-flat"], instalmentId: "other-due" }).expect(400);
     await officer.post("/api/leases").send({ propertyId: "mine", unitId: "other-empty", tenantId: "t1" }).expect(404);
     await officer.post("/api/expenses").send({ propertyId: "mine", unitId: "other-flat" }).expect(404);
-    await officer.post("/api/tenants").send({ name: "X", email: "x@x.co" }).expect(400);
+    await officer.post("/api/applications").send({ name: "X", email: "x@x.co" }).expect(400);
     await officer.get("/api/properties/mine%2F..%2Fother").expect(404);
     await officer.get("/API/Properties/other").expect(404);
     await officer.get("/api/properties/other/").expect(404);

@@ -55,6 +55,7 @@ function canBeTold({ permissions: can, reports }: TeamMember, type: string) {
   if (type === "finance") return money || sees("income");
   if (type === "shortlet") return can.shortlets || sees("shortlets");
   if (type === "hotel") return can.hotels || sees("hotels");
+  if (type === "application") return can.leases;
   if (type.startsWith("maintenance")) return can.maintenance || sees("maintenance");
   return true;
 }

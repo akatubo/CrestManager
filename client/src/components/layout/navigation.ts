@@ -13,7 +13,7 @@ const MONEY = ["/rent-schedule", "/financials", "/checks"];
 const main = (home: string): Place[] => [
   { label: "Overview", icon: House, href: home },
   { label: "Properties", icon: Building2, href: "/properties", also: ["/add-property", "/add-unit"] },
-  { label: "Tenants", icon: Users, href: "/tenants", also: ["/add-tenant"] },
+  { label: "Tenants", icon: Users, href: "/tenants", also: ["/add-tenant", "/applicants"] },
   { label: "Payments", icon: WalletCards, href: MONEY[0], also: MONEY.slice(1), badge: "checks" },
   { label: "Maintenance", icon: Wrench, href: "/maintenance", badge: "repairs" },
 ];
@@ -60,5 +60,5 @@ export function menuFor(role: string, access: Access): Group[] {
 const within = (path: string, base: string) => path === base || (!["/manager", "/landlord"].includes(base) && path.startsWith(`${base}/`));
 export const isAt = (place: Place, path: string) => (place.label === "Payments" ? MONEY : [place.href, ...(place.also ?? [])]).some((base) => within(path, base));
 /** Places in the menu itself don't need a back button. */
-export const isTopLevel = (path: string, groups: Group[]) => groups.some((group) => group.places.some((place) => place.href === path)) || MONEY.includes(path) || path.startsWith("/team/") && !path.startsWith("/team/people");
+export const isTopLevel = (path: string, groups: Group[]) => groups.some((group) => group.places.some((place) => place.href === path)) || MONEY.includes(path) || path === "/applicants" || path.startsWith("/team/") && !path.startsWith("/team/people");
 export const usesShell = (role?: string) => role === "property_manager" || role === "landlord";

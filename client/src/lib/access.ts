@@ -30,6 +30,8 @@ const STAFF_PAGES: Record<string, (access: Access) => boolean> = {
   "/renewals/new/:leaseId": ({ can }) => can("leases"),
   "/add-unit": ({ can }) => can("units"),
   "/add-tenant": ({ can }) => can("leases"),
+  "/applicants": ({ can }) => can("leases"),
+  "/applicants/:id": ({ can }) => can("leases"),
   "/tenants/:id/unit": ({ can }) => can("leases"),
   "/maintenance": ({ can, sees }) => can("maintenance") || sees("maintenance"),
   "/maintenance/:id": ({ can, sees }) => can("maintenance") || sees("maintenance"),

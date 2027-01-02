@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { Building2, ChevronLeft, ChevronRight, ClipboardCheck, DoorOpen, FilePen, Plus, Wallet, Wrench } from "lucide-react";
+import { Building2, ChevronLeft, ChevronRight, ClipboardCheck, DoorOpen, FilePen, Plus, UserRoundSearch, Wallet, Wrench } from "lucide-react";
 import { Empty, LinkRow, Loaded, LoadError, Page, PropertyFilter, RowsLoading, Section, Status, TextLink, type Tone } from "@/components/app/ui";
 import { Glance, Item, Part, SHOWN } from "@/components/app/attention";
 import { RentTrend } from "@/components/app/trend";
@@ -14,9 +14,9 @@ import { Button } from "@/components/ui/button";
 import { useAccess, useAuth } from "@/hooks/use-auth";
 import { opens } from "@/lib/access";
 import { ageText, count, daysSince, money, rentText, shiftMonth, showDate, showMonth, thisMonth, words } from "@/lib/format";
-import { byUrgency, canRecord, isOpenRepair, PRIORITY, rentState, stillOwed, total, useProperties, useRent, useRepairs, type RentRow } from "@/lib/records";
+import { byUrgency, canRecord, isOpenRepair, isReady, PRIORITY, rentState, stillOwed, total, useApplicants, useProperties, useRent, useRepairs, type HeldUnit, type RentRow } from "@/lib/records";
 import type { RenewalList } from "@/pages/renewals";
-import type { FinancialSummary, Unit } from "@shared/schema";
+import type { FinancialSummary } from "@shared/schema";
 import { useEffect } from "react";
 
 const SOON = 90;
@@ -27,7 +27,7 @@ export default function ManagerDashboard() {
   const [, go] = useLocation();
   const [property, setProperty] = useState(""), [month, setMonth] = useState(thisMonth()), [paying, setPaying] = useState<RentRow | "choose" | null>(null);
   const seesRent = opens(access, "/rent-schedule"), seesRepairs = opens(access, "/maintenance"), seesSummary = sees("rent", "income", "occupancy"), seesMoney = can("record_money", "confirm_money");
-  const properties = useProperties(), rent = useRent(), repairs = useRepairs();
+  const properties = useProperties(), rent = useRent(), repairs = useRepairs(), applicants = useApplicants();
   const renewals = useQuery<RenewalList>({ queryKey: ["/api/renewals"] });
   const checks = useQuery<unknown[]>({ queryKey: ["/api/checks"], enabled: seesMoney });
   const now = useQuery<FinancialSummary>({ queryKey: ["/api/financial-summary"], enabled: seesSummary });
@@ -37,7 +37,7 @@ export default function ManagerDashboard() {
   const withVacancies = (now.data?.properties ?? []).filter((row) => (row.totalUnits ?? 0) > (row.occupiedUnits ?? 0) && row.propertyType !== "hotel");
   const units = useQueries({ queries: withVacancies.slice(0, 12).map((row) => ({ queryKey: ["/api/properties", row.propertyId, "units"] as const })) });
 
-  useEffect(() => warmUp([() => import("./properties"), () => import("./tenants"), () => import("./rent-schedule"), () => import("./maintenance"), () => import("./repair"), () => import("./tenant"), () => import("./property-details")]), []);
+  useEffect(() => warmUp([() => import("./properties"), () => import("./tenants"), () => import("./rent-schedule"), () => import("./maintenance"), () => import("./repair"), () => import("./tenant"), () => import("./applicants"), () => import("./property-details")]), []);
 
   const name = properties.data?.find((row) => row.id === property)?.name;
   const here = <T extends { propertyId: string }>(rows: T[] | undefined) => (rows ?? []).filter((row) => !property || row.propertyId === property);
@@ -45,9 +45,10 @@ export default function ManagerDashboard() {
   const overdue = rents.filter((row) => rentState(row).id === "overdue"), owing = total(overdue, stillOwed), debtors = new Set(overdue.map((row) => row.tenantId)).size;
   const open = here(repairs.data).filter(isOpenRepair).sort(byUrgency), urgent = open.filter((row) => row.priority === "high");
   const ending = (renewals.data?.leases ?? []).filter((row) => (!name || row.propertyName === name) && row.daysLeft <= SOON && !row.ending && !["pending", "approved"].includes(row.renewal?.status ?? ""));
-  const vacant = withVacancies.slice(0, 12).flatMap((row, index) => property && row.propertyId !== property ? [] : ((units[index]?.data as Unit[] | undefined) ?? []).filter((unit) => unit.status === "vacant" && unit.rentalType === "tenancy").map((unit) => ({ unit, where: row.propertyName })));
+  const vacant = withVacancies.slice(0, 12).flatMap((row, index) => property && row.propertyId !== property ? [] : ((units[index]?.data as HeldUnit[] | undefined) ?? []).filter((unit) => unit.status === "vacant" && unit.rentalType === "tenancy" && !unit.held).map((unit) => ({ unit, where: row.propertyName })));
   // Counted from the units themselves, so it matches the list below. Past twelve properties, from the totals.
   const empties = withVacancies.length <= 12 ? vacant.length : here(withVacancies).filter((row) => row.propertyType !== "shortlet_apartment").reduce((sum, row) => sum + row.totalUnits - row.occupiedUnits, 0);
+  const applying = here(applicants.data).filter((row) => row.status === "submitted");
   const waiting = checks.data?.length ?? 0;
 
   const due = rents.filter((row) => row.period === month && row.status !== "cancelled");
@@ -60,8 +61,8 @@ export default function ManagerDashboard() {
   const places = here(now.data?.properties).filter((row) => (row.totalUnits ?? 0) > 0 && row.propertyType !== "hotel" && row.propertyType !== "shortlet_apartment");
   const allUnits = places.reduce((sum, row) => sum + row.totalUnits, 0), occupied = places.reduce((sum, row) => sum + row.occupiedUnits, 0);
   const income = property ? chosen.data?.properties.find((row) => row.propertyId === property) : chosen.data?.totals;
-  const attention = [...(seesRent ? [rent] : []), ...(seesRepairs ? [repairs] : []), renewals];
-  const nothing = !overdue.length && !urgent.length && !ending.length && !waiting && !vacant.length;
+  const attention = [...(seesRent ? [rent] : []), ...(seesRepairs ? [repairs] : []), ...(opens(access, "/applicants") ? [applicants] : []), renewals];
+  const nothing = !overdue.length && !urgent.length && !ending.length && !waiting && !applying.length && !vacant.length;
   const tenantName = (row: { tenantName: string; propertyName: string; unitNumber: string }) => `${row.propertyName}, unit ${row.unitNumber}`;
   const broken = attention.filter((query) => query.isError);
 
@@ -92,6 +93,10 @@ export default function ManagerDashboard() {
             {urgent.length > 0 && <Part title="Urgent repairs" number={urgent.length} all="See all repairs" href="/maintenance">{urgent.slice(0, SHOWN).map((row) => (
               <Item key={row.id} icon={Wrench} tone="bad" title={row.title} detail={`${properties.data?.find((item) => item.id === row.propertyId)?.name ?? "Property"} · ${daysSince(row.createdAt) < 1 ? "reported today" : `waiting ${ageText(row.createdAt)}`} · ${row.assignedTo ? row.assigneeName ?? "assigned" : "nobody assigned"}`}>
                 <Button asChild size="sm" variant="outline"><Link href={`/maintenance/${row.id}`} aria-label={`${row.assignedTo ? "View" : "Assign"} ${row.title}`}>{row.assignedTo || !can("maintenance") ? "View" : "Assign"}</Link></Button>
+              </Item>))}</Part>}
+            {applying.length > 0 && <Part title="Applicants to check" number={applying.length} all="See all applicants" href="/applicants">{applying.slice(0, SHOWN).map((row) => (
+              <Item key={row.id} icon={UserRoundSearch} tone="due" title={row.name} detail={`${row.propertyName}, unit ${row.unitNumber} · ${isReady(row) ? "checks done, ready to decide" : `sent ${ageText(row.submittedAt!) === "today" ? "today" : `${ageText(row.submittedAt!)} ago`}`}`}>
+                <Button asChild size="sm" variant="outline"><Link href={`/applicants/${row.id}`} aria-label={`${isReady(row) && !team ? "Decide on" : "Check"} ${row.name}`}>{isReady(row) && !team ? "Decide" : "Check"}</Link></Button>
               </Item>))}</Part>}
             {ending.length > 0 && <Part title="Leases ending soon" number={ending.length} all="See all leases" href="/renewals">{ending.slice(0, SHOWN).map((row) => (
               <Item key={row.leaseId} icon={FilePen} tone="due" title={row.tenantName} detail={`${tenantName(row)} · ${row.daysLeft < 0 ? "ended" : "ends"} ${showDate(row.endDate)}${row.daysLeft >= 0 ? `, ${row.daysLeft ? `in ${count(row.daysLeft, "day")}` : "today"}` : ""}`}>

@@ -125,6 +125,8 @@ export interface IStorage {
     instalments?: Instalment[];
     unitLeaseStart?: Date | null;
     unitLeaseEnd?: Date | null;
+    /** More to do in the same transaction. If it fails, nobody is added. */
+    also?: (tx: Transaction, made: { user: User; lease: Lease | null }) => Promise<void>;
   }): Promise<{ user: User; unit: Unit | null; lease: Lease | null }>;
 
   // Expense methods
@@ -193,8 +195,10 @@ export interface IStorage {
 
 type NewLease = InsertLease & { rentFrequency?: RentFrequency };
 
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
 async function saveInstalments(
-  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  tx: Transaction,
   leaseId: string,
   instalments: Instalment[],
 ) {
@@ -751,6 +755,7 @@ export class DatabaseStorage implements IStorage {
     instalments?: Instalment[];
     unitLeaseStart?: Date | null;
     unitLeaseEnd?: Date | null;
+    also?: (tx: Transaction, made: { user: User; lease: Lease | null }) => Promise<void>;
   }): Promise<{ user: User; unit: Unit | null; lease: Lease | null }> {
     if (input.lease && !input.unitId) {
       throw new Error("A lease requires an associated unit");
@@ -807,6 +812,7 @@ export class DatabaseStorage implements IStorage {
         }
       }
 
+      await input.also?.(tx, { user, lease: createdLease });
       return { user, unit: assignedUnit, lease: createdLease };
     });
   }

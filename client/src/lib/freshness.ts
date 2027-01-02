@@ -33,8 +33,9 @@ export function keepFresh() {
   let touched = Date.now(), tried = Date.now();
   for (const event of ["pointerdown", "keydown", "scroll"]) addEventListener(event, () => { touched = Date.now(); }, { passive: true, capture: true });
   setInterval(() => {
-    const now = Date.now(), at = Number(snapshot().split(",")[0]);
-    if (!at || now - at < REFRESH_MS || now - tried < RETRY_MS || now - touched > IDLE_MS) return;
+    const now = Date.now(), [at, busy] = snapshot().split(",").map(Number);
+    // On a weak signal an answer can take over a minute. Asking again would drop it.
+    if (!at || busy || now - at < REFRESH_MS || now - tried < RETRY_MS || now - touched > IDLE_MS) return;
     if (document.hidden || !navigator.onLine || queryClient.isMutating() || document.querySelector("form, [role=dialog], [role=alertdialog]")) return;
     tried = now;
     void refresh();

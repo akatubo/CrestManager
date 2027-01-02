@@ -5,6 +5,7 @@ import { isPushService, pushPublicKey, removeSubscription, saveSubscription } fr
 import { sendRentReminders } from "./reminders.js";
 import { sendHotelReminders } from "./hotel-routes.js";
 import { sendRenewalReminders } from "./renewal-routes.js";
+import * as applications from "./applications.js";
 import { startRenewals } from "./renewals.js";
 
 const endpointSchema = z.string().max(1000).refine(isPushService, "This browser's notification service isn't supported");
@@ -61,6 +62,7 @@ export function registerAppRoutes(app: Express) {
       const result = await sendRentReminders();
       await sendRenewalReminders();
       await sendHotelReminders();
+      await applications.dailyRound();
       res.json(result);
     } catch (error) {
       next(error);

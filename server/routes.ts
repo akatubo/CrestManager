@@ -1,7 +1,7 @@
 import express, { type Express, type RequestHandler } from "express";
 import { createServer, type Server } from "http";
 import { storage } from "./storage.js";
-import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./auth.js";
+import { setupAuth, sanitizeUser, createInvitedAccount } from "./auth.js";
 import { sendInviteEmail } from "./email.js";
 import { databaseError } from "./db.js";
 import * as finance from "./finance.js";
@@ -10,6 +10,8 @@ import { registerAppRoutes } from "./app-routes.js";
 import { registerShortletRoutes } from "./shortlet-routes.js";
 import { registerHotelRoutes } from "./hotel-routes.js";
 import { registerRenewalRoutes } from "./renewal-routes.js";
+import { HELD, heldUnits, isHeld, requireNotHeld } from "./applications.js";
+import { registerApplicantRoutes, registerApplicationRoutes } from "./application-routes.js";
 import { requireNoRenewal } from "./renewals.js";
 import { hasOpenBookings } from "./shortlets.js";
 import { lagosDate, toKobo } from "../shared/rent.js";
@@ -41,7 +43,6 @@ import { teamGate } from "./team-access.js";
 import { canMessageStaff } from "./contacts.js";
 import { hiddenFromLandlord, keepContext, manages, may, sees, staffId, withinLimit } from "./team-context.js";
 import { z } from "zod";
-import { randomBytes } from "crypto";
 
 // Uploads are buffered in memory so their real type can be checked from the
 // bytes (see uploads.ts) before anything is stored.
@@ -142,6 +143,13 @@ async function accessiblePropertyIds(userId: string, role: string): Promise<Set<
   return new Set(props.map((p) => p.id));
 }
 
+/** Where a company manages the property, only the company sees its tenants' identity documents. */
+async function tenantsToReview(reviewer: { id: string; role: string }): Promise<any[]> {
+  const company = reviewer.role === "property_manager";
+  const found = [...(company ? await storage.getTenantsByManager(reviewer.id) : await storage.getTenantsByOwner(reviewer.id)), ...(await storage.getTenantsInvitedBy(reviewer.id))];
+  return found.filter((tenant) => company || !tenant.managerId);
+}
+
 /** May this manager/landlord review the given tenant's or staff member's identity? */
 async function canReviewIdentity(
   reviewer: { id: string; role: string },
@@ -149,12 +157,7 @@ async function canReviewIdentity(
 ): Promise<boolean> {
   if (reviewer.role !== "property_manager" && reviewer.role !== "landlord") return false;
   if (target.role === "tenant") {
-    const scoped =
-      reviewer.role === "property_manager"
-        ? await storage.getTenantsByManager(reviewer.id)
-        : await storage.getTenantsByOwner(reviewer.id);
-    const invited = await storage.getTenantsInvitedBy(reviewer.id);
-    return [...scoped, ...invited].some((t) => t.id === target.id);
+    return (await tenantsToReview(reviewer)).some((t) => t.id === target.id);
   }
   if (target.role === "maintenance_staff") {
     const propertyIds = Array.from(await accessiblePropertyIds(reviewer.id, reviewer.role));
@@ -295,6 +298,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
     },
   );
 
+  // Before the sign-in rules: applicants have a link, not an account.
+  registerApplicantRoutes(app);
   app.use("/api", requireVerified);
   app.use("/api", teamGate);
 
@@ -489,7 +494,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const unitList = await storage.getUnitsByProperty(propertyId);
-      res.json(unitList);
+      if (req.user.role === "maintenance_staff") return res.json(unitList);
+      const held = await heldUnits(propertyId);
+      res.json(unitList.map((unit) => ({ ...unit, held: held.has(unit.id) })));
     } catch (error) {
       next(error);
     }
@@ -564,6 +571,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (current?.currentTenantId || (await storage.getBlockingLeasesForUnit(req.params.id)).length) {
           return res.status(409).json({ error: "End the current lease before changing how this unit is let" });
         }
+        if (await isHeld(req.params.id)) return res.status(409).json({ error: HELD });
       }
       if (unitUpdates.rentalType && unitUpdates.rentalType !== "shortlet" && await hasOpenBookings(req.params.id)) {
         return res.status(409).json({ error: "Finish or cancel this unit's shortlet bookings before changing how it is let" });
@@ -658,6 +666,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // FIX (4): prevent more than one active/notice lease per unit.
       const status = parsed.data.status ?? "draft";
       if (status === "active" || status === "notice_given") {
+        await requireNotHeld(parsed.data.unitId);
         const blocking = await storage.getBlockingLeasesForUnit(parsed.data.unitId);
         if (blocking.length > 0) {
           return res.status(409).json({ error: "Unit already has an active or notice-period lease" });
@@ -758,6 +767,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (newStatus === "active" || newStatus === "notice_given") &&
         newStatus !== lease.status
       ) {
+        if (lease.status === "draft") await requireNotHeld(lease.unitId);
         const blocking = await storage.getBlockingLeasesForUnit(lease.unitId, lease.id);
         if (blocking.length > 0) {
           return res.status(409).json({ error: "Unit already has an active or notice-period lease" });
@@ -1543,6 +1553,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerShortletRoutes(app);
   registerHotelRoutes(app);
   registerRenewalRoutes(app);
+  registerApplicationRoutes(app);
   registerTeamRoutes(app);
 
   // ------------------------------------------------------------
@@ -1685,144 +1696,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Never expose passwords — tenant rows come from storage but include user fields
       res.json(tenants.map(sanitizeUser));
     } catch (error) {
-      next(error);
-    }
-  });
-
-  // FIX (6): Secure POST /api/tenants — manager/landlord creates tenant without session takeover
-  app.post("/api/tenants", async (req, res, next) => {
-    try {
-      if (!req.isAuthenticated()) return res.sendStatus(401);
-      if (req.user.role !== "property_manager" && req.user.role !== "landlord") {
-        return res.sendStatus(403);
-      }
-
-      const { phone, unitId, leaseStart, leaseEnd, rentAmount, depositAmount } = req.body;
-
-      const identity = z
-        .object({ name: z.string().trim().min(1), email: z.string().trim().email() })
-        .safeParse(req.body);
-      if (!identity.success) {
-        return res.status(400).json({ error: "A name and a valid email are required" });
-      }
-      const { name, email } = identity.data;
-
-      // FIX (4): parse ISO dates safely.
-      const parseDate = (v: any): Date | null => {
-        if (v === null || v === undefined || v === "") return null;
-        const d = new Date(v);
-        return isNaN(d.getTime()) ? null : d;
-      };
-      const leaseStartDate = parseDate(leaseStart);
-      const leaseEndDate = parseDate(leaseEnd);
-
-      let selectedUnit = null;
-      if (unitId) {
-        const ok = await canAccessUnit(req.user.id, req.user.role, unitId);
-        if (!ok) {
-          return res.status(403).json({ error: "Unit not accessible" });
-        }
-        selectedUnit = await storage.getUnit(unitId);
-        if (!selectedUnit || selectedUnit.status !== "vacant" || selectedUnit.currentTenantId) {
-          return res.status(409).json({ error: "Unit is no longer available" });
-        }
-        if (selectedUnit.rentalType !== "tenancy") return res.status(409).json({ error: NOT_FOR_TENANCY });
-        // FIX (4): assigning a unit requires a lease start date (lease is mandatory).
-        if (!leaseStartDate) {
-          return res.status(400).json({ error: "leaseStart is required when assigning a unit" });
-        }
-        if (leaseEndDate && leaseEndDate.getTime() < leaseStartDate.getTime()) {
-          return res.status(400).json({ error: "leaseEnd must be on or after leaseStart" });
-        }
-      }
-
-      let rent: ReturnType<typeof finance.rentTerms> | undefined;
-      if (selectedUnit && leaseStartDate) {
-        const amounts = insertLeaseSchema.pick({ rentAmount: true, depositAmount: true })
-          .safeParse({ rentAmount: rentAmount ?? selectedUnit.rentAmount, depositAmount });
-        if (!amounts.success) return res.status(400).json({ error: amounts.error.issues });
-        rent = finance.rentTerms(req.body, { startDate: leaseStartDate, endDate: leaseEndDate, rentAmount: amounts.data.rentAmount });
-      }
-
-      // Check email uniqueness
-      const existing = await storage.getUserByEmail(email);
-      if (existing) return res.status(400).json({ error: "User with this email already exists" });
-
-      // Always generated: the inviter never chooses someone else's password.
-      const plainPassword = randomBytes(8).toString("hex");
-      const hashedPwd = await hashPassword(plainPassword);
-
-      // FIX (4): create tenant + unit assignment + required lease atomically.
-      let result;
-      try {
-        result = await storage.createTenantWithLease({
-          tenant: {
-            name,
-            email,
-            phone: phone ?? null,
-            role: "tenant",
-            password: hashedPwd,
-            profilePhotoUrl: null,
-            invitedBy: req.user.id,
-          },
-          unitId: unitId || undefined,
-          unitLeaseStart: leaseStartDate,
-          unitLeaseEnd: leaseEndDate,
-          instalments: rent?.instalments,
-          lease: unitId && selectedUnit && leaseStartDate && rent
-            ? {
-                unitId,
-                tenantId: "", // set inside the transaction
-                propertyId: selectedUnit.propertyId,
-                startDate: leaseStartDate,
-                endDate: leaseEndDate,
-                rentAmount: rent.rentAmount,
-                rentFrequency: rent.rentFrequency,
-                depositAmount: depositAmount ?? null,
-                status: "active",
-                signedAt: new Date(),
-                createdBy: req.user.id,
-                notes: null,
-                noticeGivenAt: null,
-                terminatedAt: null,
-                terminationReason: null,
-                renewalOfLeaseId: null,
-              }
-            : undefined,
-        });
-      } catch (e: any) {
-        if (/no longer available|active or notice/i.test(e?.message ?? "")) {
-          return res.status(409).json({ error: e.message });
-        }
-        throw e;
-      }
-
-      if (result.lease) await finance.fixLeaseTerms(result.lease.id);
-
-      let propertyName: string | undefined;
-      if (selectedUnit) {
-        const property = await storage.getProperty(selectedUnit.propertyId);
-        propertyName = property?.name;
-      }
-      const { sent: inviteEmailSent } = await sendInviteEmail({
-        to: email,
-        name,
-        role: "tenant",
-        temporaryPassword: plainPassword,
-        invitedByName: req.user.name,
-        propertyName,
-      });
-
-      // Return sanitized user + temp password metadata (never store plaintext)
-      res.status(201).json({
-        user: sanitizeUser(result.user),
-        temporaryPassword: plainPassword, // caller should send to tenant securely
-        inviteEmailSent,
-        unit: result.unit,
-        lease: result.lease,
-      });
-    } catch (error) {
-      if (error instanceof finance.FinanceError) return res.status(error.status).json({ error: error.message });
       next(error);
     }
   });
@@ -2007,13 +1880,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.sendStatus(403);
       }
 
-      const scopedTenants =
-        req.user.role === "property_manager"
-          ? await storage.getTenantsByManager(req.user.id)
-          : await storage.getTenantsByOwner(req.user.id);
-      const invitedTenants = await storage.getTenantsInvitedBy(req.user.id);
       const tenantsById = new Map<string, any>();
-      for (const t of [...scopedTenants, ...invitedTenants]) tenantsById.set(t.id, t);
+      for (const t of await tenantsToReview(req.user)) tenantsById.set(t.id, t);
 
       const pendingTenants = Array.from(tenantsById.values())
         .filter((t: any) => t.kycStatus === "pending")

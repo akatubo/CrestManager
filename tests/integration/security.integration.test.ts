@@ -63,7 +63,9 @@ describe("identity documents", () => {
     await request(app).get(url).expect(401);
     await (await signIn("outsider")).get(url).expect(404);
     await (await signIn("tenant")).get(url).expect(404);
-    for (const viewer of [newcomer, await signIn("manager"), await signIn("owner")]) {
+    // The company checks tenants here, so the landlord doesn't see their ID.
+    await (await signIn("owner")).get(url).expect(404);
+    for (const viewer of [newcomer, await signIn("manager")]) {
       const res = await viewer.get(url).expect(200).expect("Content-Type", /image\/png/).expect("Cache-Control", /no-store/);
       expect(Buffer.compare(res.body, PNG)).toBe(0);
     }

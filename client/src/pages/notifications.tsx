@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { BedDouble, Bell, CalendarDays, Hotel, Info, MessageCircle, ShieldCheck, WalletCards, Wrench, type LucideIcon } from "lucide-react";
+import { BedDouble, Bell, CalendarDays, Hotel, Info, MessageCircle, ShieldCheck, UserRoundSearch, WalletCards, Wrench, type LucideIcon } from "lucide-react";
 import { Empty, Loaded, Page, Section } from "@/components/app/ui";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { ThisDevice } from "@/components/layout/app-status";
@@ -12,7 +12,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import type { Notification } from "@shared/schema";
 
-const ICONS: Record<string, LucideIcon> = { maintenance_request: Wrench, maintenance_update: Wrench, staff_assignment: Wrench, payment: WalletCards, rent: WalletCards, finance: WalletCards, lease: CalendarDays, message: MessageCircle, shortlet: BedDouble, hotel: Hotel, kyc_review: ShieldCheck };
+const ICONS: Record<string, LucideIcon> = { maintenance_request: Wrench, maintenance_update: Wrench, staff_assignment: Wrench, payment: WalletCards, rent: WalletCards, finance: WalletCards, lease: CalendarDays, application: UserRoundSearch, message: MessageCircle, shortlet: BedDouble, hotel: Hotel, kyc_review: ShieldCheck };
 
 export default function Notifications() {
   const { user } = useAuth();

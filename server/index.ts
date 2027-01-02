@@ -12,7 +12,8 @@ const safeError = (err: unknown) => {
 
 export async function createApp() {
   const app = express();
-  app.use(express.json());
+  // Didit signs the exact bytes it sends, so those are kept for its one address.
+  app.use(express.json({ verify: (req, _res, bytes) => { if (req.url?.startsWith("/api/didit/")) (req as Request & { rawBody?: Buffer }).rawBody = bytes; } }));
   app.use(express.urlencoded({ extended: false }));
 
   app.disable("x-powered-by");

@@ -329,7 +329,7 @@ describe("rental types", () => {
     await manager.patch(`/api/units/${shortlet.id}`).send({ rentalType: "tenancy" }).expect(200);
   });
   it("accept a new tenant with yearly rent above ₦100 million", async () => {
-    await manager.post("/api/tenants").send({ name: "N", email: "n@finance.invalid", unitId: "u", leaseStart: yearStart, leaseEnd: yearEnd, rentAmount: "250000000", rentFrequency: "annual" }).expect(201);
+    await manager.post("/api/leases").send({ tenantId: "tenant", propertyId: "p", unitId: "u", status: "active", startDate: yearStart, endDate: yearEnd, rentAmount: "250000000", rentFrequency: "annual" }).expect(201);
     expect((await landlord.get("/api/rent-schedule")).body[0]).toMatchObject({ amount: "250000000.00", dueDate: yearStart });
     await db.select().from(leases).where(eq(leases.unitId, "u"));
   });
