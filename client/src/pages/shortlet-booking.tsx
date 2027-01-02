@@ -13,6 +13,7 @@ import { useAccess, useAuth } from "@/hooks/use-auth";
 import type { Booking, BookingMoney, ShortletSettings } from "@shared/schema";
 import { addDays, lagosDate } from "@shared/rent";
 import { BOOKING_STATUS, SOURCES, nightsBetween, quote } from "@shared/shortlet";
+import { unitName } from "@shared/places";
 
 type Details = Record<"checkIn" | "checkOut" | "guestName" | "guestPhone" | "guestEmail" | "guests" | "source" | "sourceReference" | "accommodation" | "cleaningFee" | "deposit" | "notes", string>;
 const fromSite = (source: string) => source === "airbnb" || source === "booking_com";
@@ -87,7 +88,7 @@ export function NewBooking() {
             <Button type="button" size="sm" variant={block ? "default" : "outline"} aria-pressed={block} onClick={() => setBlock(true)}>Close dates</Button>
           </div>
           <Field id="unit" label="Unit"><select id="unit" className={selectClass} value={unit.id} onChange={(event) => setUnitId(event.target.value)}>
-            {units.data!.units.map((row) => <option key={row.id} value={row.id}>Unit {row.unitNumber}, {row.propertyName}</option>)}</select></Field>
+            {units.data!.units.map((row) => <option key={row.id} value={row.id}>{unitName(row.unitNumber, true)}, {row.propertyName}</option>)}</select></Field>
           <BookingFields value={value} set={set} block={block} maxGuests={unit.settings.maxGuests} calculated={calculated} />
           {!block && <p className="font-semibold">Total {naira(total)}{Number(value.deposit) > 0 && ` plus ${naira(value.deposit)} deposit`}</p>}
           <Button type="submit" disabled={save.isPending || !valid}>{save.isPending ? "Saving…" : block ? "Close these dates" : "Save booking"}</Button>
@@ -169,7 +170,7 @@ function EditForm({ view, done }: { view: BookingView; done: () => void }) {
 /** Ending a stay early, cancelling it, or recording that nobody came. */
 function endQuestion(view: BookingView, action: "cancel" | "no_show" | "check_out"): Question {
   const { booking, totals, property, unit } = view, block = booking.kind === "block";
-  const facts: Question["facts"] = [["Guest", guestOf(booking)], ["Unit", `${property.name}, unit ${unit.unitNumber}`], ["Dates", `${showDate(booking.checkIn)} to ${showDate(booking.checkOut)}`]];
+  const facts: Question["facts"] = [["Guest", guestOf(booking)], ["Unit", `${property.name}, ${unitName(unit.unitNumber)}`], ["Dates", `${showDate(booking.checkIn)} to ${showDate(booking.checkOut)}`]];
   if (action === "check_out") return { title: "Check out early?", body: `The guest is due to leave on ${showDate(booking.checkOut)}. The nights that are left become free. The price doesn't change.`, confirm: "Check out now", facts };
   return {
     title: block ? "Open these dates?" : action === "cancel" ? "Cancel this booking?" : "Record that the guest didn't arrive?", facts: block ? facts.slice(1) : facts, danger: !block,
@@ -227,7 +228,7 @@ export function BookingPage() {
         <Card>
           <CardContent className="space-y-4 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0"><h2 className="break-words text-xl font-semibold">{guestOf(booking)}</h2><p className="text-sm text-slate-600">{property.name}, <Link href={`/shortlets/units/${unit.id}`} className="underline">unit {unit.unitNumber}</Link></p></div>
+              <div className="min-w-0"><h2 className="break-words text-xl font-semibold">{guestOf(booking)}</h2><p className="text-sm text-slate-600">{property.name}, <Link href={`/shortlets/units/${unit.id}`} className="underline">{unitName(unit.unitNumber)}</Link></p></div>
               <Badge className={`${TONE[booking.status]} hover:${TONE[booking.status]}`}>{block && booking.status === "booked" ? "Closed" : block ? "Open again" : BOOKING_STATUS[booking.status]}</Badge>
             </div>
             <dl className="grid grid-cols-[repeat(2,minmax(0,1fr))] gap-4 text-sm sm:grid-cols-[repeat(4,minmax(0,1fr))]">

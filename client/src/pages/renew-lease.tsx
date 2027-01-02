@@ -15,6 +15,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
 import { buildSchedule, fromKobo, toKobo } from "@shared/rent";
 import { nextTerm, rentChange, renewalDocument, type RenewalDocument } from "@shared/renewal";
+import { unitName } from "@shared/places";
 
 const plain = (amount: string | null) => (amount ? String(Number(amount)) : "");
 
@@ -51,7 +52,7 @@ function Form({ lease }: { lease: EndingLease }) {
       save.mutate({ url: `/api/leases/${lease.leaseId}/renewals`, body: { endDate, rentFrequency, rentAmount: isCustom ? custom[0].amount : rent, instalments: isCustom ? custom : undefined, depositAmount, extraTerms } });
     }}>
       <Card><CardContent className="space-y-4 p-5">
-        <div><p className="font-semibold">{lease.tenantName}</p><p className="text-sm text-slate-600">{lease.propertyName}, unit {lease.unitNumber} · current lease {showDate(lease.startDate)} to {showDate(lease.endDate)}</p></div>
+        <div><p className="font-semibold">{lease.tenantName}</p><p className="text-sm text-slate-600">{lease.propertyName}, {unitName(lease.unitNumber)} · current lease {showDate(lease.startDate)} to {showDate(lease.endDate)}</p></div>
         <div className="grid gap-4 sm:grid-cols-2">
           <div><p className="text-sm font-medium">New term starts</p><p className="flex h-10 items-center">{showDate(term.startDate)}</p></div>
           <Field label="New term ends" error={tried && !endDate && "Choose when the new term ends."}>{(props) => <Input {...props} type="date" min={term.startDate} value={endDate} onChange={(event) => setEndDate(event.target.value)} />}</Field>

@@ -8,6 +8,7 @@ import {
 import { buildSchedule, fromKobo, lagosDate, percentOf, scaleKobo, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 
 import { managedBy, sees, staff, staffId, withinLimit } from "./team-context.js";
+import { unitName } from "../shared/places.js";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type Party = "manager" | "landlord";
@@ -256,19 +257,19 @@ async function postPayment(tx: Tx, payment: Payment, actorId: string) {
   const entries: NewEntry[] = [{
     ...base, kind: "income", amount: fromKobo(amount), heldBy,
     managerOwes: fromKobo(heldBy === "manager" ? amount : ZERO),
-    description: `Rent ${payment.period}, unit ${unit.unitNumber}`,
+    description: `Rent ${payment.period}, ${unitName(unit.unitNumber)}`,
   }];
   if (terms) {
     const percent = terms[`${unit.rentalType}FeePercent`];
     const fee = percentOf(amount, percent);
-    if (fee > ZERO) entries.push({ ...base, kind: "percent_fee", amount: fromKobo(fee), managerOwes: fromKobo(-fee), description: `Management fee ${Number(percent)}%, unit ${unit.unitNumber}` });
+    if (fee > ZERO) entries.push({ ...base, kind: "percent_fee", amount: fromKobo(fee), managerOwes: fromKobo(-fee), description: `Management fee ${Number(percent)}%, ${unitName(unit.unitNumber)}` });
     const fixed = toKobo(terms[`${unit.rentalType}FeeFixed`]);
     // Charged once per instalment, however many part-payments it takes.
     const [charged] = payment.instalmentId
       ? await tx.select({ id: ledgerEntries.id }).from(ledgerEntries)
           .where(and(eq(ledgerEntries.instalmentId, payment.instalmentId), eq(ledgerEntries.kind, "fixed_fee"), live()))
       : [];
-    if (fixed > ZERO && !charged) entries.push({ ...base, kind: "fixed_fee", amount: fromKobo(fixed), managerOwes: fromKobo(-fixed), description: `Fixed management fee, unit ${unit.unitNumber}` });
+    if (fixed > ZERO && !charged) entries.push({ ...base, kind: "fixed_fee", amount: fromKobo(fixed), managerOwes: fromKobo(-fixed), description: `Fixed management fee, ${unitName(unit.unitNumber)}` });
   }
   await tx.insert(ledgerEntries).values(entries);
 }

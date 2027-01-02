@@ -53,7 +53,9 @@ describe("invite emails", () => {
     const res = await manager.post("/api/properties").send({
       name: "New Build",
       address: "123 Street",
-      region: "Lagos",
+      region: "Bodija",
+      city: "Ibadan",
+      state: "Oyo",
       ownerEmail: "new-owner@integration.invalid",
       ownerName: "New Owner",
     }).expect(201);

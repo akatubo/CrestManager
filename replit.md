@@ -181,6 +181,12 @@ The application implements comprehensive role-based access:
 - The daily `/api/cron/rent-reminders` job also closes expired links and releases their units, sends one reminder 2 days before a link expires, and deletes unsuccessful applicants' answers and files 90 days after closing. Didit's copy is deleted at the same time. For approved applicants, Didit keeps its copy for as long as its data-retention setting says.
 - Needs migration `0014_applicant_checks.sql` (`npm run db:migrate`) before deploying.
 
+### Property details
+- `region` is the area or estate and may be blank. `state` and `city` are required when a property is added or edited, but older properties have none until someone edits them.
+- The lists (states, towns, building types, facilities) and how an address or unit name is written live in `shared/places.ts`. Use `placeOf()` and `unitName()` rather than joining the parts by hand. What the server accepts is in `shared/property.ts`.
+- Tenants can see the caretaker's phone, never the owner's. A manager can add an owner's phone only where there is none.
+- Needs migration `0015_property_details.sql` (`npm run db:migrate`) before deploying. **Without it, no page that reads properties works.**
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL

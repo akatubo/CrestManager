@@ -86,4 +86,12 @@ export function registerTeamRoutes(app: Express) {
     if (!property || (property.ownerId !== user.id && !manages(user.id, property))) throw new FinanceError(404, "Property not found");
     return { name: property.managerId ? (await team.leadOf(property.id))?.name ?? null : null };
   }));
+
+  /** How the company reaches a property's landlord. Never shown to tenants. */
+  app.get("/api/properties/:id/owner", company, handle(async (req, user) => {
+    const property = await storage.getProperty(req.params.id);
+    const owner = property && manages(user.id, property) ? await storage.getUser(property.ownerId) : undefined;
+    if (!owner) throw new FinanceError(404, "Property not found");
+    return { id: owner.id, name: owner.name, email: owner.email, phone: owner.phone };
+  }));
 }

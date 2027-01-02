@@ -10,6 +10,7 @@ import {
 import { hiddenFromLandlord, managedBy, staff, staffId, withinLimit } from "./team-context.js";
 import { addDays, fromKobo, lagosDate, percentOf, toKobo } from "../shared/rent.js";
 import { dayName, eachNight, nightsBetween, quote } from "../shared/shortlet.js";
+import { placeOf, unitName } from "../shared/places.js";
 
 const ZERO = BigInt(0);
 const ACTIVE: Booking["status"][] = ["booked", "checked_in", "checked_out"];
@@ -176,8 +177,8 @@ export async function changeStay(user: User, id: string, action: StayAction, rea
       await tx.insert(maintenanceRequests).values({
         unitId: unit.id, propertyId: property.id, requestedBy: user.id, bookingId: id,
         assignedTo: cleaner?.id, assignedAt: cleaner ? new Date() : null,
-        title: `Clean unit ${unit.unitNumber}`, description: "The guest has checked out. Clean the unit and check for damage.",
-        category: "cleaning", priority: "high", location: `${property.name}, ${property.address}`,
+        title: `Clean ${unitName(unit.unitNumber)}`, description: "The guest has checked out. Clean the unit and check for damage.",
+        category: "cleaning", priority: "high", location: `${property.name}, ${placeOf(property)}`,
       });
       return { booking: await set({ status: "checked_out", checkOut: left }), unit, property, cleanerId: cleaner?.id ?? null };
     }
@@ -242,7 +243,7 @@ async function holder(tx: Tx, { booking, property, unit }: Locked) {
   return { terms, heldBy };
 }
 
-const label = (booking: Booking, unit: Unit) => `unit ${unit.unitNumber}, ${dayName(booking.checkIn)} to ${dayName(booking.checkOut)}`;
+const label = (booking: Booking, unit: Unit) => `${unitName(unit.unitNumber)}, ${dayName(booking.checkIn)} to ${dayName(booking.checkOut)}`;
 
 /** Writes one confirmed payment, refund or kept deposit to the ledger. */
 async function post(tx: Tx, locked: Locked, row: BookingMoney, actorId: string) {

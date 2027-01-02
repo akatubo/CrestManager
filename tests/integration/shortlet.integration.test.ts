@@ -145,7 +145,7 @@ describe("arrivals, departures and cleaning", () => {
     const next = await booked(0, 2);
     expect((await act(next, "check_in").expect(409)).body.error).toContain("cleaned");
     const [job] = await db.select().from(maintenanceRequests);
-    expect(job).toMatchObject({ bookingId: id, assignedTo: "staff", category: "cleaning", location: "P, A" });
+    expect(job).toMatchObject({ bookingId: id, assignedTo: "staff", category: "cleaning", location: "P, A, Lagos" });
     expect(await db.select().from(notifications).where(eq(notifications.userId, "staff"))).toHaveLength(1);
     const calendar = async () => (await manager.get(`/api/shortlets/calendar?from=${today}&to=${day(30)}`).expect(200)).body;
     expect((await calendar()).units[0].ready).toBe(false);

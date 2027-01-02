@@ -12,6 +12,7 @@ import {
   CHECKS, CONSENT_VERSION, hasGuarantor, ID_FILES, isOpen, KEEP_DAYS, LINK_DAYS, MAX_CORRECTIONS, MAX_FILES, MAX_ID_TRIES, neededChecks, OPEN_STATUSES, unfinished,
   type Answers, type CheckKind, type CheckResult, type FileKind,
 } from "../shared/application.js";
+import { placeOf, unitName } from "../shared/places.js";
 
 const DAY_MS = 86_400_000;
 type Row = typeof tenantApplications.$inferSelect;
@@ -21,7 +22,7 @@ const placed = () => db.select(applied).from(tenantApplications).innerJoin(prope
 const gone = () => new FinanceError(404, "Not found");
 const linkEnd = () => new Date(Date.now() + LINK_DAYS * DAY_MS);
 const open = inArray(tenantApplications.status, [...OPEN_STATUSES]);
-const where = ({ property, unit }: Pick<Placed, "property" | "unit">) => `unit ${unit.unitNumber}, ${property.name}`;
+const where = ({ property, unit }: Pick<Placed, "property" | "unit">) => `${unitName(unit.unitNumber)}, ${property.name}`;
 /** The company looks after the checks. A landlord does only where there is no company. */
 const keeperOf = (property: Property) => property.managerId ?? property.ownerId;
 const companyOf = async (property: Property) => (await storage.getUser(keeperOf(property)))?.name ?? "Your property manager";
@@ -295,7 +296,7 @@ const agreed = (at: Placed) => { if (!filling(at).application.consentAt) throw n
 export async function form(at: Placed) {
   const { application, property, unit } = at, editing = application.status === "invited" || application.status === "changes", status = application.identityStatus;
   return {
-    status: application.status, name: application.name, company: await companyOf(property), propertyName: property.name, address: property.address, unitNumber: unit.unitNumber,
+    status: application.status, name: application.name, company: await companyOf(property), propertyName: property.name, address: placeOf(property), unitNumber: unit.unitNumber,
     startDate: application.startDate, endDate: application.endDate, rentAmount: application.rentAmount, rentFrequency: application.rentFrequency, depositAmount: application.depositAmount,
     expiresAt: application.linkExpiresAt, consentAt: application.consentAt, requestNote: application.status === "changes" ? application.requestNote : null,
     answers: editing ? { ...application.details, about: { fullName: application.name, phone: application.phone ?? "", ...application.details.about } } : {}, files: editing ? await fileList(application.id) : [],

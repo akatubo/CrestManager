@@ -12,6 +12,7 @@ import { useAccess, useAuth } from "@/hooks/use-auth";
 import { ageText, daysSince, money, showDate, showTime, words } from "@/lib/format";
 import { PRIORITY, REPAIR_STATUS, isOpenRepair, useProperties, useRepairs, useTenants, type Repair } from "@/lib/records";
 import type { Unit } from "@shared/schema";
+import { unitName } from "@shared/places";
 
 const costWaits = (row: Repair) => !!row.estimatedCost && Number(row.estimatedCost) > Number(row.approvedCost ?? 0);
 
@@ -49,7 +50,7 @@ export default function RepairPage() {
 
   const landlord = user?.role === "landlord", manages = landlord || can("maintenance");
   const property = properties.data?.find((row) => row.id === repair?.propertyId), unit = units.data?.find((row) => row.id === repair?.unitId);
-  const place = property ? `${property.name}${unit ? `, unit ${unit.unitNumber}` : ""}` : "";
+  const place = property ? `${property.name}${unit ? `, ${unitName(unit.unitNumber)}` : ""}` : "";
   const tenant = tenants.data?.find((row) => row.id === repair?.requestedBy);
   const photos = Array.isArray(repair?.photos) ? (repair!.photos as unknown[]).filter((url): url is string => typeof url === "string") : [];
 

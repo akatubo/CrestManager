@@ -1,3 +1,4 @@
+import { placeOf } from "../shared/places.js";
 import { sendAlerts } from "./alerts.js";
 import {
   users,
@@ -90,6 +91,7 @@ export interface IStorage {
   getPropertiesByManager(managerId: string): Promise<Property[]>;
   getProperty(id: string): Promise<Property | undefined>;
   createProperty(property: InsertProperty): Promise<Property>;
+  fillPhone(userId: string, phone: string): Promise<void>;
   updateProperty(id: string, updates: Partial<Property>): Promise<Property>;
 
   // Unit methods
@@ -457,6 +459,11 @@ export class DatabaseStorage implements IStorage {
   async getProperty(id: string): Promise<Property | undefined> {
     const [property] = await db.select().from(properties).where(eq(properties.id, id));
     return property || undefined;
+  }
+
+  /** Adds a phone number to an account that has none. Never replaces one. */
+  async fillPhone(userId: string, phone: string): Promise<void> {
+    await db.update(users).set({ phone }).where(and(eq(users.id, userId), sql`COALESCE(${users.phone}, '') = ''`));
   }
 
   async createProperty(property: InsertProperty): Promise<Property> {
@@ -885,13 +892,13 @@ export class DatabaseStorage implements IStorage {
 
   async getMaintenanceRequestsByAssignee(assigneeId: string): Promise<Job[]> {
     const rows = await db
-      .select({ request: maintenanceRequests, propertyName: properties.name, address: properties.address, region: properties.region, unitNumber: units.unitNumber })
+      .select({ request: maintenanceRequests, propertyName: properties.name, place: { address: properties.address, region: properties.region, city: properties.city, state: properties.state }, unitNumber: units.unitNumber })
       .from(maintenanceRequests)
       .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
       .innerJoin(units, eq(maintenanceRequests.unitId, units.id))
       .where(eq(maintenanceRequests.assignedTo, assigneeId))
       .orderBy(desc(maintenanceRequests.createdAt));
-    return rows.map(({ request, address, region, ...place }) => ({ ...request, ...place, propertyAddress: `${address}, ${region}` }));
+    return rows.map(({ request, place, ...row }) => ({ ...request, ...row, propertyAddress: placeOf(place) }));
   }
 
   async getMaintenanceRequestsByManager(managerId: string): Promise<AssignedRequest[]> {

@@ -7,6 +7,7 @@ import { useAccess } from "@/hooks/use-auth";
 import { count, rentText, showDate } from "@/lib/format";
 import type { RentFrequency } from "@shared/rent";
 import { SOON_DAYS } from "@shared/renewal";
+import { unitName } from "@shared/places";
 
 export type RenewalSummary = { id: string; status: "pending" | "approved" | "started" | "rejected" | "cancelled"; startDate: string; endDate: string; rentAmount: string; rentFrequency: RentFrequency; reason: string | null; signedBy: string[] };
 type Names = { leaseId: string; tenantName: string; propertyName: string; unitNumber: string };
@@ -22,14 +23,14 @@ const endText = (row: EndingLease) => row.daysLeft < 0 ? `Ended ${showDate(row.e
 
 const Who = ({ row }: { row: Names }) => <>
   <p className="break-words font-semibold">{row.tenantName}</p>
-  <p className="break-words text-sm text-muted-foreground">{row.propertyName}, unit {row.unitNumber}</p>
+  <p className="break-words text-sm text-muted-foreground">{row.propertyName}, {unitName(row.unitNumber)}</p>
 </>;
 
 /** One lease. `quiet` is for leases that need nothing yet. */
 function LeaseRow({ row, quiet }: { row: EndingLease; quiet?: boolean }) {
   const canChange = useAccess().can("leases"), { ask, dialog } = useAsk();
   const open = isOpen(row), past = row.daysLeft < 0, status = row.renewal?.status;
-  const facts = [["Tenant", row.tenantName], ["Unit", `${row.propertyName}, unit ${row.unitNumber}`], [past ? "Lease ended" : "Lease ends", showDate(row.endDate)]] as Question["facts"];
+  const facts = [["Tenant", row.tenantName], ["Unit", `${row.propertyName}, ${unitName(row.unitNumber)}`], [past ? "Lease ended" : "Lease ends", showDate(row.endDate)]] as Question["facts"];
   const mark = (ending: boolean) => ask(ending
     ? { title: "Not renewing this lease?", body: "The unit stays let until you confirm the tenant has left. You can change your mind before then.", confirm: "Not renewing", facts }
     : { title: "Allow this lease to be renewed again?", confirm: "Allow renewal", facts },

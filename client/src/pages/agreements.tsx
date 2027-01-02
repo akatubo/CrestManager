@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/hooks/use-auth";
 import { lagosDate } from "@shared/rent";
 import type { ManagementAgreement, Property, Unit } from "@shared/schema";
+import { unitName } from "@shared/places";
 
 type Collector = "manager" | "landlord";
 type Exception = { propertyId: string; unitId: string | null; collector: Collector };
@@ -26,7 +27,7 @@ function UnitPicker({ row, onChange }: { row: Exception; onChange: (unitId: stri
   return (
     <select aria-label="Unit" className={selectClass} value={row.unitId ?? ""} onChange={(event) => onChange(event.target.value || null)}>
       <option value="">Whole property</option>
-      {(units.data ?? []).map((unit) => <option key={unit.id} value={unit.id}>Unit {unit.unitNumber}</option>)}
+      {(units.data ?? []).map((unit) => <option key={unit.id} value={unit.id}>{unitName(unit.unitNumber, true)}</option>)}
     </select>
   );
 }

@@ -5,6 +5,7 @@ import { forOwnersAndManagers, handle } from "./finance-routes.js";
 import * as renewals from "./renewals.js";
 import { calendarDateSchema, optionalNonNegativeMoneySchema, positiveMoneySchema, rentTermsSchema, type User } from "../shared/schema.js";
 import { longDate } from "../shared/renewal.js";
+import { unitName } from "../shared/places.js";
 
 const proposeSchema = rentTermsSchema.extend({
   endDate: calendarDateSchema, rentAmount: positiveMoneySchema, depositAmount: optionalNonNegativeMoneySchema,
@@ -15,7 +16,7 @@ const signSchema = z.object({ name: z.string().trim().min(1, "Type your full nam
 
 const notify = (userIds: (string | null | undefined)[], title: string, message: string, relatedId: string, propertyId?: string) =>
   Promise.all(Array.from(new Set(userIds)).map((userId) => userId ? storage.createNotification({ userId, type: "lease", title, message, relatedId, isRead: false }, propertyId ? { propertyId } : undefined) : undefined));
-const where = (place: renewals.Placed) => `unit ${place.unitNumber}, ${place.property.name}`;
+const where = (place: renewals.Placed) => `${unitName(place.unitNumber)}, ${place.property.name}`;
 const others = (user: User, place: renewals.Placed) => [place.property.ownerId, place.property.managerId].filter((id) => id !== user.id);
 
 type Result = Awaited<ReturnType<typeof renewals.decide>>;

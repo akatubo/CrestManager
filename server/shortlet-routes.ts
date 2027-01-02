@@ -10,6 +10,7 @@ import { isCalendarUrl } from "./ical.js";
 import * as shortlets from "./shortlets.js";
 import { calendarDateSchema, nonNegativeMoneySchema, positiveMoneySchema, type Booking, type Property, type Unit, type User } from "../shared/schema.js";
 import { dayName } from "../shared/shortlet.js";
+import { unitName } from "../shared/places.js";
 
 const text = (max: number) => z.string().trim().max(max).transform((value) => value || undefined).optional();
 /** For details that can be cleared by saving an empty box. */
@@ -50,7 +51,7 @@ const naira = (amount: string) => `₦${Number(amount).toLocaleString("en-NG")}`
 const notify = (userId: string | null | undefined, title: string, message: string, relatedId: string, propertyId?: string, also?: string | null) =>
   userId ? storage.createNotification({ userId, type: "shortlet", title, message, relatedId, isRead: false }, propertyId ? { propertyId, also } : undefined) : undefined;
 const other = (user: User, property: Property) => (property.ownerId === user.id ? property.managerId : property.ownerId);
-const stay = (booking: Booking, unit: Unit, property: Property) => `Unit ${unit.unitNumber}, ${property.name}, ${dayName(booking.checkIn)} to ${dayName(booking.checkOut)}`;
+const stay = (booking: Booking, unit: Unit, property: Property) => `${unitName(unit.unitNumber, true)}, ${property.name}, ${dayName(booking.checkIn)} to ${dayName(booking.checkOut)}`;
 
 const range = (query: unknown) => z.object({ from: calendarDateSchema, to: calendarDateSchema }).parse(query);
 
@@ -77,7 +78,7 @@ export function registerShortletRoutes(app: Express) {
   app.post("/api/shortlets/bookings/:id/status", guard, handle(async (req, user) => {
     const input = z.object({ action: z.enum(["check_in", "check_out", "cancel", "no_show"]), reason: text(500) }).parse(req.body);
     const { booking, unit, property, cleanerId } = await shortlets.changeStay(user, req.params.id, input.action, input.reason);
-    if (input.action === "check_out") await notify(cleanerId, "Unit to clean", `Unit ${unit.unitNumber}, ${property.name}. The guest has checked out.`, booking.id);
+    if (input.action === "check_out") await notify(cleanerId, "Unit to clean", `${unitName(unit.unitNumber, true)}, ${property.name}. The guest has checked out.`, booking.id);
     if (booking.kind === "guest" && (input.action === "cancel" || input.action === "no_show")) {
       await notify(other(user, property), input.action === "cancel" ? "Shortlet booking cancelled" : "Shortlet guest didn't arrive", `${stay(booking, unit, property)}${input.reason ? `: ${input.reason}` : ""}`, booking.id, property.id);
     }

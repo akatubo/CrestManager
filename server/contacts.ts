@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "./db.js";
 import { maintenanceRequests, properties, propertyStaffAssignments, teamMembers, units, users, type User } from "../shared/schema.js";
 import { activeMember, leadOf, loadStaff } from "./team.js";
+import { unitName } from "../shared/places.js";
 
 type Person = { id: string; role: string };
 export type Contact = { id: string; name: string; about: string };
@@ -71,7 +72,7 @@ export async function contactsFor(user: User): Promise<Contact[]> {
   return [
     ...(loaded ? [{ id: companyId, name: loaded.company.name, about: "Your company" }] : []),
     ...team.map((person) => ({ ...person, about: "Team" })),
-    ...tenants.map(({ unit, property, ...person }) => ({ ...person, about: `Tenant, unit ${unit}, ${property}` })),
+    ...tenants.map(({ unit, property, ...person }) => ({ ...person, about: `Tenant, ${unitName(unit)}, ${property}` })),
     ...landlords.map((person) => ({ ...person, about: "Landlord" })),
   ];
 }

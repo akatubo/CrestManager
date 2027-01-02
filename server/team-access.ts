@@ -5,6 +5,7 @@ import { activityLog, bookingMoney, bookings, calendarFeeds, expenses, hotelPayo
 import type { Permission, Report } from "../shared/team.js";
 import { loadStaff } from "./team.js";
 import { asStaff } from "./team-context.js";
+import { unitName } from "../shared/places.js";
 
 /** Finds the property a record belongs to. */
 const PLACES = {
@@ -61,7 +62,7 @@ export const RULES: Record<string, Rule> = {
 
   // Properties, units, tenants and leases
   "GET /api/properties": { need: "any" }, "GET /api/properties/:property": { need: "any" }, "GET /api/properties/:property/units": { need: "any" },
-  "GET /api/properties/:property/contact": { need: "any" },
+  "GET /api/properties/:property/contact": { need: "any" }, "GET /api/properties/:property/owner": { need: can("message_landlords") },
   "POST /api/properties": { need: "owner", log: "Added a property" },
   "PATCH /api/properties/:property": { need: "owner", log: "Changed a property's details" },
   "POST /api/properties/:property/units": { need: can("units"), log: "Added a unit" },
@@ -195,7 +196,7 @@ function describe(sent: Record<string, unknown>, result: unknown) {
   const about = (result as { about?: unknown } | null)?.about;
   if (typeof about === "string") parts.push(words(about));
   const money = { "": paidAmount ?? amount ?? (typeof approve === "boolean" || status ? found.amount : undefined), "Revenue ": revenue, "Stay ": stay, "Deposit ": type ? deposit : undefined, "Kept ": keep, "Estimate ": estimatedCost, "Rent ": rentAmount, "Limit ": confirmLimit };
-  for (const value of [name, title, unitNumber && `Unit ${unitNumber}`, role, type, action, status, description]) if (value && typeof value === "string") parts.push(words(value));
+  for (const value of [name, title, unitNumber && unitName(String(unitNumber), true), role, type, action, status, description]) if (value && typeof value === "string") parts.push(words(value));
   for (const value of [approve, confirm]) if (typeof value === "boolean") parts.push(value ? "Approved" : "Not approved");
   if (typeof assigned === "boolean") parts.push(assigned ? "Assigned" : "Removed");
   for (const [label, value] of Object.entries(money)) if (value && Number(value) > 0) parts.push(`${label}${naira(value)}`);

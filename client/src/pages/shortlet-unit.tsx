@@ -12,6 +12,7 @@ import { useAccess } from "@/hooks/use-auth";
 import { useToast } from "@/hooks/use-toast";
 import type { CalendarFeed, ShortletSettings } from "@shared/schema";
 import { SOURCES } from "@shared/shortlet";
+import { unitName } from "@shared/places";
 
 type UnitView = { unit: { id: string; unitNumber: string; rentAmount: string }; property: { id: string; name: string; hasManager: boolean }; settings: ShortletSettings; feeds: CalendarFeed[]; staff: { id: string; name: string }[] };
 
@@ -87,7 +88,7 @@ export default function ShortletUnit() {
   const query = useQuery<UnitView>({ queryKey: [`/api/shortlets/units/${id}/settings`], staleTime: 0 });
   const view = query.data, canChange = useAccess().can("shortlets");
   return (
-    <FinancePage title={view ? `Unit ${view.unit.unitNumber}` : "Shortlet unit"} subtitle={view?.property.name ?? "Shortlets"} current="/shortlets">
+    <FinancePage title={view ? unitName(view.unit.unitNumber, true) : "Shortlet unit"} subtitle={view?.property.name ?? "Shortlets"} current="/shortlets">
       <QueryState query={query}>
         {view && <fieldset disabled={!canChange} className="min-w-0 space-y-5">
           <Rates view={view} />

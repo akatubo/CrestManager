@@ -13,6 +13,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Booking } from "@shared/schema";
 import { addDays, addMonths, lagosDate } from "@shared/rent";
 import { SOURCES, eachNight } from "@shared/shortlet";
+import { unitName } from "@shared/places";
 
 /** Wide enough to tap. */
 const CELL = 44;
@@ -41,7 +42,7 @@ function Month({ data, units, days, today }: { data: CalendarData; units: Calend
             if (!booking) {
               cells.push(days[i] < today || !canBook ? <div key={i} className="border-l border-slate-100 bg-slate-50" /> : (
                 // The New booking button is the keyboard route to the same form.
-                <Link key={i} tabIndex={-1} href={`/shortlets/new?unit=${unit.id}&date=${days[i]}`} aria-label={`Book unit ${unit.unitNumber} from ${showDate(days[i])}`} className="border-l border-slate-100 hover:bg-blue-50" />
+                <Link key={i} tabIndex={-1} href={`/shortlets/new?unit=${unit.id}&date=${days[i]}`} aria-label={`Book ${unitName(unit.unitNumber)} from ${showDate(days[i])}`} className="border-l border-slate-100 hover:bg-blue-50" />
               ));
               i++;
               continue;
@@ -74,7 +75,7 @@ function Month({ data, units, days, today }: { data: CalendarData; units: Calend
 function Approval({ row, unit, landlord }: { row: CalendarData["approvals"][number]; unit?: CalendarUnit; landlord: boolean }) {
   const { ask, dialog } = useAsk();
   const what = row.type === "refund" ? `Refund ${naira(row.amount)}` : `Keep ${naira(row.amount)} of the deposit`;
-  const facts = [["Guest", guestOf(row.booking)], ["Unit", unit ? `${unit.propertyName}, unit ${unit.unitNumber}` : "—"], ["Amount", naira(row.amount)], ["Reason given", row.reason ?? "—"]] as Question["facts"];
+  const facts = [["Guest", guestOf(row.booking)], ["Unit", unit ? `${unit.propertyName}, ${unitName(unit.unitNumber)}` : "—"], ["Amount", naira(row.amount)], ["Reason given", row.reason ?? "—"]] as Question["facts"];
   const answer = (approve: boolean) => ask(approve ? { title: `${what}?`, body: row.type === "refund" ? "It counts as money returned to the guest." : "It becomes income and doesn't go back to the guest.", confirm: "Approve", facts } : { title: "Reject this request?", confirm: "Reject", danger: true, facts, reason: { label: "Why are you rejecting it?", hint: "Your manager will see this.", optional: true } },
     { url: `/api/shortlets/money/${row.id}/decision`, body: (reason?: string) => ({ approve, reason: reason ?? "" }), said: approve ? "Approved" : "Rejected" });
   return (
@@ -82,7 +83,7 @@ function Approval({ row, unit, landlord }: { row: CalendarData["approvals"][numb
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0"><p className="font-medium">{what}</p>
           <p className="text-slate-600">{row.reason}</p>
-          <Link href={`/shortlets/bookings/${row.bookingId}`} className="inline-flex min-h-11 items-center text-primary underline underline-offset-4 lg:min-h-0">{guestOf(row.booking)}, unit {unit?.unitNumber}</Link></div>
+          <Link href={`/shortlets/bookings/${row.bookingId}`} className="inline-flex min-h-11 items-center text-primary underline underline-offset-4 lg:min-h-0">{guestOf(row.booking)}, {unitName(unit?.unitNumber)}</Link></div>
         {landlord ? (
           <div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => answer(true)}>Approve</Button><Button size="sm" variant="ghost" onClick={() => answer(false)}>Reject</Button></div>
         ) : <Status tone="due">Waiting for the landlord</Status>}
@@ -126,7 +127,7 @@ export default function Shortlets() {
     return (
       <li key={row.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm">
         <Link href={`/shortlets/bookings/${row.id}`} className="min-w-0 hover:underline"><span className="font-medium">{guestOf(row)}</span>
-          <span className="block text-slate-600">{unit?.propertyName}, unit {unit?.unitNumber} · {action === "check_in" ? `from ${unit?.settings.checkInTime}` : `by ${unit?.settings.checkOutTime}`}</span>
+          <span className="block text-slate-600">{unit?.propertyName}, {unitName(unit?.unitNumber)} · {action === "check_in" ? `from ${unit?.settings.checkInTime}` : `by ${unit?.settings.checkOutTime}`}</span>
           {(action === "check_in" ? row.checkIn : row.checkOut) < today && <span className="block text-amber-800">Was due {showDate(action === "check_in" ? row.checkIn : row.checkOut)}</span>}</Link>
         {canBook && <Button size="sm" variant="outline" disabled={act.isPending} aria-label={`${label} ${guestOf(row)}`} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${row.id}/status`, body: { action } })}>{label}</Button>}
       </li>
@@ -147,7 +148,7 @@ export default function Shortlets() {
             {problems.length > 0 && <Card className="border-red-300"><CardContent className="space-y-2 p-4 text-sm" role="alert">
               {problems.map((feed) => {
                 const unit = unitOf(feed.unitId);
-                return <div key={feed.id}><Link href={`/shortlets/units/${feed.unitId}`} className="font-medium underline">{SOURCES[feed.source]}, unit {unit?.unitNumber}</Link>
+                return <div key={feed.id}><Link href={`/shortlets/units/${feed.unitId}`} className="font-medium underline">{SOURCES[feed.source]}, {unitName(unit?.unitNumber)}</Link>
                   {feed.lastError && <p>Not updating: {feed.lastError}</p>}
                   {feed.conflicts.map((row) => <p key={row.uid}>Possible double booking: {showDate(row.checkIn)} to {showDate(row.checkOut)} is also booked on {SOURCES[feed.source]}.</p>)}</div>;
               })}
@@ -159,7 +160,7 @@ export default function Shortlets() {
             <Card><h2 className="border-b px-4 py-3 font-semibold">Today</h2>
               {!arriving.length && !leaving.length && !dirty.length ? <p className="p-4 text-sm text-slate-600">No arrivals, departures or cleaning today.</p> : <ul className="divide-y">
                 {leaving.map((row) => stay(row, "check_out", "Check out"))}
-                {dirty.map((unit) => <li key={unit.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm"><span><span className="font-medium">Clean unit {unit.unitNumber}</span><span className="block text-slate-600">{unit.propertyName}</span></span>
+                {dirty.map((unit) => <li key={unit.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm"><span><span className="font-medium">Clean {unitName(unit.unitNumber)}</span><span className="block text-slate-600">{unit.propertyName}</span></span>
                   {canBook && <Button size="sm" variant="outline" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/units/${unit.id}/ready`, body: {} })}>Mark ready</Button>}</li>)}
                 {arriving.map((row) => stay(row, "check_in", "Check in"))}
               </ul>}

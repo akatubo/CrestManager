@@ -11,7 +11,7 @@ export function ReceiptBody({ receipt }: { receipt: ReceiptData }) {
       <div className="mb-4 text-center">
         <CheckCircle2 className="mx-auto h-9 w-9 text-green-700" aria-hidden />
         <p className="mt-2 text-sm text-muted-foreground">Payment received</p>
-        <p className="font-display text-[28px] font-semibold tabular-nums leading-tight">{money(receipt.amount)}</p>
+        <p className="text-[28px] font-bold tabular-nums leading-tight">{money(receipt.amount)}</p>
       </div>
       <Facts items={[
         ["From", receipt.tenant], ["For", receipt.place], ["Rent due", showMonth(receipt.period)], ["Received", showDate(receipt.date)],

@@ -1,3 +1,5 @@
+import { propertyFields } from "./property.js";
+import type { BuildingType, Facility, State } from "./places.js";
 import { sql, relations } from "drizzle-orm";
 import { primaryKey, pgTable, pgView, text, varchar, timestamp, decimal, integer, boolean, json, jsonb, uniqueIndex, index, customType, date, bigint, type AnyPgColumn } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
@@ -89,7 +91,18 @@ export const properties = pgTable("properties", {
     enum: ["tenancy_house", "shortlet_apartment", "hotel"],
   }).default("tenancy_house").notNull(),
   address: text("address").notNull(),
+  // The area or estate, such as Bodija. May be blank.
   region: text("region").notNull(),
+  city: text("city"),
+  state: text("state").$type<State>(),
+  landmark: text("landmark"),
+  buildingType: text("building_type").$type<BuildingType>(),
+  floors: integer("floors"),
+  yearBuilt: integer("year_built"),
+  facilities: jsonb("facilities").$type<Facility[]>().default([]).notNull(),
+  // Someone at the property to call. Tenants there can see this.
+  caretakerName: text("caretaker_name"),
+  caretakerPhone: text("caretaker_phone"),
   location: jsonb("location").$type<{ lat: number; lng: number }>(),
   photoUrls: jsonb("photo_urls").$type<string[]>(),
   ownerId: varchar("owner_id").references(() => users.id).notNull(),
@@ -1042,6 +1055,7 @@ export const insertPropertySchema = createInsertSchema(properties)
     updatedAt: true,
   })
   .extend({
+    ...propertyFields,
     photoUrls: z.array(z.string().trim().min(1)).max(10).optional().nullable(),
   });
 

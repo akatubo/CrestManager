@@ -4,6 +4,7 @@ import { storage } from "./storage.js";
 import { rentScheduleFor, type ScheduleRow } from "./finance.js";
 import { properties, rentReminders } from "../shared/schema.js";
 import { lagosDate, toKobo } from "../shared/rent.js";
+import { unitName } from "../shared/places.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WINDOW_DAYS = 7;
@@ -29,7 +30,7 @@ async function remind(row: ScheduleRow, stage: keyof typeof TITLES, managerId: s
   // Claimed first, so two runs at the same time can't both send it.
   const [claimed] = await db.insert(rentReminders).values({ key }).onConflictDoNothing().returning();
   if (!claimed) return false;
-  const what = `₦${Number(row.remaining).toLocaleString("en-NG")} for unit ${row.unitNumber}, ${row.propertyName}`;
+  const what = `₦${Number(row.remaining).toLocaleString("en-NG")} for ${unitName(row.unitNumber)}, ${row.propertyName}`;
   const when = stage === "soon" ? `is due on ${showDate(row.dueDate)}` : stage === "today" ? "is due today" : `was due on ${showDate(row.dueDate)}`;
   try {
     await storage.createNotification({ userId: row.tenantId, type: "rent", title: TITLES[stage], message: `${what} ${when}`, relatedId: row.leaseId, isRead: false });

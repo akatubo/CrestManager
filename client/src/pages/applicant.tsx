@@ -18,6 +18,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { applicantState, type ApplicantDetail } from "@/lib/records";
 import { lagosDate } from "@shared/rent";
 import { CHECKS, FILE_KINDS, ID_FILES, sameName, SOURCES, type CheckKind, type FileKind } from "@shared/application";
+import { unitName } from "@shared/places";
 
 type Answer = { emailed?: boolean; link?: string | null; temporaryPassword?: string; name?: string; email?: string; tenantId?: string };
 const RESULTS: Record<string, { label: string; tone: Tone }> = { passed: { label: "Passed", tone: "good" }, failed: { label: "Not passed", tone: "bad" }, review: { label: "Needs a closer look", tone: "due" } };
@@ -144,7 +145,7 @@ export default function ApplicantPage() {
     if (!row) return null;
     const state = applicantState(row), waiting = row.status === "invited" || row.status === "changes", deciding = row.status === "submitted" && !team;
     const notPassed = row.checks.filter((check) => check.result !== "passed"), unchecked = row.checks.filter((check) => !check.result);
-    const facts: Question["facts"] = [["Applicant", row.answers.about?.fullName || row.name], ["Unit", `${row.propertyName}, unit ${row.unitNumber}`], ["Rent", rentText(row.rentAmount, row.rentFrequency)], ["Lease", `${showDate(row.startDate)}${row.endDate ? ` to ${showDate(row.endDate)}` : ", no end date"}`], !!row.depositAmount && Number(row.depositAmount) > 0 && ["Deposit", money(row.depositAmount)]];
+    const facts: Question["facts"] = [["Applicant", row.answers.about?.fullName || row.name], ["Unit", `${row.propertyName}, ${unitName(row.unitNumber)}`], ["Rent", rentText(row.rentAmount, row.rentFrequency)], ["Lease", `${showDate(row.startDate)}${row.endDate ? ` to ${showDate(row.endDate)}` : ", no end date"}`], !!row.depositAmount && Number(row.depositAmount) > 0 && ["Deposit", money(row.depositAmount)]];
     const next = {
       invited: row.started ? `They've started filling it in. Their link works until ${showDate(row.linkExpiresAt)}.` : `They haven't opened it yet. Their link works until ${showDate(row.linkExpiresAt)}.`,
       changes: `You asked them for more. Their link works until ${showDate(row.linkExpiresAt)}.`,
@@ -188,7 +189,7 @@ export default function ApplicantPage() {
             {!question && <SaveError error={act.error} />}
             {row.deletedOn && <p className="text-sm text-muted-foreground">Their details and documents are deleted on {showDate(row.deletedOn)}.</p>}
           </div></Section>
-          <Section title="The offer"><Facts className="-my-2.5" items={[["Unit", `${row.propertyName}, unit ${row.unitNumber}`], ["Rent", rentText(row.rentAmount, row.rentFrequency)], ["Lease starts", showDate(row.startDate)], ["Lease ends", row.endDate ? showDate(row.endDate) : "No end date"], !!row.depositAmount && ["Deposit", money(row.depositAmount)], ["Email", row.email], !!(row.answers.about?.phone || row.phone) && ["Phone", phone(row.answers.about?.phone || row.phone!)], ["Invited", showDate(row.createdAt)]]} /></Section>
+          <Section title="The offer"><Facts className="-my-2.5" items={[["Unit", `${row.propertyName}, ${unitName(row.unitNumber)}`], ["Rent", rentText(row.rentAmount, row.rentFrequency)], ["Lease starts", showDate(row.startDate)], ["Lease ends", row.endDate ? showDate(row.endDate) : "No end date"], !!row.depositAmount && ["Deposit", money(row.depositAmount)], ["Email", row.email], !!(row.answers.about?.phone || row.phone) && ["Phone", phone(row.answers.about?.phone || row.phone!)], ["Invited", showDate(row.createdAt)]]} /></Section>
         </div>
       </div>
       <RecordCheck row={row} kind={checking} onClose={() => setChecking(null)} />
@@ -198,7 +199,7 @@ export default function ApplicantPage() {
   };
   return (
     <div className="app-container">
-      <Header title={row?.name ?? "Applicant"} subtitle={row && `${row.propertyName}, unit ${row.unitNumber}`} showBack />
+      <Header title={row?.name ?? "Applicant"} subtitle={row && `${row.propertyName}, ${unitName(row.unitNumber)}`} showBack />
       <Page>{missing ? <Section flush><Empty icon={SearchX} title="Application not found" action={<Button asChild variant="outline"><Link href="/applicants">See all applicants</Link></Button>}>It may have been withdrawn or deleted, or it's for a property you don't look after.</Empty></Section>
         : row ? body() : <Section flush><Loaded queries={[query]} what="this application" rows={5}>{null}</Loaded></Section>}</Page>
     </div>

@@ -27,7 +27,7 @@ export function TeamPage({ title, subtitle, current, action, children }: { title
   return (
     <div className="app-container">
       <Header title={title} subtitle={subtitle} showBack action={action} />
-      <Page className="max-w-5xl">{!team && <PageTabs label="Team" tabs={TABS.map(([href, label]) => ({ href, label, here: href === current }))} />}<div>{children}</div></Page>
+      <Page>{!team && <PageTabs label="Team" tabs={TABS.map(([href, label]) => ({ href, label, here: href === current }))} />}<div>{children}</div></Page>
     </div>
   );
 }

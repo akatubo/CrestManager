@@ -8,6 +8,7 @@ import { useAccess, useAuth } from "@/hooks/use-auth";
 import { opens } from "@/lib/access";
 import { count, money, rentText, showDate } from "@/lib/format";
 import { rentState, stillOwed, total, useApplicants, useProperties, useRent, useTenants, type RentRow, type TenantRow } from "@/lib/records";
+import { unitName } from "@shared/places";
 
 type State = "owing" | "pending" | "clear" | "none";
 /** Where a tenant stands across all their rents. */
@@ -49,7 +50,7 @@ export default function Tenants() {
           {seesRent && <Choices label="Payment status" value={show} onChange={setShow} options={([["all", "All"], ["owing", "Overdue"], ["pending", "To check"], ["clear", "Up to date"], ["none", "No rent or unit"]] as const).map(([id, label]) => [id, label, tenants.data && rent.data ? all.filter(({ state }) => id === "all" || state.id === id).length : undefined] as const)} />}</div>
         <Section flush><Loaded queries={seesRent ? [tenants, rent] : [tenants]} what="tenants" rows={6}>{list.length ? <ul className="divide-y">{list.map(({ tenant, state }) => (
           <li key={tenant.unitId ?? tenant.id}><LinkRow href={`/tenants/${tenant.id}`}><div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-            <div className="min-w-0 flex-1 basis-52"><p className="break-words font-semibold">{tenant.name}</p><p className="break-words text-sm text-muted-foreground">{tenant.unitId ? <>{tenant.propertyName}, unit {tenant.unitNumber}{tenant.rentAmount && <> · <span className="tabular-nums">{rentText(tenant.rentAmount, tenant.rentFrequency)}</span></>}{tenant.leaseEnd && ` · lease ends ${showDate(tenant.leaseEnd)}`}</> : "No unit yet"}</p></div>
+            <div className="min-w-0 flex-1 basis-52"><p className="break-words font-semibold">{tenant.name}</p><p className="break-words text-sm text-muted-foreground">{tenant.unitId ? <>{tenant.propertyName}, {unitName(tenant.unitNumber)}{tenant.rentAmount && <> · <span className="tabular-nums">{rentText(tenant.rentAmount, tenant.rentFrequency)}</span></>}{tenant.leaseEnd && ` · lease ends ${showDate(tenant.leaseEnd)}`}</> : "No unit yet"}</p></div>
             {seesRent ? <div className="flex items-center gap-3">{state.owed > 0 && <span className="font-semibold tabular-nums">{money(state.owed)}</span>}<Status tone={state.tone}>{state.label}</Status></div> : !tenant.unitId && <Status tone="quiet">No unit</Status>}
           </div></LinkRow></li>))}</ul>
           : filtered ? <Empty icon={SearchX} title="No tenants match" action={<Button variant="outline" onClick={clear}>Clear search and filters</Button>} />

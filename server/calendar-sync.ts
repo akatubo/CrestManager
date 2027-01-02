@@ -7,6 +7,7 @@ import { ACTIVE, claimNights, defaultSettings, releaseNights, shortletPlaces } f
 import { bookingNights, bookings, calendarFeeds, properties, shortletSettings, units, type Booking, type CalendarFeed, type User } from "../shared/schema.js";
 import { addDays, lagosDate } from "../shared/rent.js";
 import { SOURCES, dayName, eachNight } from "../shared/shortlet.js";
+import { unitName } from "../shared/places.js";
 
 const HORIZON_DAYS = 730;
 
@@ -32,7 +33,7 @@ async function applyEvents(tx: Tx, feed: CalendarFeed, events: CalendarEvent[], 
   const byUid = new Map(known.map((row) => [row.externalUid, row]));
   const conflicts: CalendarFeed["conflicts"] = [], changes: Change[] = [];
   const update = (id: string, values: Partial<Booking>) => tx.update(bookings).set({ ...values, updatedAt: new Date() }).where(eq(bookings.id, id));
-  const where = (row: { checkIn: string; checkOut: string }) => `Unit ${unit.unitNumber}, ${dayName(row.checkIn)} to ${dayName(row.checkOut)}`;
+  const where = (row: { checkIn: string; checkOut: string }) => `${unitName(unit.unitNumber, true)}, ${dayName(row.checkIn)} to ${dayName(row.checkOut)}`;
 
   // Gone from the site first, so their dates are free for what replaced them.
   const listed = new Set(events.map((event) => event.uid));
@@ -136,7 +137,7 @@ export async function syncFeed(feedId: string): Promise<{ error: string | null }
     const [place] = await db.select({ property: properties, unitNumber: units.unitNumber }).from(units).innerJoin(properties, eq(units.propertyId, properties.id)).where(eq(units.id, feed.unitId));
     // Connecting a busy calendar shouldn't send dozens of alerts.
     const changes = result.changes.length > 3 || result.first
-      ? [...result.changes.filter((change) => change.title === "Possible double booking").slice(0, 3), { title: "Shortlet calendar updated", message: `${result.changes.length} change${result.changes.length === 1 ? "" : "s"} from ${SOURCES[feed.source]} for unit ${place.unitNumber}, ${place.property.name}` }]
+      ? [...result.changes.filter((change) => change.title === "Possible double booking").slice(0, 3), { title: "Shortlet calendar updated", message: `${result.changes.length} change${result.changes.length === 1 ? "" : "s"} from ${SOURCES[feed.source]} for ${unitName(place.unitNumber)}, ${place.property.name}` }]
       : result.changes;
     for (const userId of Array.from(new Set([place.property.managerId ?? place.property.ownerId]))) {
       for (const change of changes) await storage.createNotification({ userId, type: "shortlet", ...change, relatedId: feed.unitId, isRead: false }, { propertyId: place.property.id });

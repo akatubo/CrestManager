@@ -5,6 +5,7 @@ import { Field } from "@/components/shortlets/shared";
 import { Figures, Headline } from "@/components/app/figures";
 import { addDays, addMonths, lagosDate } from "@shared/rent";
 import { SOURCES } from "@shared/shortlet";
+import { unitName } from "@shared/places";
 
 type Row = { nights: number; stays: number; available: number | null; occupancy: number | null; averageRate: string; income: string };
 type Report = { total: Row; byUnit: (Row & { unitId: string; unitNumber: string; propertyName: string })[]; bySource: (Row & { source: keyof typeof SOURCES })[] };
@@ -30,7 +31,7 @@ export default function ShortletReports() {
       {!ready ? <p className="text-sm text-slate-600">The end date must be on or after the start date.</p> : <QueryState query={report} empty={!!data && !data.byUnit.length && "No shortlet units yet."}>
         {data && <div className="space-y-5">
           <Headline items={[["Income received", naira(data.total.income)], ["Occupancy", `${data.total.occupancy}%`], ["Average night", data.total.nights ? naira(data.total.averageRate) : "—"], ["Nights booked", `${data.total.nights} of ${data.total.available}`]]} />
-          <Table title="By unit" first="Unit" rows={data.byUnit.map((row) => ({ ...row, key: row.unitId, name: `Unit ${row.unitNumber}`, note: row.propertyName }))} />
+          <Table title="By unit" first="Unit" rows={data.byUnit.map((row) => ({ ...row, key: row.unitId, name: unitName(row.unitNumber, true), note: row.propertyName }))} />
           <Table title="By booking source" first="Source" rows={data.bySource.map((row) => ({ ...row, key: row.source, name: SOURCES[row.source] }))} />
           <p className="text-sm text-slate-600">Nights count when the guest stays. Income counts when it was recorded, before management fees, and leaves out cleaning fees the manager keeps and deposits being held. Closed dates don't count against occupancy. The average night uses the price of the stay after refunds, without cleaning.</p>
         </div>}

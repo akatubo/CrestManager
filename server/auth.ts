@@ -55,12 +55,13 @@ export async function createInvitedAccount(
   name: string,
   email: string,
   invitedBy: string,
+  phone: string | null = null,
 ): Promise<{ user: SelectUser; temporaryPassword: string }> {
   const temporaryPassword = randomBytes(8).toString("hex");
   const user = await storage.createUser({
     name,
     email,
-    phone: null,
+    phone,
     profilePhotoUrl: null,
     role,
     password: await hashPassword(temporaryPassword),

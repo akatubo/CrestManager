@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { rentText, showDate } from "@/lib/format";
 import { applicantState, useApplicants, useProperties, type Applicant } from "@/lib/records";
 import { TenantTabs } from "@/pages/tenants";
+import { unitName } from "@shared/places";
 
 type Show = "check" | "waiting" | "closed";
 const groupOf = (row: Applicant): Show => row.status === "submitted" || (row.status === "rejected" && row.reviewRequestedAt) ? "check" : row.status === "invited" || row.status === "changes" ? "waiting" : "closed";
@@ -30,7 +31,7 @@ export default function Applicants() {
           <Choices label="Show" value={show} onChange={setShow} options={([["check", "For you to check"], ["waiting", "Waiting for them"], ["closed", "Finished"]] as const).map(([id, label]) => [id, label, all.filter((row) => groupOf(row) === id).length] as const)} /></div>}
         <Section flush><Loaded queries={[applicants]} what="applicants" rows={4}>{list.length ? <ul className="divide-y">{list.map((row) => { const state = applicantState(row); return (
           <li key={row.id}><LinkRow href={`/applicants/${row.id}`}><div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
-            <div className="min-w-0 flex-1 basis-52"><p className="break-words font-semibold">{row.name}</p><p className="break-words text-sm text-muted-foreground">{row.propertyName}, unit {row.unitNumber} · <span className="tabular-nums">{rentText(row.rentAmount, row.rentFrequency)}</span> · {detail(row)}</p></div>
+            <div className="min-w-0 flex-1 basis-52"><p className="break-words font-semibold">{row.name}</p><p className="break-words text-sm text-muted-foreground">{row.propertyName}, {unitName(row.unitNumber)} · <span className="tabular-nums">{rentText(row.rentAmount, row.rentFrequency)}</span> · {detail(row)}</p></div>
             <Status tone={state.tone}>{state.label}</Status></div></LinkRow></li>); })}</ul>
           : text || property ? <Empty icon={SearchX} title="No applicants match" action={<Button variant="outline" onClick={() => { setSearch(""); setProperty(""); }}>Clear search and filters</Button>} />
           : applicants.data?.length ? <Empty title="Nobody here right now">Choose another group above.</Empty>
