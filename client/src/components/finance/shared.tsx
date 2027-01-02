@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { BedDouble, CalendarClock, FileText, Handshake, Hotel, Scale, WalletCards } from "lucide-react";
+import { BedDouble, CalendarClock, FileText, FilePen, Handshake, Hotel, Scale, WalletCards } from "lucide-react";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Button } from "@/components/ui/button";
@@ -21,6 +21,7 @@ export const selectClass = "flex h-10 w-full rounded-md border border-input bg-b
 const LINKS = [
   { href: "/financials", label: "Payments & expenses", icon: WalletCards },
   { href: "/rent-schedule", label: "Rent due", icon: CalendarClock },
+  { href: "/renewals", label: "Renewals", icon: FilePen },
   { href: "/shortlets", label: "Shortlets", icon: BedDouble },
   { href: "/hotels", label: "Hotels", icon: Hotel },
   { href: "/balances", label: "Who owes whom", icon: Scale },

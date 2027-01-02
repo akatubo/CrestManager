@@ -2,10 +2,10 @@ import { and, asc, desc, eq, getTableColumns, inArray, isNull, lte, or, sql, typ
 import { db } from "./db.js";
 import {
   agreementCollectors, expenses, feeInvoiceItems, feeInvoices, leases, ledgerEntries, maintenanceRequests,
-  managementAgreements, payments, properties, rentInstalments, settlements, units, users,
+  managementAgreements, payments, properties, rentInstalments, rentTermsSchema, settlements, units, users,
   type Expense, type InsertPayment, type Lease, type LedgerEntry, type ManagementAgreement, type Payment, type User,
 } from "../shared/schema.js";
-import { fromKobo, lagosDate, percentOf, scaleKobo, toKobo } from "../shared/rent.js";
+import { buildSchedule, fromKobo, lagosDate, percentOf, scaleKobo, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type Party = "manager" | "landlord";
@@ -167,6 +167,36 @@ export async function collectorFor(tx: Tx, agreement: ManagementAgreement, prope
   return (rows.find((row) => row.unitId) ?? rows[0])?.collector ?? agreement.defaultCollector;
 }
 
+/**
+ * The rent schedule for a new lease. Without rentFrequency the lease is billed
+ * month by month, as before.
+ */
+export function rentTerms(
+  body: any,
+  lease: { startDate: Date; endDate?: Date | null; rentAmount: string },
+): { rentFrequency: RentFrequency; rentAmount: string; instalments: Instalment[] } {
+  if (body?.rentFrequency === undefined) return { rentFrequency: "monthly", rentAmount: lease.rentAmount, instalments: [] };
+  const terms = rentTermsSchema.safeParse(body);
+  if (!terms.success) throw new FinanceError(400, terms.error.issues[0].message);
+  const { rentFrequency } = terms.data;
+  if (rentFrequency === "monthly" && !lease.endDate) return { rentFrequency, rentAmount: lease.rentAmount, instalments: [] };
+  try {
+    const instalments = buildSchedule({
+      frequency: rentFrequency,
+      start: lagosDate(lease.startDate),
+      end: lease.endDate ? lagosDate(lease.endDate) : null,
+      amount: lease.rentAmount,
+      custom: terms.data.instalments,
+    });
+    const rentAmount = rentFrequency === "custom"
+      ? fromKobo(instalments.reduce((total, row) => total + toKobo(row.amount), BigInt(0)))
+      : lease.rentAmount;
+    return { rentFrequency, rentAmount, instalments };
+  } catch (error) {
+    throw new FinanceError(400, error instanceof Error ? error.message : "The rent schedule is not valid");
+  }
+}
+
 // ------------------------------------------------------------
 // Ledger
 // ------------------------------------------------------------
@@ -243,6 +273,8 @@ async function postPayment(tx: Tx, payment: Payment, actorId: string) {
 async function checkInstalmentRoom(tx: Tx, instalmentId: string, amount: bigint, exceptPaymentId?: string) {
   const [instalment] = await tx.select().from(rentInstalments).where(eq(rentInstalments.id, instalmentId)).for("update");
   if (!instalment) throw new FinanceError(400, "Rent instalment not found");
+  const [lease] = await tx.select({ status: leases.status }).from(leases).where(eq(leases.id, instalment.leaseId));
+  if (lease?.status === "draft") throw new FinanceError(409, "This renewal was cancelled, so its rent is no longer due");
   const others = await tx.select().from(payments)
     .where(and(eq(payments.instalmentId, instalmentId), sql`${payments.status} <> 'failed'`, eq(payments.isDemo, false)));
   const room = toKobo(instalment.amount) - sum(others.filter((row) => row.id !== exceptPaymentId).map(received));

@@ -4,6 +4,8 @@ import { z } from "zod";
 import { isPushService, pushPublicKey, removeSubscription, saveSubscription } from "./push.js";
 import { sendRentReminders } from "./reminders.js";
 import { sendHotelReminders } from "./hotel-routes.js";
+import { sendRenewalReminders } from "./renewal-routes.js";
+import { startRenewals } from "./renewals.js";
 
 const endpointSchema = z.string().max(1000).refine(isPushService, "This browser's notification service isn't supported");
 const subscriptionSchema = z.object({
@@ -55,7 +57,9 @@ export function registerAppRoutes(app: Express) {
   app.get("/api/cron/rent-reminders", async (req, res, next) => {
     try {
       if (!isCronCall(req)) return res.sendStatus(401);
+      await startRenewals();
       const result = await sendRentReminders();
+      await sendRenewalReminders();
       await sendHotelReminders();
       res.json(result);
     } catch (error) {
