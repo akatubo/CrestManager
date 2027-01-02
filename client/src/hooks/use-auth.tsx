@@ -4,10 +4,15 @@ import {
   useMutation,
   UseMutationResult,
 } from "@tanstack/react-query";
-import { insertUserSchema, User as SelectUser, InsertUser } from "@shared/schema";
+import type { User, InsertUser } from "@shared/schema";
+import type { TeamAccess } from "@shared/team";
+import { accessFor } from "@/lib/access";
 import { getQueryFn, apiRequest, queryClient } from "../lib/queryClient";
 import { turnOffPush } from "@/lib/pwa";
 import { useToast } from "@/hooks/use-toast";
+
+/** A company's staff use the manager's screens. What they can do comes with them. */
+type SelectUser = User & { team?: TeamAccess };
 
 type AuthContextType = {
   user: SelectUser | null;
@@ -114,4 +119,9 @@ export function useAuth() {
     throw new Error("useAuth must be used within an AuthProvider");
   }
   return context;
+}
+
+export function useAccess() {
+  const { user } = useAuth();
+  return accessFor(user?.team);
 }

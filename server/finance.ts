@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, getTableColumns, inArray, isNull, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, isNull, lte, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { db } from "./db.js";
 import {
   agreementCollectors, expenses, feeInvoiceItems, feeInvoices, leases, ledgerEntries, maintenanceRequests,
@@ -7,10 +7,15 @@ import {
 } from "../shared/schema.js";
 import { buildSchedule, fromKobo, lagosDate, percentOf, scaleKobo, toKobo, type Instalment, type RentFrequency } from "../shared/rent.js";
 
+import { managedBy, sees, staff, staffId, withinLimit } from "./team-context.js";
+
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type Party = "manager" | "landlord";
 const ZERO = BigInt(0);
 export const sum = (values: bigint[]) => values.reduce((total, value) => total + value, ZERO);
+
+export const OVER_LIMIT = "This is above the amount you can confirm. Ask your company's main account to do it.";
+export const requireWithinLimit = (amount: string | bigint) => { if (!withinLimit(amount)) throw new FinanceError(403, OVER_LIMIT); };
 
 /** A refusal whose message is written for the person using the app. */
 export class FinanceError extends Error {
@@ -32,6 +37,9 @@ const pairFor = (user: Pick<User, "id" | "role">, counterpartyId: string) =>
 /** People this user shares a property, an agreement or money history with. */
 export async function getCounterparties(user: User) {
   const mine = user.role === "landlord" ? "landlord" : "manager";
+  if (staff()) {
+    return db.selectDistinct({ id: users.id, name: users.name }).from(properties).innerJoin(users, eq(users.id, properties.ownerId)).where(managedBy(user.id)).orderBy(asc(users.name));
+  }
   const [shared, agreed, traded] = await Promise.all([
     db.selectDistinct({ id: mine === "landlord" ? properties.managerId : properties.ownerId }).from(properties)
       .where(eq(mine === "landlord" ? properties.ownerId : properties.managerId, user.id)),
@@ -285,17 +293,18 @@ async function checkInstalmentRoom(tx: Tx, instalmentId: string, amount: bigint,
   }
 }
 
+/** Above what a staff member can confirm, a payment is saved as waiting instead. */
 export async function createRentPayment(input: InsertPayment, actorId: string): Promise<Payment> {
   return db.transaction(async (tx) => {
-    const completed = input.status === "completed";
-    if (completed && input.paidAmount && toKobo(input.paidAmount) <= ZERO) throw new FinanceError(400, "Enter the amount that was received");
+    const asked = input.status === "completed", completed = asked && withinLimit(input.paidAmount ?? input.amount);
+    if (asked && input.paidAmount && toKobo(input.paidAmount) <= ZERO) throw new FinanceError(400, "Enter the amount that was received");
     const values = completed
       ? { ...input, paidAmount: input.paidAmount ?? input.amount, verifiedAt: new Date(), verifiedBy: actorId }
-      : input;
+      : { ...input, status: asked ? "pending" as const : input.status };
     if (input.instalmentId && input.status !== "failed") {
       await checkInstalmentRoom(tx, input.instalmentId, toKobo(values.paidAmount ?? values.amount));
     }
-    const [payment] = await tx.insert(payments).values(values).returning();
+    const [payment] = await tx.insert(payments).values({ ...values, enteredBy: staffId() }).returning();
     if (completed) await postPayment(tx, payment, actorId);
     return payment;
   });
@@ -306,6 +315,7 @@ export async function updateRentPayment(id: string, updates: Partial<Payment>, a
   return db.transaction(async (tx) => {
     const [payment] = await tx.select().from(payments).where(eq(payments.id, id)).for("update");
     if (!payment || payment.status !== "pending") throw new FinanceError(409, "Verified payment outcomes cannot be reopened");
+    for (const amount of [payment.amount, payment.paidAmount, updates.paidAmount]) if (amount) requireWithinLimit(amount);
     const completing = updates.status === "completed";
     const next = { ...updates, updatedAt: new Date() };
     if (updates.status === "completed" || updates.status === "failed") Object.assign(next, { verifiedAt: new Date(), verifiedBy: actorId });
@@ -325,6 +335,7 @@ export async function reverseRentPayment(id: string, reason: string, actorId: st
   return db.transaction(async (tx) => {
     const [payment] = await tx.select().from(payments).where(eq(payments.id, id)).for("update");
     if (!payment || payment.status !== "completed" || payment.isDemo) throw new FinanceError(409, "Only an approved payment can be reversed");
+    requireWithinLimit(received(payment));
     if (payment.instalmentId) await tx.select().from(rentInstalments).where(eq(rentInstalments.id, payment.instalmentId)).for("update");
     const [updated] = await tx.update(payments)
       .set({ status: "failed", reversedAt: new Date(), reversedBy: actorId, reversalReason: reason, updatedAt: new Date() })
@@ -370,7 +381,7 @@ export type ScheduleRow = {
 /** Rent due, paid and left on every lease this user can see. */
 export async function getRentSchedule(user: User): Promise<ScheduleRow[]> {
   const scope = user.role === "tenant" ? eq(leases.tenantId, user.id)
-    : user.role === "landlord" ? eq(properties.ownerId, user.id) : eq(properties.managerId, user.id);
+    : user.role === "landlord" ? eq(properties.ownerId, user.id) : managedBy(user.id);
   return rentScheduleFor(scope);
 }
 
@@ -450,14 +461,14 @@ async function postExpense(tx: Tx, expense: Expense, actorId: string) {
   });
 }
 
-/** A manager's expense waits for the landlord; a landlord's own needs no approval. */
+/** A manager's expense waits for the landlord; a landlord's own needs no approval. Staff may need the company's check first. */
 export async function createExpense(input: typeof expenses.$inferInsert, user: User): Promise<Expense> {
   return db.transaction(async (tx) => {
-    const approved = user.role === "landlord";
+    const approved = user.role === "landlord", held = !withinLimit(input.amount);
     const [expense] = await tx.insert(expenses).values({
       ...input, createdBy: user.id, isDemo: false, paidBy: null,
       paidFrom: input.paidFrom ?? partyOf(user),
-      status: approved ? "approved" : "pending", approvedBy: approved ? user.id : null, decidedAt: approved ? new Date() : null, decisionReason: null,
+      status: approved ? "approved" : held ? "checking" : "pending", enteredBy: staffId(), checkedBy: held ? null : staffId(), approvedBy: approved ? user.id : null, decidedAt: approved ? new Date() : null, decisionReason: null,
     }).returning();
     if (approved) await postExpense(tx, expense, user.id);
     return expense;
@@ -475,18 +486,38 @@ export async function decideExpense(id: string, approve: boolean, reason: string
   });
 }
 
+/** The company's own check, before the landlord is asked. */
+export async function checkExpense(id: string, approve: boolean, reason: string | undefined, userId: string): Promise<Expense> {
+  return db.transaction(async (tx) => {
+    const [expense] = await tx.select().from(expenses).where(eq(expenses.id, id)).for("update");
+    if (expense?.status !== "checking") throw new FinanceError(409, "This expense has already been checked");
+    requireWithinLimit(expense.amount);
+    const [updated] = await tx.update(expenses)
+      .set(approve ? { status: "pending", checkedBy: staffId() ?? userId } : { status: "rejected", decidedAt: new Date(), decisionReason: reason ?? null })
+      .where(eq(expenses.id, id)).returning();
+    return updated;
+  });
+}
+
+/** A change by someone who can't confirm the amount, before or after it, goes back to be checked. */
 export async function updatePendingExpense(id: string, updates: Partial<Expense>): Promise<Expense> {
-  const [expense] = await db.update(expenses).set(updates).where(and(eq(expenses.id, id), eq(expenses.status, "pending"))).returning();
-  if (!expense) throw new FinanceError(409, "Only an expense waiting for approval can be changed. Cancel it and record a new one.");
-  return expense;
+  return db.transaction(async (tx) => {
+    const [before] = await tx.select().from(expenses).where(eq(expenses.id, id)).for("update");
+    if (before?.status !== "pending" && before?.status !== "checking") throw new FinanceError(409, "Only an expense waiting for approval can be changed. Cancel it and record a new one.");
+    const held = staff() && !(withinLimit(before.amount) && withinLimit(updates.amount ?? before.amount));
+    const [expense] = await tx.update(expenses).set({ ...updates, ...(held ? { status: "checking" as const, enteredBy: staffId(), checkedBy: null } : {}) }).where(eq(expenses.id, id)).returning();
+    return expense;
+  });
 }
 
 /** Whoever is out of pocket withdraws the claim, so neither side can erase the other's. */
 export async function voidExpense(id: string, reason: string, user: User): Promise<Expense> {
   return db.transaction(async (tx) => {
     const [expense] = await tx.select().from(expenses).where(eq(expenses.id, id)).for("update");
-    if (!expense || expense.isDemo || (expense.status !== "approved" && expense.status !== "pending")) throw new FinanceError(409, "This expense can't be cancelled");
+    if (!expense || expense.isDemo || !["approved", "pending", "checking"].includes(expense.status)) throw new FinanceError(409, "This expense can't be cancelled");
     if ((expense.paidFrom ?? "landlord") !== partyOf(user)) throw new FinanceError(403, "Only the person who paid can cancel this expense");
+    // Staff can take back their own entry while it waits. Anything further along is like confirming it.
+    if (!(expense.status === "checking" && expense.enteredBy === staffId())) requireWithinLimit(expense.amount);
     const [updated] = await tx.update(expenses).set({ status: "voided", decisionReason: reason }).where(eq(expenses.id, id)).returning();
     const entries = await tx.select().from(ledgerEntries).where(and(eq(ledgerEntries.sourceType, "expense"), eq(ledgerEntries.sourceId, id), live()));
     await reverseEntries(tx, entries, reason, user.id);
@@ -498,10 +529,24 @@ export async function voidExpense(id: string, reason: string, user: User): Promi
 export async function approveRepairCost(id: string, amount: string, landlordId: string) {
   const [request] = await db.update(maintenanceRequests)
     .set({ approvedCost: amount, costApprovedBy: landlordId, costApprovedAt: new Date(), updatedAt: new Date() })
-    .where(and(eq(maintenanceRequests.id, id), sql`${maintenanceRequests.estimatedCost} = ${amount}::numeric`)).returning();
+    .where(and(eq(maintenanceRequests.id, id), eq(maintenanceRequests.costChecking, false), sql`${maintenanceRequests.estimatedCost} = ${amount}::numeric`)).returning();
   if (!request) throw new FinanceError(409, "The estimate has changed. Check the new amount and try again.");
   return request;
 }
+
+/** The company's check of a staff estimate. Refused, it goes back to what the landlord last approved. */
+export async function checkRepairCost(id: string, amount: string, approve: boolean) {
+  requireWithinLimit(amount);
+  const [request] = await db.update(maintenanceRequests)
+    .set({ costChecking: false, updatedAt: new Date(), ...(approve ? {} : { estimatedCost: sql`${maintenanceRequests.approvedCost}` }) })
+    .where(and(eq(maintenanceRequests.id, id), eq(maintenanceRequests.costChecking, true), sql`${maintenanceRequests.estimatedCost} = ${amount}::numeric`)).returning();
+  if (!request) throw new FinanceError(409, "The estimate has changed or has already been checked. Look again and try once more.");
+  return request;
+}
+
+/** Landlords and tenants see the last agreed figure while the company checks a new one. */
+export const hideUnchecked = <T extends { costChecking: boolean; estimatedCost: string | null; approvedCost: string | null }>(request: T): T =>
+  (request.costChecking ? { ...request, estimatedCost: request.approvedCost, costChecking: false } : request);
 
 export const repairNeedsApproval = (request: { estimatedCost: string | null; approvedCost: string | null }) =>
   !!request.estimatedCost && toKobo(request.estimatedCost) > toKobo(request.approvedCost ?? "0");
@@ -510,28 +555,57 @@ export const repairNeedsApproval = (request: { estimatedCost: string | null; app
 // Balances, statements, settlements, invoices
 // ------------------------------------------------------------
 
+/** Ledger entries on a staff member's own properties. No condition for anyone else, or someone who sees the whole account. */
+const onlyReach = () => {
+  const context = staff();
+  return context && (context.propertyIds.length ? or(isNull(ledgerEntries.propertyId), inArray(ledgerEntries.propertyId, context.propertyIds)) : sql`false`);
+};
+
+/**
+ * What is owed covers every property, fee and payment between the company and
+ * the landlord. Showing it to someone who can't see all of those would either
+ * be wrong or give away what was kept from them.
+ */
+async function seesWholeAccount(companyId: string, landlordId: string) {
+  const context = staff();
+  if (!context) return true;
+  if (!sees("fees") || !context.propertyIds.length) return false;
+  const [[owned], [traded]] = await Promise.all([
+    db.select({ id: properties.id }).from(properties).where(and(eq(properties.managerId, companyId), eq(properties.ownerId, landlordId), notInArray(properties.id, context.propertyIds))).limit(1),
+    db.select({ id: ledgerEntries.id }).from(ledgerEntries)
+      .where(and(eq(ledgerEntries.managerId, companyId), eq(ledgerEntries.landlordId, landlordId), notInArray(ledgerEntries.propertyId, context.propertyIds))).limit(1),
+  ]);
+  return !owned && !traded;
+}
+
 export async function getBalances(user: User) {
   const people = await getCounterparties(user);
   const mine = user.role === "landlord" ? ledgerEntries.landlordId : ledgerEntries.managerId;
   const other = user.role === "landlord" ? ledgerEntries.managerId : ledgerEntries.landlordId;
+  const near = onlyReach();
+  const whole = new Map(await Promise.all(people.map(async (person) => [person.id, await seesWholeAccount(user.id, person.id)] as const)));
   const rows = await db.select({
     id: other,
     managerOwes: sql<string>`SUM(${ledgerEntries.managerOwes})::text`,
     unassigned: sql<string>`COALESCE(SUM(${ledgerEntries.amount}) FILTER (WHERE ${ledgerEntries.kind} IN ('income', 'cleaning', 'deposit_kept') AND ${ledgerEntries.heldBy} IS NULL), 0)::text`,
-  }).from(ledgerEntries).where(eq(mine, user.id)).groupBy(other);
+  }).from(ledgerEntries).where(and(eq(mine, user.id), near)).groupBy(other);
   return people.map((person) => {
     const row = rows.find((candidate) => candidate.id === person.id);
     // unassigned: rent recorded before anyone agreed who collects it.
-    return { counterpartyId: person.id, name: person.name, managerOwes: row?.managerOwes ?? "0.00", unassigned: row?.unassigned ?? "0.00" };
+    return { counterpartyId: person.id, name: person.name, managerOwes: whole.get(person.id) ? row?.managerOwes ?? "0.00" : null, unassigned: row?.unassigned ?? "0.00" };
   });
 }
+
+/** What the company earns. A cleaning fee it keeps counts too. */
+const FEE_KINDS: LedgerEntry["kind"][] = ["percent_fee", "fixed_fee", "manager_cleaning"];
 
 export async function getStatement(user: User, counterpartyId: string | undefined, from: string, to: string) {
   if (user.role !== "landlord" && !counterpartyId) throw new FinanceError(400, "Choose a landlord");
   if (counterpartyId) await requireCounterparty(user, counterpartyId);
   const pair = counterpartyId ? pairFor(user, counterpartyId) : undefined;
+  const whole = !pair || await seesWholeAccount(pair.managerId, pair.landlordId), seesFees = sees("fees");
   const scope = pair
-    ? and(eq(ledgerEntries.landlordId, pair.landlordId), eq(ledgerEntries.managerId, pair.managerId))
+    ? and(whole ? undefined : and(onlyReach(), isNotNull(ledgerEntries.propertyId)), seesFees ? undefined : notInArray(ledgerEntries.kind, FEE_KINDS), eq(ledgerEntries.landlordId, pair.landlordId), eq(ledgerEntries.managerId, pair.managerId))
     : eq(ledgerEntries.landlordId, user.id);
   const [[before], entries, [other]] = await Promise.all([
     db.select({ total: sql<string>`COALESCE(SUM(${ledgerEntries.managerOwes}), 0)::text` }).from(ledgerEntries)
@@ -550,26 +624,26 @@ export async function getStatement(user: User, counterpartyId: string | undefine
     const income = own(isIncome), fees = own(isFee), costs = own((entry) => entry.kind === "expense");
     return {
       propertyId, propertyName: entries.find((entry) => entry.propertyId === propertyId)?.propertyName ?? "",
-      income, fees, expenses: costs, net: fromKobo(toKobo(income) - toKobo(fees) - toKobo(costs)),
+      income, fees: seesFees ? fees : null, expenses: costs, net: seesFees ? fromKobo(toKobo(income) - toKobo(fees) - toKobo(costs)) : null,
     };
   });
   return {
     from, to, viewer: user.name, counterpartyName: other?.name ?? null,
-    opening: before.total,
+    whole, opening: whole ? before.total : null,
     lines: entries.map((entry) => {
       balance += toKobo(entry.managerOwes);
       return {
         id: entry.id, date: entry.entryDate, kind: entry.kind, description: entry.description, propertyName: entry.propertyName,
-        amount: entry.amount, heldBy: entry.heldBy, managerOwes: entry.managerOwes, balance: fromKobo(balance),
+        amount: entry.amount, heldBy: entry.heldBy, managerOwes: whole ? entry.managerOwes : null, balance: whole ? fromKobo(balance) : null,
       };
     }),
-    closing: fromKobo(balance),
+    closing: whole ? fromKobo(balance) : null,
     totals: {
       income: total(isIncome),
       heldByManager: total((entry) => isIncome(entry) && entry.heldBy === "manager"),
       heldByLandlord: total((entry) => isIncome(entry) && entry.heldBy === "landlord"),
       unassigned: total((entry) => isIncome(entry) && !entry.heldBy),
-      fees: total(isFee),
+      fees: seesFees ? total(isFee) : null,
       expenses: total((entry) => entry.kind === "expense"),
     },
     byProperty,

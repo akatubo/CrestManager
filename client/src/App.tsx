@@ -53,6 +53,13 @@ import HotelReports from "@/pages/hotel-reports";
 import Renewals from "@/pages/renewals";
 import RenewLease from "@/pages/renew-lease";
 import RenewalPage from "@/pages/renewal";
+import Checks from "@/pages/checks";
+import Account from "@/pages/account";
+import TeamHome from "@/pages/team";
+import TeamMemberPage from "@/pages/team-member";
+import TeamPortfolios from "@/pages/team-portfolios";
+import TeamProperties from "@/pages/team-properties";
+import { TeamActivity, TeamWorkload } from "@/pages/team-oversight";
 import { ForgotPassword, ResetPassword } from "@/pages/reset-password";
 
 function Router() {
@@ -105,6 +112,14 @@ function Router() {
       <ProtectedRoute path="/renewals" component={Renewals} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/renewals/new/:leaseId" component={RenewLease} allowedRoles={["property_manager", "landlord"]} />
       <ProtectedRoute path="/renewals/:id" component={RenewalPage} allowedRoles={["property_manager", "landlord", "tenant"]} />
+      <ProtectedRoute path="/checks" component={Checks} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/account" component={Account} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/team" component={TeamHome} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/team/people/:id" component={TeamMemberPage} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/team/portfolios" component={TeamPortfolios} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/team/properties" component={TeamProperties} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/team/workload" component={TeamWorkload} allowedRoles={["property_manager"]} />
+      <ProtectedRoute path="/team/activity" component={TeamActivity} allowedRoles={["property_manager"]} />
       <Route path="/auth" component={AuthPage} />
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />

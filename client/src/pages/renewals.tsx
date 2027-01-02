@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { FinancePage, QueryState, naira, showDate, useFinanceAction } from "@/components/finance/shared";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { useAccess } from "@/hooks/use-auth";
 import { frequencyLabel, type RentFrequency } from "@shared/rent";
 import { SOON_DAYS } from "@shared/renewal";
 
@@ -26,6 +27,7 @@ const Who = ({ row }: { row: Names }) => <>
 
 function LeaseCard({ row }: { row: EndingLease }) {
   const [leaving, setLeaving] = useState(false);
+  const canChange = useAccess().can("leases");
   const mark = useFinanceAction({ success: row.ending ? "Lease is no longer marked as ending" : "Marked as not renewing" });
   const leave = useFinanceAction({ success: "Lease ended and unit freed" });
   const open = isOpen(row);
@@ -41,11 +43,11 @@ function LeaseCard({ row }: { row: EndingLease }) {
       {row.renewal && open && <p className="text-sm">{row.renewal.status === "pending" ? "Waiting for the landlord to approve" : `Renewed from ${showDate(row.renewal.startDate)} to ${showDate(row.renewal.endDate)}. ${signedText(row.renewal.signedBy)}.`}</p>}
       {row.renewal && !open && <p className="text-sm text-slate-600">Last renewal {row.renewal.status === "rejected" ? "not approved" : "cancelled"}{row.renewal.reason && `: ${row.renewal.reason}`}</p>}
       {row.ending && <p className="text-sm">Not being renewed. The unit stays occupied until you confirm the tenant has left.</p>}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 empty:hidden">
         {open ? <Button asChild size="sm"><Link href={`/renewals/${row.renewal!.id}`}>View renewal</Link></Button>
-          : <Button asChild size="sm" variant={row.ending ? "outline" : "default"}><Link href={`/renewals/new/${row.leaseId}`}>{row.ending ? "Renew after all" : "Renew"}</Link></Button>}
-        {!open && <Button size="sm" variant="outline" disabled={mark.isPending} onClick={() => mark.mutate({ url: `/api/leases/${row.leaseId}/not-renewing`, body: { ending: !row.ending } })}>{row.ending ? "Undo" : "Not renewing"}</Button>}
-        {row.ending && !open && <Button size="sm" variant="outline" aria-expanded={leaving} onClick={() => setLeaving(!leaving)}>Tenant has left</Button>}
+          : canChange && <Button asChild size="sm" variant={row.ending ? "outline" : "default"}><Link href={`/renewals/new/${row.leaseId}`}>{row.ending ? "Renew after all" : "Renew"}</Link></Button>}
+        {canChange && !open && <Button size="sm" variant="outline" disabled={mark.isPending} onClick={() => mark.mutate({ url: `/api/leases/${row.leaseId}/not-renewing`, body: { ending: !row.ending } })}>{row.ending ? "Undo" : "Not renewing"}</Button>}
+        {canChange && row.ending && !open && <Button size="sm" variant="outline" aria-expanded={leaving} onClick={() => setLeaving(!leaving)}>Tenant has left</Button>}
       </div>
       {leaving && row.ending && <div className="space-y-2 rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950">
         <p>{row.daysLeft >= 0 ? "This ends the lease today, so rent due after today is no longer charged. " : ""}The unit becomes vacant. Unpaid rent stays on record.</p>

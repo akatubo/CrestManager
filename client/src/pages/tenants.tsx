@@ -2,7 +2,7 @@ import { frequencyLabel, type RentFrequency } from "@shared/rent";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
 import { Header } from "@/components/layout/header";
 import { BottomNavigation } from "@/components/layout/bottom-navigation";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,6 +19,7 @@ interface TenantWithUnit extends User {
 
 export default function Tenants() {
   const { user } = useAuth();
+  const { can } = useAccess();
   const [searchTerm, setSearchTerm] = useState("");
 
   // Fetch real tenants data from API
@@ -120,7 +121,7 @@ export default function Tenants() {
         title="Tenants" 
         showBack={true}
         action={
-          user?.role === "property_manager" ? (
+          user?.role === "property_manager" && can("leases") ? (
             <Link href="/add-tenant">
               <Button size="sm" className="bg-manager text-white" data-testid="button-add-tenant">
                 <Plus className="w-4 h-4 mr-1" />

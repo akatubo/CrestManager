@@ -2,8 +2,12 @@ import type { Express, RequestHandler } from "express";
 import { z } from "zod";
 import { storage } from "./storage.js";
 import * as finance from "./finance.js";
+import { checkersFor } from "./team.js";
+import { manages } from "./team-context.js";
 import { calendarDateSchema, positiveMoneySchema, proposeAgreementSchema, recordSettlementSchema, type User } from "../shared/schema.js";
 
+/** Turning something down needs a reason, so the person who entered it knows what to fix. */
+export const checkSchema = z.object({ approve: z.boolean(), reason: z.string().trim().max(500).optional() });
 const reasonSchema = z.object({ reason: z.string().trim().min(3, "Give a short reason").max(500) });
 
 /** Signed-in managers and landlords only. */
@@ -24,21 +28,27 @@ export const handle = (work: (req: Parameters<RequestHandler>[0], user: User) =>
     }
   };
 
-const notify = (userId: string, title: string, message: string, relatedId: string) =>
-  storage.createNotification({ userId, type: "finance", title, message, relatedId, isRead: false });
+type About = { propertyId: string; also?: string | null };
+const notify = (userId: string, title: string, message: string, relatedId: string, about?: About) =>
+  storage.createNotification({ userId, type: "finance", title, message, relatedId, isRead: false }, about);
+
+/** Tells everyone at the company who could let this through. */
+export async function askForCheck(companyId: string, propertyId: string, amount: string, what: string, message: string, relatedId: string) {
+  for (const userId of await checkersFor(companyId, propertyId, amount)) await notify(userId, `${what} to check`, message, relatedId);
+}
 const naira = (amount: string) => `₦${Number(amount).toLocaleString("en-NG")}`;
 
 /** The property's own landlord, not just anyone with access to it. */
 async function requireOwner(user: User, propertyId: string) {
   const property = await storage.getProperty(propertyId);
-  if (!property || (property.ownerId !== user.id && property.managerId !== user.id)) throw new finance.FinanceError(404, "Not found");
+  if (!property || (property.ownerId !== user.id && !manages(user.id, property))) throw new finance.FinanceError(404, "Not found");
   if (property.ownerId !== user.id) throw new finance.FinanceError(403, "Only the landlord can approve this");
   return property;
 }
 
 async function requireProperty(user: User, propertyId: string) {
   const property = await storage.getProperty(propertyId);
-  if (!property || (property.ownerId !== user.id && property.managerId !== user.id)) throw new finance.FinanceError(404, "Not found");
+  if (!property || (property.ownerId !== user.id && !manages(user.id, property))) throw new finance.FinanceError(404, "Not found");
   return property;
 }
 
@@ -77,7 +87,7 @@ export function registerFinanceRoutes(app: Express) {
     const reversed = await finance.reverseRentPayment(payment.id, reason, user.id);
     const other = property.ownerId === user.id ? property.managerId : property.ownerId;
     for (const target of [other, payment.tenantId]) {
-      if (target) await notify(target, "Rent payment reversed", `The ${naira(payment.paidAmount ?? payment.amount)} payment for ${payment.period} was reversed: ${reason}`, payment.id);
+      if (target) await notify(target, "Rent payment reversed", `The ${naira(payment.paidAmount ?? payment.amount)} payment for ${payment.period} was reversed: ${reason}`, payment.id, { propertyId: property.id });
     }
     return reversed;
   }));
@@ -88,8 +98,30 @@ export function registerFinanceRoutes(app: Express) {
     if (!expense) throw new finance.FinanceError(404, "Expense not found");
     await requireOwner(user, expense.propertyId);
     const decided = await finance.decideExpense(expense.id, approve, reason, user.id);
-    if (expense.createdBy) await notify(expense.createdBy, approve ? "Expense approved" : "Expense rejected", `${expense.description}, ${naira(expense.amount)}${reason ? `: ${reason}` : ""}`, expense.id);
+    if (expense.createdBy) await notify(expense.createdBy, approve ? "Expense approved" : "Expense rejected", `${expense.description}, ${naira(expense.amount)}${reason ? `: ${reason}` : ""}`, expense.id, { propertyId: expense.propertyId, also: expense.enteredBy });
     return decided;
+  }));
+  app.post("/api/expenses/:id/check", guard, handle(async (req, user) => {
+    const { approve, reason } = checkSchema.parse(req.body);
+    const expense = await storage.getExpense(req.params.id);
+    const property = expense && await requireProperty(user, expense.propertyId);
+    if (!expense || !property || user.role === "landlord") throw new finance.FinanceError(404, "Expense not found");
+    const checked = await finance.checkExpense(expense.id, approve, reason, user.id);
+    const message = `${expense.description}, ${naira(expense.amount)} for ${property.name}`;
+    if (approve) await notify(property.ownerId, "Expense needs your approval", message, expense.id);
+    else if (expense.enteredBy) await notify(expense.enteredBy, "Expense not accepted", `${message}${reason ? `: ${reason}` : ""}`, expense.id);
+    return checked;
+  }));
+  app.post("/api/maintenance/:id/check-cost", guard, handle(async (req, user) => {
+    const { approve, reason, amount } = checkSchema.extend({ amount: positiveMoneySchema }).parse(req.body);
+    const request = await storage.getMaintenanceRequest(req.params.id);
+    const property = request && await requireProperty(user, request.propertyId);
+    if (!request || !property || user.role === "landlord") throw new finance.FinanceError(404, "Request not found");
+    const checked = await finance.checkRepairCost(request.id, amount, approve);
+    const message = `${request.title}: ${naira(amount)} at ${property.name}`;
+    if (approve) await notify(property.ownerId, "Repair cost needs your approval", message, request.id);
+    else if (request.costEnteredBy) await notify(request.costEnteredBy, "Repair estimate not accepted", `${message}${reason ? `. ${reason}` : ""}`, request.id);
+    return checked;
   }));
   app.post("/api/expenses/:id/void", guard, handle(async (req, user) => {
     const { reason } = reasonSchema.parse(req.body);
@@ -98,7 +130,8 @@ export function registerFinanceRoutes(app: Express) {
     const property = await requireProperty(user, expense.propertyId);
     const voided = await finance.voidExpense(expense.id, reason, user);
     const other = property.ownerId === user.id ? property.managerId : property.ownerId;
-    if (other) await notify(other, "Expense cancelled", `${expense.description}, ${naira(expense.amount)}: ${reason}`, expense.id);
+    // A landlord who was never asked about it has nothing to be told.
+    if (other && expense.status !== "checking") await notify(other, "Expense cancelled", `${expense.description}, ${naira(expense.amount)}: ${reason}`, expense.id, { propertyId: property.id });
     return voided;
   }));
 
@@ -109,7 +142,7 @@ export function registerFinanceRoutes(app: Express) {
     const property = await requireOwner(user, request.propertyId);
     const approved = await finance.approveRepairCost(request.id, amount, user.id);
     for (const target of [property.managerId, request.assignedTo]) {
-      if (target) await notify(target, "Repair cost approved", `${request.title}: ${naira(amount)} approved`, request.id);
+      if (target) await notify(target, "Repair cost approved", `${request.title}: ${naira(amount)} approved`, request.id, { propertyId: property.id });
     }
     return approved;
   }));

@@ -7,7 +7,7 @@ import { TONE, guestOf, type CalendarData, type CalendarUnit } from "@/component
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { useAuth } from "@/hooks/use-auth";
+import { useAccess, useAuth } from "@/hooks/use-auth";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import type { Booking } from "@shared/schema";
 import { addDays, addMonths, lagosDate } from "@shared/rent";
@@ -17,6 +17,7 @@ const monthName = (month: string) => new Date(`${month}T00:00:00Z`).toLocaleDate
 const weekday = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString("en-GB", { weekday: "narrow", timeZone: "UTC" });
 
 function Month({ data, units, days, today }: { data: CalendarData; units: CalendarUnit[]; days: string[]; today: string }) {
+  const canBook = useAccess().can("shortlets");
   const scroller = useRef<HTMLDivElement>(null);
   const todayIndex = days.indexOf(today);
   useEffect(() => { if (scroller.current) scroller.current.scrollLeft = Math.max(0, todayIndex - 1) * 40; }, [todayIndex, days[0]]);
@@ -36,7 +37,7 @@ function Month({ data, units, days, today }: { data: CalendarData; units: Calend
           for (let i = 0; i < days.length;) {
             const id = taken.get(`${unit.id} ${days[i]}`), booking = id ? bookings.get(id) : undefined;
             if (!booking) {
-              cells.push(days[i] < today ? <div key={i} className="border-l border-slate-100 bg-slate-50" /> : (
+              cells.push(days[i] < today || !canBook ? <div key={i} className="border-l border-slate-100 bg-slate-50" /> : (
                 // The New booking button is the keyboard route to the same form.
                 <Link key={i} tabIndex={-1} href={`/shortlets/new?unit=${unit.id}&date=${days[i]}`} aria-label={`Book unit ${unit.unitNumber} from ${showDate(days[i])}`} className="border-l border-slate-100 hover:bg-blue-50" />
               ));
@@ -91,6 +92,8 @@ function Approval({ row, unit, landlord }: { row: CalendarData["approvals"][numb
 
 export default function Shortlets() {
   const { user } = useAuth();
+  const { can, sees } = useAccess();
+  const canBook = can("shortlets");
   const today = lagosDate();
   const [month, setMonth] = useState(`${today.slice(0, 7)}-01`);
   const [property, setProperty] = useState("");
@@ -123,7 +126,7 @@ export default function Shortlets() {
         <Link href={`/shortlets/bookings/${row.id}`} className="min-w-0 hover:underline"><span className="font-medium">{guestOf(row)}</span>
           <span className="block text-slate-600">{unit?.propertyName}, unit {unit?.unitNumber} · {action === "check_in" ? `from ${unit?.settings.checkInTime}` : `by ${unit?.settings.checkOutTime}`}</span>
           {(action === "check_in" ? row.checkIn : row.checkOut) < today && <span className="block text-amber-800">Was due {showDate(action === "check_in" ? row.checkIn : row.checkOut)}</span>}</Link>
-        <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${row.id}/status`, body: { action } })}>{label}</Button>
+        {canBook && <Button size="sm" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/bookings/${row.id}/status`, body: { action } })}>{label}</Button>}
       </li>
     );
   };
@@ -134,8 +137,8 @@ export default function Shortlets() {
         {data && (
           <div className="space-y-5">
             <div className="flex flex-wrap gap-2">
-              <Link href={`/shortlets/new?unit=${units[0]?.id ?? ""}`}><Button><Plus className="mr-2 h-4 w-4" />New booking</Button></Link>
-              <Link href="/shortlets/reports"><Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" />Reports</Button></Link>
+              {canBook && <Link href={`/shortlets/new?unit=${units[0]?.id ?? ""}`}><Button><Plus className="mr-2 h-4 w-4" />New booking</Button></Link>}
+              {sees("shortlets") && <Link href="/shortlets/reports"><Button variant="outline"><BarChart3 className="mr-2 h-4 w-4" />Reports</Button></Link>}
               {data.feeds.some((feed) => feed.connected) && <Button variant="outline" disabled={sync.isPending} onClick={() => sync.mutate(true)}><RefreshCw className={`mr-2 h-4 w-4 ${sync.isPending ? "animate-spin" : ""}`} />{sync.isPending ? "Updating…" : "Update from sites"}</Button>}
             </div>
 
@@ -155,7 +158,7 @@ export default function Shortlets() {
               {!arriving.length && !leaving.length && !dirty.length ? <p className="p-4 text-sm text-slate-600">No arrivals, departures or cleaning today.</p> : <ul className="divide-y">
                 {leaving.map((row) => stay(row, "check_out", "Check out"))}
                 {dirty.map((unit) => <li key={unit.id} className="flex flex-wrap items-center justify-between gap-3 p-4 text-sm"><span><span className="font-medium">Clean unit {unit.unitNumber}</span><span className="block text-slate-600">{unit.propertyName}</span></span>
-                  <Button size="sm" variant="outline" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/units/${unit.id}/ready`, body: {} })}>Mark ready</Button></li>)}
+                  {canBook && <Button size="sm" variant="outline" disabled={act.isPending} onClick={() => act.mutate({ url: `/api/shortlets/units/${unit.id}/ready`, body: {} })}>Mark ready</Button>}</li>)}
                 {arriving.map((row) => stay(row, "check_in", "Check in"))}
               </ul>}
             </Card>
@@ -170,7 +173,7 @@ export default function Shortlets() {
                 {properties.length > 1 && <select aria-label="Property" className={`${selectClass} sm:w-64`} value={chosen} onChange={(event) => setProperty(event.target.value)}>{properties.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select>}
               </div>
               <Month data={data} units={units} days={days} today={today} />
-              <p className="border-t px-4 py-3 text-xs text-slate-600">Tap a free day to book it, a booking to open it, or a unit to set its prices.</p>
+              <p className="border-t px-4 py-3 text-xs text-slate-600">{canBook ? "Tap a free day to book it, a booking to open it, or a unit to set its prices." : "Tap a booking to open it, or a unit to see its prices."}</p>
             </Card>
           </div>
         )}

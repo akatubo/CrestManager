@@ -152,6 +152,15 @@ The application implements comprehensive role-based access:
 - A cancelled renewal's lease goes back to `draft`, which keeps it out of rent, reports and reminders.
 - Needs migration `0011_lease_renewals.sql` (`npm run db:migrate`) before deploying.
 
+### Company staff
+- A property manager's account is the company's main account and keeps every landlord, agreement and balance. Staff (`portfolio_staff`, `team_members`) have their own logins and act in its name.
+- `teamGate` (`server/team-access.ts`) checks every staff request against `RULES` before any route runs. **A new route is refused to staff until it has a rule there**, and a test fails if one is missing. Name the records in the address (`:unit`, `:booking`) or in `body`, so their property is checked too.
+- After the gate, `req.user` is the company and `server/team-context.ts` carries who is really acting. Queries about the company's properties must go through `managedBy()` or `manages()`, or staff would see every property.
+- Money staff enter waits for a check (`checking`, or `pending` for rent) unless it is within their own limit. Nothing waiting posts to the ledger.
+- What staff can open in the app is in `client/src/lib/access.ts`. That only hides things; the server decides.
+- `activity_log` can't be edited or deleted, by database trigger.
+- Needs migration `0012_team_portfolios.sql` (`npm run db:migrate`) before deploying.
+
 ### Production Considerations
 - Static file serving through Express
 - Session store backed by PostgreSQL

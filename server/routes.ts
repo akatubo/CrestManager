@@ -5,7 +5,7 @@ import { setupAuth, hashPassword, sanitizeUser, createInvitedAccount } from "./a
 import { sendInviteEmail } from "./email.js";
 import { databaseError } from "./db.js";
 import * as finance from "./finance.js";
-import { registerFinanceRoutes } from "./finance-routes.js";
+import { askForCheck, registerFinanceRoutes } from "./finance-routes.js";
 import { registerAppRoutes } from "./app-routes.js";
 import { registerShortletRoutes } from "./shortlet-routes.js";
 import { registerHotelRoutes } from "./hotel-routes.js";
@@ -31,10 +31,15 @@ import {
   addPropertyStaffSchema,
   kycReviewSchema,
   CANONICAL_PERIOD_REGEX,
+  type FinancialSummary,
   type Payment,
   type Property,
   type Unit,
 } from "../shared/schema.js";
+import { registerTeamRoutes } from "./team-routes.js";
+import { teamGate } from "./team-access.js";
+import { canMessageStaff } from "./contacts.js";
+import { hiddenFromLandlord, keepContext, manages, may, sees, staffId, withinLimit } from "./team-context.js";
 import { z } from "zod";
 import { randomBytes } from "crypto";
 
@@ -65,10 +70,10 @@ const requireAuth: RequestHandler = (req, res, next) => {
 
 /** Run a multer parser, reporting its errors (too large, too many) as 400s. */
 const parseUpload = (parser: RequestHandler): RequestHandler => (req, res, next) => {
-  parser(req, res, (error?: unknown) => {
+  parser(req, res, keepContext((error?: unknown) => {
     if (error) return res.status(400).json({ error: error instanceof Error ? error.message : "Upload failed" });
     next();
-  });
+  }));
 };
 
 /**
@@ -94,7 +99,7 @@ async function canAccessProperty(userId: string, role: string, propertyId: strin
   const property = await storage.getProperty(propertyId);
   if (!property) return false;
   if (role === "landlord") return property.ownerId === userId;
-  if (role === "property_manager") return property.managerId === userId;
+  if (role === "property_manager") return manages(userId, property);
   return false;
 }
 
@@ -164,6 +169,7 @@ async function canMessageRecipient(
   receiver: { id: string; role: string },
 ): Promise<boolean> {
   if (sender.id === receiver.id) return false;
+  if (sender.role === "portfolio_staff" || receiver.role === "portfolio_staff") return canMessageStaff(sender, receiver);
 
   if (sender.role === "tenant") {
     if (receiver.role !== "property_manager" && receiver.role !== "landlord") return false;
@@ -225,6 +231,23 @@ async function canMessageRecipient(
   return false;
 }
 
+/** Leaves out the figures a staff member's reports are set to hide. */
+function summaryFor(summary: FinancialSummary) {
+  const income = sees("income"), rent = sees("rent"), occupancy = sees("occupancy");
+  const hidden = {
+    ...(income ? {} : { collectedRent: null, operatingExpenses: null, maintenanceCosts: null, netOperatingIncome: null }),
+    ...(rent ? {} : { expectedRent: null, outstandingBalance: null }),
+  };
+  const visible = { payment: rent || income, expense: income, maintenance: may("maintenance") || sees("maintenance"), lease: true };
+  return {
+    ...summary, totals: { ...summary.totals, ...hidden }, previousTotals: { ...summary.previousTotals, ...hidden },
+    occupancy: occupancy ? summary.occupancy : null,
+    properties: summary.properties.map((row) => ({ ...row, ...hidden, ...(occupancy ? {} : { totalUnits: null, occupiedUnits: null }) })),
+    recentActivity: summary.recentActivity.filter((item) => visible[item.type] && (sees("fees") || !item.title.startsWith("management fee")))
+      .map((item) => (item.type === "maintenance" && !income ? { ...item, amount: undefined } : item)),
+  };
+}
+
 const RENTAL_TYPE_FOR: Record<Property["propertyType"], Unit["rentalType"]> = {
   tenancy_house: "tenancy",
   shortlet_apartment: "shortlet",
@@ -264,6 +287,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   );
 
   app.use("/api", requireVerified);
+  app.use("/api", teamGate);
 
   // ------------------------------------------------------------
   // PROPERTIES
@@ -403,7 +427,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!property) return res.sendStatus(404);
 
       if (req.user.role === "landlord" && property.ownerId !== req.user.id) return res.sendStatus(403);
-      if (req.user.role === "property_manager" && property.managerId !== req.user.id) return res.sendStatus(403);
+      if (req.user.role === "property_manager" && !manages(req.user.id, property)) return res.sendStatus(403);
 
       const parsed = updatePropertySchema.safeParse(req.body);
       if (!parsed.success) {
@@ -779,7 +803,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         expenseList = await storage.getExpenses();
       }
 
-      res.json(expenseList);
+      // The company's own fee is its business, even when it was entered by hand.
+      res.json(sees("fees") ? expenseList : expenseList.filter((expense) => expense.category !== "management_fee"));
     } catch (error) {
       next(error);
     }
@@ -838,6 +863,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           relatedId: expense.id,
           isRead: false,
         });
+      } else if (expense.status === "checking") {
+        await askForCheck(req.user.id, property.id, expense.amount, "Expense", `${expense.description}, ₦${Number(expense.amount).toLocaleString("en-NG")} for ${property.name}`, expense.id);
       }
       res.status(201).json(expense);
     } catch (error) {
@@ -855,6 +882,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       const ok = await canAccessProperty(req.user.id, req.user.role, expense.propertyId);
       if (!ok) return res.sendStatus(403);
+      if (req.user.role === "landlord" && hiddenFromLandlord(expense)) return res.sendStatus(404);
 
       const parsed = updateExpenseSchema.safeParse(req.body);
       if (!parsed.success) return res.status(400).json({ error: parsed.error.issues });
@@ -918,7 +946,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         requests = await storage.getMaintenanceRequests();
       }
 
-      res.json(requests);
+      res.json(req.user.role === "property_manager" ? requests : requests.map(finance.hideUnchecked));
     } catch (error) {
       next(error);
     }
@@ -1019,7 +1047,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             message: `New ${parsed.data.priority} priority request: ${parsed.data.title}`,
             relatedId: request.id,
             isRead: false,
-          });
+          }, { propertyId: property.id });
         }
       }
 
@@ -1164,7 +1192,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const estimate = updates.estimatedCost !== undefined ? updates.estimatedCost : existing.estimatedCost;
       const estimateChanged = updates.estimatedCost !== undefined && toKobo(estimate ?? "0") !== toKobo(existing.estimatedCost ?? "0");
       if (estimateChanged && role === "landlord") {
-        Object.assign(updates, { approvedCost: estimate, costApprovedBy: req.user.id, costApprovedAt: new Date() });
+        Object.assign(updates, { approvedCost: estimate, costApprovedBy: req.user.id, costApprovedAt: new Date(), costChecking: false });
+      }
+      // A staff estimate the landlord must approve is checked by the company first.
+      if (estimateChanged && role === "property_manager") {
+        const costChecking = !withinLimit(estimate ?? "0") && finance.repairNeedsApproval({ estimatedCost: estimate ?? null, approvedCost: existing.approvedCost });
+        Object.assign(updates, { costChecking, costEnteredBy: staffId() });
       }
       if (targetStatus === "in_progress" && finance.repairNeedsApproval(existing)) {
         return res.status(409).json({ error: "The landlord hasn't approved the cost of this repair yet" });
@@ -1189,7 +1222,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       // Notifications
       const property = await storage.getProperty(existing.propertyId);
-      if (estimateChanged && role === "property_manager" && property && finance.repairNeedsApproval(updated)) {
+      if (property && updated.costChecking && estimateChanged) {
+        await askForCheck(property.managerId!, property.id, updated.estimatedCost!, "Repair estimate", `${existing.title}: ₦${Number(updated.estimatedCost).toLocaleString("en-NG")} at ${property.name}`, existing.id);
+      } else if (estimateChanged && role === "property_manager" && property && finance.repairNeedsApproval(updated)) {
         await storage.createNotification({
           userId: property.ownerId,
           type: "finance",
@@ -1224,10 +1259,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
           message: `${statusMsg}: ${existing.title}`,
           relatedId: existing.id,
           isRead: false,
-        });
+        }, { propertyId: existing.propertyId });
       }
 
-      res.json(updated);
+      res.json(role === "property_manager" ? updated : finance.hideUnchecked(updated));
     } catch (error) {
       next(error);
     }
@@ -1433,8 +1468,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
             userId, type: "payment", title: "Rent payment to check",
             message: `${req.user.name} says they paid ₦${Number(payment.amount).toLocaleString("en-NG")} for unit ${unit.unitNumber}, ${property?.name}`,
             relatedId: payment.id, isRead: false,
-          });
+          }, { propertyId: unit.propertyId });
         }
+      } else if (payment.status === "pending" && payment.enteredBy && payment.verifiedAt === null && paymentStatus === "completed") {
+        const property = await storage.getProperty(unit.propertyId);
+        await askForCheck(req.user.id, unit.propertyId, payment.paidAmount ?? payment.amount, "Rent payment", `₦${Number(payment.paidAmount ?? payment.amount).toLocaleString("en-NG")} for unit ${unit.unitNumber}, ${property?.name}`, payment.id);
       } else if (payment.status === "completed") {
         await notifyTenantOfPayment(payment);
       }
@@ -1491,6 +1529,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   registerShortletRoutes(app);
   registerHotelRoutes(app);
   registerRenewalRoutes(app);
+  registerTeamRoutes(app);
 
   // ------------------------------------------------------------
   // FINANCIAL SUMMARY
@@ -1507,7 +1546,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const summary = await storage.getFinancialSummary(req.user.id, req.user.role, period);
-      res.json(summary);
+      res.json(summaryFor(summary));
     } catch (error) {
       next(error);
     }

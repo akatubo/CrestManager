@@ -42,8 +42,11 @@ import {
 } from "../shared/schema.js";
 import { db } from "./db.js";
 import { shortletMonth } from "./shortlets.js";
+import { alertRecipients } from "./team.js";
+import { managedBy, shownToLandlord } from "./team-context.js";
 import { lagosDate, type Instalment, type RentFrequency } from "../shared/rent.js";
 import { getTableColumns, eq, and, desc, count, sql, inArray, ne, isNull, gt } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
 import { pool } from "./db.js";
@@ -51,6 +54,8 @@ import { pool } from "./db.js";
 const PostgresSessionStore = connectPg(session);
 
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+
+export type NamedMessage = Message & { senderName: string; receiverName: string };
 
 export interface IStorage {
   // User methods
@@ -157,7 +162,7 @@ export interface IStorage {
 
   // Message methods
   getMessages(): Promise<Message[]>;
-  getMessagesByUser(userId: string): Promise<Message[]>;
+  getMessagesByUser(userId: string): Promise<NamedMessage[]>;
   getMessage(id: string): Promise<Message | undefined>;
   createMessage(message: InsertMessage): Promise<Message>;
   updateMessage(id: string, updates: Partial<Message>): Promise<Message>;
@@ -166,7 +171,8 @@ export interface IStorage {
   getNotifications(): Promise<Notification[]>;
   getNotificationsByUser(userId: string): Promise<Notification[]>;
   getNotification(id: string): Promise<Notification | undefined>;
-  createNotification(notification: InsertNotification): Promise<Notification>;
+  /** With a property, an alert for its manager goes to whoever looks after it. `also` is told as well. */
+  createNotification(notification: InsertNotification, about?: { propertyId: string; also?: string | null }): Promise<void>;
   updateNotification(id: string, updates: Partial<Notification>): Promise<Notification>;
 
   // Dashboard stats
@@ -371,7 +377,7 @@ export class DatabaseStorage implements IStorage {
       .from(users)
       .leftJoin(units, eq(users.id, units.currentTenantId))
       .leftJoin(properties, eq(units.propertyId, properties.id))
-      .where(and(eq(users.role, "tenant"), eq(properties.managerId, managerId)))
+      .where(and(eq(users.role, "tenant"), managedBy(managerId)))
       .orderBy(desc(users.createdAt));
   }
 
@@ -420,7 +426,7 @@ export class DatabaseStorage implements IStorage {
     return await db
       .select()
       .from(properties)
-      .where(eq(properties.managerId, managerId))
+      .where(managedBy(managerId))
       .orderBy(desc(properties.createdAt));
   }
 
@@ -599,7 +605,7 @@ export class DatabaseStorage implements IStorage {
       .select(getTableColumns(leases))
       .from(leases)
       .innerJoin(properties, eq(leases.propertyId, properties.id))
-      .where(eq(properties.managerId, managerId))
+      .where(managedBy(managerId))
       .orderBy(desc(leases.createdAt));
   }
 
@@ -806,7 +812,7 @@ export class DatabaseStorage implements IStorage {
       .select(getTableColumns(expenses))
       .from(expenses)
       .innerJoin(properties, eq(expenses.propertyId, properties.id))
-      .where(eq(properties.ownerId, ownerId))
+      .where(and(eq(properties.ownerId, ownerId), shownToLandlord(expenses)))
       .orderBy(desc(expenses.expenseDate));
   }
 
@@ -815,7 +821,7 @@ export class DatabaseStorage implements IStorage {
       .select(getTableColumns(expenses))
       .from(expenses)
       .innerJoin(properties, eq(expenses.propertyId, properties.id))
-      .where(eq(properties.managerId, managerId))
+      .where(managedBy(managerId))
       .orderBy(desc(expenses.expenseDate));
   }
 
@@ -864,7 +870,7 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(maintenanceRequests)
       .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
-      .where(eq(properties.managerId, managerId))
+      .where(managedBy(managerId))
       .orderBy(desc(maintenanceRequests.createdAt))
       .then((rows) => rows.map((r) => r.maintenance_requests));
   }
@@ -1053,7 +1059,7 @@ export class DatabaseStorage implements IStorage {
       .from(payments)
       .innerJoin(units, eq(payments.unitId, units.id))
       .innerJoin(properties, eq(units.propertyId, properties.id))
-      .where(eq(properties.managerId, managerId))
+      .where(managedBy(managerId))
       .orderBy(desc(payments.paymentDate))
       .then((rows) => rows.map((r) => r.payments));
   }
@@ -1087,10 +1093,13 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(messages).orderBy(desc(messages.createdAt));
   }
 
-  async getMessagesByUser(userId: string): Promise<Message[]> {
+  async getMessagesByUser(userId: string): Promise<NamedMessage[]> {
+    const senders = alias(users, "sender"), receivers = alias(users, "receiver");
     return await db
-      .select()
+      .select({ ...getTableColumns(messages), senderName: senders.name, receiverName: receivers.name })
       .from(messages)
+      .innerJoin(senders, eq(senders.id, messages.senderId))
+      .innerJoin(receivers, eq(receivers.id, messages.receiverId))
       .where(
         sql`${messages.senderId} = ${userId} OR ${messages.receiverId} = ${userId}`,
       )
@@ -1140,14 +1149,13 @@ export class DatabaseStorage implements IStorage {
     return notification || undefined;
   }
 
-  async createNotification(notification: InsertNotification): Promise<Notification> {
-    const [newNotification] = await db
-      .insert(notifications)
-      .values(notification)
-      .returning();
+  async createNotification(notification: InsertNotification, about?: { propertyId: string; also?: string | null }): Promise<void> {
+    const people = about ? await alertRecipients(notification.userId, notification.type, about.propertyId) : [notification.userId];
+    const everyone = Array.from(new Set([...people, ...(about?.also ? [about.also] : [])]));
+    if (!everyone.length) return;
+    const saved = await db.insert(notifications).values(everyone.map((userId) => ({ ...notification, userId }))).returning();
     // Waited for: a serverless function can be paused as soon as it has replied.
-    await pushToUser(newNotification.userId, newNotification);
-    return newNotification;
+    await Promise.all(saved.map((row) => pushToUser(row.userId, row)));
   }
 
   async updateNotification(id: string, updates: Partial<Notification>): Promise<Notification> {
@@ -1169,19 +1177,19 @@ export class DatabaseStorage implements IStorage {
         const [totalProperties] = await db
           .select({ count: count(properties.id) })
           .from(properties)
-          .where(eq(properties.managerId, userId));
+          .where(managedBy(userId));
 
         const [occupiedUnits] = await db
           .select({ count: count(units.id) })
           .from(units)
           .innerJoin(properties, eq(units.propertyId, properties.id))
-          .where(and(eq(properties.managerId, userId), eq(units.status, "occupied")));
+          .where(and(managedBy(userId), eq(units.status, "occupied")));
 
         const [pendingRequests] = await db
           .select({ count: count(maintenanceRequests.id) })
           .from(maintenanceRequests)
           .innerJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
-          .where(and(eq(properties.managerId, userId), eq(maintenanceRequests.status, "open")));
+          .where(and(managedBy(userId), eq(maintenanceRequests.status, "open")));
 
         return {
           totalProperties: totalProperties.count,

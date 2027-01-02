@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useAccess } from "@/hooks/use-auth";
 
 export type RentRow = {
   key: string; instalmentId: string | null; leaseId: string; tenantId: string; tenantName: string; propertyName: string; unitId: string; unitNumber: string;
@@ -20,7 +21,7 @@ function RecordPayment({ row, done }: { row: RentRow; done: () => void }) {
   const [amount, setAmount] = useState(String(room));
   const [paymentMethod, setMethod] = useState("bank_transfer");
   const [reference, setReference] = useState("");
-  const record = useFinanceAction({ success: "Payment recorded", onSuccess: done });
+  const record = useFinanceAction({ success: (result) => (result?.status === "pending" ? "Saved. It counts once it has been checked" : "Payment recorded"), onSuccess: done });
   return (
     <form className="mt-4 grid gap-3 border-t pt-4 sm:grid-cols-4 sm:items-end" onSubmit={(event) => {
       event.preventDefault();
@@ -38,6 +39,7 @@ function RecordPayment({ row, done }: { row: RentRow; done: () => void }) {
 }
 
 export default function RentSchedule() {
+  const { can } = useAccess();
   const schedule = useQuery<RentRow[]>({ queryKey: ["/api/rent-schedule"] });
   const [filter, setFilter] = useState<(typeof FILTERS)[number][0]>("overdue");
   const [open, setOpen] = useState<string | null>(null);
@@ -74,7 +76,7 @@ export default function RentSchedule() {
                   {Number(row.pending) > 0 && <p className="text-xs text-amber-800">{naira(row.pending)} waiting for approval</p>}
                 </div>
                 <Badge className={`${TONE[row.status]} hover:${TONE[row.status]}`}>{LABEL[row.status]}</Badge>
-                {Number(row.remaining) > Number(row.pending) && (row.instalmentId || Number(row.paid) === 0) && (
+                {can("record_money") && Number(row.remaining) > Number(row.pending) && (row.instalmentId || Number(row.paid) === 0) && (
                   <Button size="sm" variant="outline" aria-expanded={open === row.key} onClick={() => setOpen(open === row.key ? null : row.key)}>{open === row.key ? "Close" : "Record payment"}</Button>
                 )}
               </div>

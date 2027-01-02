@@ -12,7 +12,7 @@ export type HotelMonth = {
   hotel: { id: string; name: string; hasManager: boolean; canEdit: boolean }; month: string; codes: HotelCode[]; missing: { count: number; first: string[] };
   payouts: HotelPayout[]; total: HotelTotals; days: (DayFigures & { totals: HotelTotals })[];
 };
-type Money = { paidOut: string; fees: string };
+type Money = { paidOut: string; fees: string | null };
 export type HotelReport = {
   hotel: { id: string; name: string }; total: HotelTotals & Money; byMonth: (HotelTotals & Money & { month: string })[];
   ledgers: { day: string; balances: Ledgers } | null;

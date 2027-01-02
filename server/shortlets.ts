@@ -1,12 +1,13 @@
 import { and, asc, eq, gte, inArray, lt, lte, sql } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import { db } from "./db.js";
-import { FinanceError, collectorFor, currentTerms, live, partyOf, reverseEntries, sum, type NewEntry, type Party, type Tx } from "./finance.js";
+import { FinanceError, collectorFor, currentTerms, live, partyOf, requireWithinLimit, reverseEntries, sum, type NewEntry, type Party, type Tx } from "./finance.js";
 import {
   bookingMoney, bookingNights, bookings, calendarFeeds, ledgerEntries, maintenanceRequests, properties, propertyStaffAssignments,
   shortletSettings, units, users,
   type Booking, type BookingMoney, type Property, type ShortletSettings, type Unit, type User,
 } from "../shared/schema.js";
+import { hiddenFromLandlord, managedBy, staff, staffId, withinLimit } from "./team-context.js";
 import { addDays, fromKobo, lagosDate, percentOf, toKobo } from "../shared/rent.js";
 import { dayName, eachNight, nightsBetween, quote } from "../shared/shortlet.js";
 
@@ -22,7 +23,7 @@ export const defaultSettings = (unitId: string): ShortletSettings => ({
   minNights: 1, maxGuests: 2, checkInTime: "14:00", checkOutTime: "12:00", cleanerId: null,
 });
 
-const mine = (user: User) => (user.role === "landlord" ? eq(properties.ownerId, user.id) : eq(properties.managerId, user.id));
+const mine = (user: User) => (user.role === "landlord" ? eq(properties.ownerId, user.id) : managedBy(user.id));
 
 /** The unit, if this landlord or manager may work with it. */
 async function getPlace(tx: Tx | typeof db, user: User, unitId: string): Promise<Place> {
@@ -211,16 +212,19 @@ export function moneyTotals(booking: Booking, rows: BookingMoney[]) {
   const depositHeld = depositPaid - add("deposit_return", "completed") - add("deposit_keep", "completed");
   const keepPending = add("deposit_keep", "pending");
   const cancelled = booking.status === "cancelled";
+  // Recorded by staff and not yet checked. It doesn't count, but it can't be spent or paid twice either.
+  const refundChecking = add("refund", "checking"), depositOutChecking = add("deposit_return", "checking") + add("deposit_keep", "checking");
   return {
+    paymentChecking: add("payment", "checking"), depositChecking: add("deposit", "checking"), refundChecking, depositOutChecking,
     total, paid, refunded, refundPending,
     // A refund is a price reduction, so it doesn't make the guest owe again.
     due: cancelled || paid >= total ? ZERO : total - paid,
-    refundable: paid - refunded - refundPending,
+    refundable: paid - refunded - refundPending - refundChecking,
     accommodationPaid: add("payment", "completed", "accommodation"),
     accommodationNet: add("payment", "completed", "accommodation") - add("refund", "completed", "accommodation"),
     cleaningNet: add("payment", "completed", "cleaning") - add("refund", "completed", "cleaning"),
     depositHeld, keepPending,
-    depositFree: depositHeld - keepPending,
+    depositFree: depositHeld - keepPending - depositOutChecking,
     depositDue: cancelled || depositPaid >= toKobo(booking.deposit) ? ZERO : toKobo(booking.deposit) - depositPaid,
   };
 }
@@ -297,6 +301,18 @@ async function syncFixedFee(tx: Tx, locked: Locked, sourceId: string, actorId: s
 type MoneyDetails = { method?: BookingMoney["method"]; reference?: string; paidOn: string };
 
 /** A payment from the guest, for the stay, the deposit, or both at once. */
+function checkRoom(stay: bigint, due: bigint, deposit: bigint, depositDue: bigint) {
+  if (stay > due) throw new FinanceError(409, due > ZERO ? `Only ${naira(due)} is left to pay for this stay` : "This stay is fully paid. Change the price first if the guest is paying more.");
+  if (deposit > depositDue) throw new FinanceError(409, depositDue > ZERO ? `Only ${naira(depositDue)} of the deposit is left to pay` : "There is no deposit left to pay on this booking");
+}
+
+/** How much of a payment goes to the stay, and how much to cleaning. */
+function splitPayment(booking: Booking, totals: ReturnType<typeof moneyTotals>, stay: bigint) {
+  const room = toKobo(booking.accommodation) - totals.accommodationPaid;
+  const accommodation = room > ZERO ? min(stay, room) : ZERO;
+  return { accommodation: fromKobo(accommodation), cleaning: fromKobo(stay - accommodation) };
+}
+
 export async function recordPayment(user: User, id: string, input: MoneyDetails & { stay?: string; deposit?: string }) {
   if (input.paidOn > lagosDate()) throw new FinanceError(400, "The payment date can't be in the future");
   return db.transaction(async (tx) => {
@@ -306,18 +322,21 @@ export async function recordPayment(user: User, id: string, input: MoneyDetails 
     const totals = moneyTotals(booking, await moneyFor(tx, id));
     const stay = toKobo(input.stay ?? "0"), deposit = toKobo(input.deposit ?? "0");
     if (stay + deposit <= ZERO) throw new FinanceError(400, "Enter the amount that was received");
-    if (stay > totals.due) throw new FinanceError(409, totals.due ? `Only ${naira(totals.due)} is left to pay for this stay` : "This stay is fully paid. Change the price first if the guest is paying more.");
-    if (deposit > totals.depositDue) throw new FinanceError(409, totals.depositDue ? `Only ${naira(totals.depositDue)} of the deposit is left to pay` : "There is no deposit left to pay on this booking");
+    checkRoom(stay, totals.due - totals.paymentChecking, deposit, totals.depositDue - totals.depositChecking);
+    if (!withinLimit(stay + deposit)) {
+      const waiting = { bookingId: id, status: "checking" as const, enteredBy: staffId(), method: input.method, reference: input.reference, paidOn: input.paidOn, recordedBy: user.id };
+      const rows = [...(stay ? [{ ...waiting, type: "payment" as const, amount: fromKobo(stay) }] : []), ...(deposit ? [{ ...waiting, type: "deposit" as const, amount: fromKobo(deposit) }] : [])];
+      await tx.insert(bookingMoney).values(rows);
+      return { ok: true, status: "checking" as const, amount: fromKobo(stay + deposit), ...locked };
+    }
     const { heldBy } = await holder(tx, locked);
-    const common = { bookingId: id, heldBy, method: input.method, reference: input.reference, paidOn: input.paidOn, recordedBy: user.id };
+    const common = { bookingId: id, heldBy, method: input.method, reference: input.reference, paidOn: input.paidOn, recordedBy: user.id, ...byStaff() };
     if (stay) {
-      const room = toKobo(booking.accommodation) - totals.accommodationPaid;
-      const accommodation = room > ZERO ? min(stay, room) : ZERO;
-      const [row] = await tx.insert(bookingMoney).values({ ...common, type: "payment", amount: fromKobo(stay), accommodation: fromKobo(accommodation), cleaning: fromKobo(stay - accommodation) }).returning();
+      const [row] = await tx.insert(bookingMoney).values({ ...common, type: "payment", amount: fromKobo(stay), ...splitPayment(booking, totals, stay) }).returning();
       await post(tx, locked, row, user.id);
     }
     if (deposit) await tx.insert(bookingMoney).values({ ...common, type: "deposit", amount: fromKobo(deposit) });
-    return { ok: true };
+    return { ok: true, status: "completed" as const };
   });
 }
 
@@ -327,9 +346,11 @@ function splitRefund(amount: bigint, totals: ReturnType<typeof moneyTotals>) {
   return { accommodation: fromKobo(accommodation), cleaning: fromKobo(amount - accommodation) };
 }
 
-const approval = (user: User) => (user.role === "landlord"
+/** Who entered it, and that it needed no check. */
+const byStaff = () => ({ enteredBy: staffId(), checkedBy: staffId() });
+const approval = (user: User, held: boolean) => (user.role === "landlord"
   ? { status: "completed" as const, decidedBy: user.id, decidedAt: new Date() }
-  : { status: "pending" as const });
+  : held ? { status: "checking" as const, enteredBy: staffId() } : { status: "pending" as const, ...byStaff() });
 
 /** The landlord's own refund is final. A manager's waits for the landlord. */
 export async function requestRefund(user: User, id: string, input: MoneyDetails & { amount: string; reason: string }) {
@@ -342,7 +363,7 @@ export async function requestRefund(user: User, id: string, input: MoneyDetails 
     const { heldBy } = await holder(tx, locked);
     const [row] = await tx.insert(bookingMoney).values({
       bookingId: id, type: "refund", amount: input.amount, ...splitRefund(amount, totals), heldBy, method: input.method, reference: input.reference,
-      paidOn: input.paidOn, reason: input.reason, recordedBy: user.id, ...approval(user),
+      paidOn: input.paidOn, reason: input.reason, recordedBy: user.id, ...approval(user, !withinLimit(amount)),
     }).returning();
     if (row.status === "completed") await post(tx, locked, row, user.id);
     return { row, booking: locked.booking, property: locked.property, unit: locked.unit };
@@ -361,13 +382,15 @@ export async function settleDeposit(user: User, id: string, input: MoneyDetails 
     if (keep > depositFree) throw new FinanceError(409, `Only ${naira(depositFree)} of the deposit is held`);
     if (keep && !input.reason) throw new FinanceError(400, "Say why part of the deposit is being kept");
     const common = { bookingId: id, heldBy: rows.find((row) => row.type === "deposit" && row.status === "completed")?.heldBy, method: input.method, reference: input.reference, paidOn: input.paidOn, recordedBy: user.id };
-    if (depositFree > keep) await tx.insert(bookingMoney).values({ ...common, type: "deposit_return", amount: fromKobo(depositFree - keep) });
+    // Everything still held leaves the company here, so the whole amount is what must be within the limit.
+    const held = !withinLimit(depositFree);
+    if (depositFree > keep) await tx.insert(bookingMoney).values({ ...common, type: "deposit_return", amount: fromKobo(depositFree - keep), ...(held ? { status: "checking" as const, enteredBy: staffId() } : byStaff()) });
     let kept: BookingMoney | null = null;
     if (keep) {
-      [kept] = await tx.insert(bookingMoney).values({ ...common, type: "deposit_keep", amount: fromKobo(keep), reason: input.reason, ...approval(user) }).returning();
+      [kept] = await tx.insert(bookingMoney).values({ ...common, type: "deposit_keep", amount: fromKobo(keep), reason: input.reason, ...approval(user, held) }).returning();
       if (kept.status === "completed") await post(tx, locked, kept, user.id);
     }
-    return { row: kept, booking: locked.booking, property: locked.property, unit: locked.unit };
+    return { row: kept, held, returned: fromKobo(depositFree), booking: locked.booking, property: locked.property, unit: locked.unit };
   });
 }
 
@@ -379,12 +402,37 @@ async function lockMoney(tx: Tx, user: User, moneyId: string) {
   return { locked, row };
 }
 
+/** The company's own check of what staff recorded. Refunds and kept deposits then go to the landlord. */
+export async function checkMoney(user: User, moneyId: string, approve: boolean, reason?: string) {
+  return db.transaction(async (tx) => {
+    const { locked, row } = await lockMoney(tx, user, moneyId);
+    if (user.role === "landlord") throw new FinanceError(404, "Record not found");
+    if (row.status !== "checking") throw new FinanceError(409, "This has already been checked");
+    requireWithinLimit(row.amount);
+    const place = { booking: locked.booking, property: locked.property, unit: locked.unit };
+    const save = async (values: Partial<BookingMoney>) => (await tx.update(bookingMoney).set(values).where(eq(bookingMoney.id, moneyId)).returning())[0];
+    if (!approve) return { row: await save({ status: "rejected", decidedBy: user.id, decidedAt: new Date(), decisionReason: reason }), ...place };
+    const passed = { checkedBy: staffId() ?? user.id };
+    if (row.type === "refund" || row.type === "deposit_keep") return { row: await save({ ...passed, status: "pending" }), ...place };
+    if (row.type === "deposit_return") return { row: await save({ ...passed, status: "completed" }), ...place };
+    // The booking may have changed or been paid since this was recorded.
+    const totals = moneyTotals(locked.booking, await moneyFor(tx, row.bookingId)), amount = toKobo(row.amount), isStay = row.type === "payment";
+    checkRoom(isStay ? amount : ZERO, totals.due, isStay ? ZERO : amount, totals.depositDue);
+    const { heldBy } = await holder(tx, locked);
+    const saved = await save({ ...passed, status: "completed", heldBy, ...(isStay ? splitPayment(locked.booking, totals, amount) : {}) });
+    if (isStay) await post(tx, locked, saved, user.id);
+    return { row: saved, ...place };
+  });
+}
+
 export async function decideMoney(user: User, moneyId: string, approve: boolean, reason?: string) {
   return db.transaction(async (tx) => {
     const { locked, row } = await lockMoney(tx, user, moneyId);
     // The manager may withdraw a request, but only the landlord can approve one.
     if (user.role !== "landlord" && (approve || row.recordedBy !== user.id)) throw new FinanceError(403, "Only the landlord can approve this");
-    if (row.status !== "pending") throw new FinanceError(409, "This has already been answered");
+    if (row.status !== "pending" && !(row.status === "checking" && user.role !== "landlord")) throw new FinanceError(409, "This has already been answered");
+    // Staff can withdraw what they entered. Anyone else's is like confirming it.
+    if (staff() && row.enteredBy !== staffId()) requireWithinLimit(row.amount);
     // Split again, in case another refund was approved while this one waited.
     const split = row.type === "refund" ? splitRefund(toKobo(row.amount), moneyTotals(locked.booking, await moneyFor(tx, row.bookingId))) : {};
     const [updated] = await tx.update(bookingMoney)
@@ -402,6 +450,7 @@ export async function reverseMoney(user: User, moneyId: string, reason: string) 
     if (row.status !== "completed") throw new FinanceError(409, "Only a completed record can be reversed");
     // Otherwise a manager could undo what the landlord decided.
     if (user.role !== "landlord" && (row.type === "refund" || row.type === "deposit_keep")) throw new FinanceError(403, "Only the landlord can reverse this");
+    requireWithinLimit(row.amount);
     const after = (await moneyFor(tx, row.bookingId)).map((other) => (other.id === row.id ? { ...other, status: "reversed" as const } : other));
     const totals = moneyTotals(locked.booking, after);
     if (totals.accommodationNet < ZERO || totals.cleaningNet < ZERO || totals.refundable < ZERO) throw new FinanceError(409, "Some of this payment has been refunded. Reverse the refund first.");
@@ -425,7 +474,7 @@ export async function getBooking(user: User, id: string) {
   const [found] = await db.select().from(bookings).where(eq(bookings.id, id));
   if (!found) throw new FinanceError(404, "Booking not found");
   const { unit, property, settings } = await getPlace(db, user, found.unitId).catch(() => { throw new FinanceError(404, "Booking not found"); });
-  const rows = await moneyFor(db, id);
+  const rows = (await moneyFor(db, id)).filter((row) => user.role !== "landlord" || !hiddenFromLandlord(row));
   return {
     booking: found, money: rows, totals: inKobo(moneyTotals(found, rows)), settings,
     unit: { id: unit.id, unitNumber: unit.unitNumber, rentAmount: unit.rentAmount },
